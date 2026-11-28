@@ -90,9 +90,7 @@ impl Factor for AroonFactor {
             asset_class: AssetClass::Future,
             frequency: Frequency::Minute1,
             version: "0.1.0".into(),
-            tags: ["minute", "price_volume", "pv", "yq", "aroon"]
-                .map(str::to_string)
-                .to_vec(),
+            tags: vec!["AROON".into()],
             description: description.into(),
             dependencies: vec![future_minute_request(signal.fields())],
             lookback: Lookback { trading_days: 3 },

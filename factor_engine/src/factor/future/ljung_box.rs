@@ -142,9 +142,7 @@ impl Factor for LjungBoxFactor {
             asset_class: AssetClass::Future,
             frequency: Frequency::Minute1,
             version: "0.1.0".into(),
-            tags: ["minute", "pv", "yq", "ljung_box", "timing"]
-                .map(str::to_string)
-                .to_vec(),
+            tags: vec!["ljung_box".into()],
             description: format!("{description} The lookback is {n} observed minute bars."),
             dependencies: vec![future_minute_request(fields(self.kind))],
             intraday_raw_dependencies: Vec::new(),

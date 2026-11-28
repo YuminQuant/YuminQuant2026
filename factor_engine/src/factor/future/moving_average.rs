@@ -89,6 +89,13 @@ fn id(index: usize) -> String {
 
 fn spec(index: usize) -> FactorSpec {
     let (columns, days, _) = SIGNALS[index].0.inputs();
+    let tag = match SIGNALS[index].0 {
+        Return(_) => "momentum",
+        VolumeEmaRatio(..) => "volume",
+        InterestEmaRatio(..) => "open_interest",
+        VolumeInterestMean(_) | VolumeNetInterest(_) => "volume_open_interest",
+        MaRatio(..) | CloseMa(_) | AtrSpread(..) | EmaZscore(_) => "MA",
+    };
     FactorSpec {
         id: id(index),
         aliases: Vec::new(),
@@ -96,7 +103,7 @@ fn spec(index: usize) -> FactorSpec {
         asset_class: AssetClass::Future,
         frequency: Frequency::Minute1,
         version: "0.1.0".into(),
-        tags: vec!["minute".into(), "price_volume".into(), "pv".into(), "yq".into()],
+        tags: vec![tag.into()],
         description: SIGNALS[index].1.into(),
         dependencies: vec![future_minute_request(columns)],
         intraday_raw_dependencies: Vec::new(),

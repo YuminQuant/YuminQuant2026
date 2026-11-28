@@ -124,7 +124,7 @@ impl Factor for FlowFactor {
             asset_class: AssetClass::Future,
             frequency: Frequency::Minute1,
             version: "0.1.0".into(),
-            tags: ["minute", "pv", "yq", family].map(str::to_string).to_vec(),
+            tags: vec![family.into()],
             description: DESCRIPTIONS[self.0].into(),
             dependencies: vec![future_minute_request(fields(self.0))],
             intraday_raw_dependencies: Vec::new(),

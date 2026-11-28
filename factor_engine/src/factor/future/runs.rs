@@ -108,9 +108,7 @@ impl Factor for RunsFactor {
             asset_class: AssetClass::Future,
             frequency: Frequency::Minute1,
             version: "0.1.0".into(),
-            tags: ["minute", "pv", "yq", "runs", "timing"]
-                .map(str::to_string)
-                .to_vec(),
+            tags: vec!["runs".into()],
             description: format!(
                 "{description} The historical window spans {width} one-minute bars."
             ),

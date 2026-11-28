@@ -70,9 +70,7 @@ impl Factor for CciFactor {
             asset_class: AssetClass::Future,
             frequency: Frequency::Minute1,
             version: "0.1.0".into(),
-            tags: ["minute", "pv", "yq", "cci", "timing"]
-                .map(str::to_string)
-                .to_vec(),
+            tags: vec!["CCI".into()],
             description: format!(
                 "{description} Uses a {n}-bar CCI and {} bars of total history.",
                 n + lag

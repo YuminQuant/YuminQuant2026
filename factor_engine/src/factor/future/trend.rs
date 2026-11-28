@@ -122,6 +122,13 @@ fn id(index: usize) -> String {
 
 fn spec(index: usize) -> FactorSpec {
     let signal = SIGNALS[index];
+    let tag = match signal {
+        KamaSpread(_) | Band(..) => "MA",
+        SignedEfficiency(_) => "efficiency",
+        PriorRange(_) => "price_location",
+        VolumeOiEfficiency(..) => "price_volume",
+        MacdMomentum => "MACD",
+    };
     FactorSpec {
         id: id(index),
         aliases: Vec::new(),
@@ -129,12 +136,7 @@ fn spec(index: usize) -> FactorSpec {
         asset_class: AssetClass::Future,
         frequency: Frequency::Minute1,
         version: "0.1.0".into(),
-        tags: vec![
-            "minute".into(),
-            "price_volume".into(),
-            "pv".into(),
-            "yq".into(),
-        ],
+        tags: vec![tag.into()],
         description: signal.description(),
         dependencies: vec![future_minute_request(signal.inputs().0)],
         intraday_raw_dependencies: Vec::new(),

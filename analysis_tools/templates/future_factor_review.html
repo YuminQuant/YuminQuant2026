@@ -25,9 +25,9 @@ table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;whit
 th{color:#38516c;background:var(--panel);font-weight:600}th,td{text-align:right;padding:8px 10px;border-bottom:1px solid var(--line)}
 td:first-child,th:first-child{text-align:left}th[data-key]{padding:0}
 th button{display:block;width:100%;text-align:inherit;border:0;background:transparent;padding:8px 10px}
-#overview-table :is([data-key="id"],[data-key="family"]){width:1%}
+#overview-table :is([data-key="id"],[data-key="tag"]){width:1%}
 #overview-table :is(th,td):nth-child(2){text-align:left}
-#overview-table td:nth-child(2),#overview-table [data-key="family"] button{padding-inline:6px}
+#overview-table td:nth-child(2),#overview-table [data-key="tag"] button{padding-inline:6px}
 th[aria-sort=ascending] button::after{content:" ↑"}th[aria-sort=descending] button::after{content:" ↓"}
 tbody tr:hover{background:#f6f9fc}.table-wrap{overflow:auto}.detail-table{max-height:510px;overflow:auto}.pager{justify-content:flex-end;margin:10px 0}
 .pager span:first-child{margin-right:auto}.link{border:0;background:transparent;padding:0;font-weight:600}.pos{color:var(--up)}.neg{color:var(--down)}
@@ -49,7 +49,7 @@ ul{padding-left:22px}li+li{margin-top:6px}footer{margin-top:22px}
 <main class="page">
 <header class="hero">
 <h1>期货分钟因子回测总报告</h1>
-<p>先在每个品种的分钟时间序列上检验择时信号，再汇总各品种的表现。可按回测配置与因子类别筛选，逐因子查看收益、IC 和触发覆盖。</p>
+<p>先在每个品种的分钟时间序列上检验择时信号，再汇总各品种的表现。可按回测配置与因子 Tag筛选，逐因子查看收益、IC 和触发覆盖。</p>
 <p id="updated" class="meta small"></p>
 <div id="report-cards" class="cards"></div>
 </header>
@@ -57,7 +57,7 @@ ul{padding-left:22px}li+li{margin-top:6px}footer{margin-top:22px}
 <div class="section-head"><h2>全库指标总表</h2><span id="group-range" class="muted small"></span></div>
 <div class="controls">
 <label>回测配置 <select id="group"></select></label>
-<label>因子类别 <select id="family"></select></label>
+<label>因子 Tag <select id="tag"></select></label>
 <input type="search" id="search" aria-label="搜索因子" placeholder="搜索编号、标签或描述">
 </div>
 <div id="overview-table"></div>
@@ -66,7 +66,7 @@ ul{padding-left:22px}li+li{margin-top:6px}footer{margin-top:22px}
 <section id="families">
 <div class="section-head"><h2>类别表现与信号相关</h2></div>
 <div class="two-col">
-<div><h3>因子类别</h3><div id="family-table"></div></div>
+<div><h3>因子 Tag</h3><div id="tag-table"></div></div>
 <div><h3>日度择时收益的高相关因子对</h3><p class="muted small" id="correlation-info"></p><div id="correlations" class="detail-table"></div></div>
 </div>
 </section>
@@ -85,7 +85,7 @@ ul{padding-left:22px}li+li{margin-top:6px}footer{margin-top:22px}
 <div class="section-head"><h2>结算口径与数据覆盖</h2></div>
 <ul>
 <li>自动查找本地配置路径下的 <code>yq_*/summary.parquet</code>。按标签、分位数模式、分位门槛和品种池区分回测配置。</li>
-<li>因子类别来自元数据的 tags，以简短名称显示。未映射的专门标签归入「其他」。</li>
+<li>因子 Tag 直接显示元数据中的单个英文标签。</li>
 <li>历史五日模式使用每个品种、每个因子过去五个交易日的上下分位数均值触发分钟信号。当日分位模式按同品种当日数据取分位数，配置单独列示。</li>
 <li>总表的 IC 和 CosIC 取摘要中 All 行的日度均值。absIC 为全体 IC 的绝对值。</li>
 <li>新摘要的收益统计直接读取已按品种 IC 定向的 holding_rtn（1分钟持仓收益），不重复调整方向；IC 和两端收益仍使用5分钟标签。年化收益为日均收益 × 240，Sharpe 按 240 日年化。最大回撤用逐日累加的净值计算，初始净值为 1。</li>
@@ -118,7 +118,7 @@ const quantity = (key,title,digits=0) => [key,title,x=>format(x,digits)];
 const factorLink = x => `<button type="button" class="link" data-factor="${esc(x)}">${esc(x)}</button>`;
 const OVERVIEW_DIGITS = 3;
 const COLUMNS = [
- ['id','因子',factorLink],['family','类别'],quantity('abs_ic','absIC',OVERVIEW_DIGITS),
+ ['id','因子',factorLink],['tag','Tag',x=>esc(x||'—')],quantity('abs_ic','absIC',OVERVIEW_DIGITS),
  metric('ic','IC',OVERVIEW_DIGITS),metric('cosic','CosIC',OVERVIEW_DIGITS),
  metric('annual_return','年化收益 %',OVERVIEW_DIGITS),metric('sharpe','Sharpe',OVERVIEW_DIGITS),
  metric('max_drawdown','最大回撤 %',OVERVIEW_DIGITS),
@@ -128,7 +128,7 @@ const RETURN_COLUMNS = [
  metric('long','5分钟多端 bp'),metric('short','5分钟空端 bp'),metric('net','日择时收益 bp'),
  quantity('trade_num','每合约日均触发数',1)
 ];
-const state = {group:doc.groups[0].name,family:'',search:'',key:'abs_ic',desc:true,page:0,view:'curves',selected:''};
+const state = {group:doc.groups[0].name,tag:'',search:'',key:'abs_ic',desc:true,page:0,view:'curves',selected:''};
 const initial = new URLSearchParams(location.hash.slice(1));
 const LOOKUP = new Map(doc.factors.map(entry=>[entry.id,entry]));
 const PAGE = 30;
@@ -144,8 +144,8 @@ function table(rows, columns, sortable=false) {
 }
 function groupEntries(){return doc.factors.filter(x=>x.group===state.group);}
 function isMatch(f) {
- if(state.family && f.family!==state.family)return false;
- return [f.id,f.family,f.description,...f.aliases,...f.tags].join(' ').toLowerCase().includes(state.search);
+ if(state.tag && f.tag!==state.tag)return false;
+ return [f.id,f.tag,f.description,...f.aliases].join(' ').toLowerCase().includes(state.search);
 }
 function sorter(a,b){
  const x=a[state.key],y=b[state.key];
@@ -170,10 +170,10 @@ function drawOverview(){
 function drawClassification(){
  const counts=new Map();
  for(const f of groupEntries()){
-   counts.set(f.family,(counts.get(f.family)??0)+1);
+   counts.set(f.tag,(counts.get(f.tag)??0)+1);
  }
  const rows=[...counts].map(([name,count])=>({name,count}));
- byId('family-table').innerHTML=table(rows,[['name','类别'],quantity('count','因子数')]);
+ byId('tag-table').innerHTML=table(rows,[['name','Tag'],quantity('count','因子数')]);
  const group=doc.groups.find(x=>x.name===state.group);
  byId('correlation-info').textContent=`共同有效日 ≥ ${doc.min_common}，|ρ| ≥ ${format(doc.min_correlation)}。共 ${group.count} 对，显示前 ${group.pairs.length} 对。`;
  byId('correlations').innerHTML=table(group.pairs,[['left','因子 A',factorLink],['right','因子 B',factorLink],
@@ -181,7 +181,7 @@ function drawClassification(){
 }
 function drawDetail(){
  const f=LOOKUP.get(state.selected);
- byId('factor-info').innerHTML=`<h3>${esc(f.id)} · ${esc(f.family)}</h3><p class="muted small">${date(f.first)} 至 ${date(f.last)} · ${esc(f.group)}${f.aliases.length?' · '+esc(f.aliases.join(', ')):''}</p>${f.description?`<p>${esc(f.description)}</p>`:''}`;
+ byId('factor-info').innerHTML=`<h3>${esc(f.id)} · ${esc(f.tag||'—')}</h3><p class="muted small">${date(f.first)} 至 ${date(f.last)} · ${esc(f.group)}${f.aliases.length?' · '+esc(f.aliases.join(', ')):''}</p>${f.description?`<p>${esc(f.description)}</p>`:''}`;
  const tabs={
   curves:()=>`<figure><figcaption>期货择时回测图 <span class="muted small">底部为1分钟持仓合计收益：红色表示盈利，绿色表示亏损；右上多空分项为5分钟两端收益。</span></figcaption><img src="${esc(f.plot)}" loading="lazy" alt="${esc(f.id)} 的板块 IC、累计收益和品种收益图"></figure>`,
   sectors:()=>table(f.sectors,[['sector','板块'],...RETURN_COLUMNS]),
@@ -212,10 +212,10 @@ function showFactor(id,focus=false){
  if(focus)byId('detail').scrollIntoView({block:'start'});
 }
 function refreshGroup(){
- state.page=0;state.family='';
+ state.page=0;state.tag='';
  const items=groupEntries();
- byId('family').innerHTML='<option value="">全部类别</option>'+[...new Set(items.map(f=>f.family))].map(name=>`<option>${esc(name)}</option>`).join('');
- byId('factor').innerHTML=items.map(f=>`<option value="${esc(f.id)}">${esc(f.id)} · ${esc(f.family)}</option>`).join('');
+ byId('tag').innerHTML='<option value="">全部 Tag</option>'+[...new Set(items.map(f=>f.tag))].filter(Boolean).map(name=>`<option>${esc(name)}</option>`).join('');
+ byId('factor').innerHTML=items.map(f=>`<option value="${esc(f.id)}">${esc(f.id)} · ${esc(f.tag||'—')}</option>`).join('');
  state.selected=items[0].id;
  drawOverview();drawClassification();drawDetail();
 }
@@ -226,7 +226,7 @@ byId('issues').hidden=!doc.failed.length;
 byId('issue-table').innerHTML=table(doc.failed,[['id','因子'],['reason','原因']]);
 byId('sector-reference').innerHTML=(doc.sector_catalog||[]).map(s=>`<div><h3>${esc(s.abbr)} · ${esc(s.chinese)}<br><span class="muted small">${esc(s.english)}</span></h3>${table(s.products,[['product','代码'],['chinese','中文名称'],['english','English'],['exchange','交易所']])}</div>`).join('');
 byId('group').addEventListener('change',e=>{state.group=e.target.value;refreshGroup();});
-byId('family').addEventListener('change',e=>{state.family=e.target.value;state.page=0;drawOverview();});
+byId('tag').addEventListener('change',e=>{state.tag=e.target.value;state.page=0;drawOverview();});
 byId('search').addEventListener('input',e=>{state.search=e.target.value.trim().toLowerCase();state.page=0;drawOverview();});
 byId('prev').addEventListener('click',()=>{state.page--;drawOverview();});
 byId('next').addEventListener('click',()=>{state.page++;drawOverview();});
@@ -240,7 +240,7 @@ document.querySelector('.tabs').addEventListener('click',e=>{
 document.body.addEventListener('click',e=>{
  const button=e.target.closest('[data-factor],[data-sort]');if(!button)return;
  if(button.dataset.factor){showFactor(button.dataset.factor,true);return;}
- const next=button.dataset.sort;state.desc=next===state.key?!state.desc:next!=='id'&&next!=='family';
+ const next=button.dataset.sort;state.desc=next===state.key?!state.desc:next!=='id'&&next!=='tag';
  state.key=next;state.page=0;drawOverview();
 });
 refreshGroup();

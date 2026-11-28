@@ -76,9 +76,7 @@ impl Factor for VarianceTiming {
             asset_class: AssetClass::Future,
             frequency: Frequency::Minute1,
             version: "0.1.0".into(),
-            tags: ["minute", "pv", "yq", "variance_ratio", "timing"]
-                .map(str::to_string)
-                .to_vec(),
+            tags: vec!["variance_ratio".into()],
             description: format!(
                 "{description} The estimation window is {n} observed minute bars."
             ),

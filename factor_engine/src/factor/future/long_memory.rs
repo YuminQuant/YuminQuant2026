@@ -110,9 +110,7 @@ impl Factor for LongMemoryFactor {
             asset_class: AssetClass::Future,
             frequency: Frequency::Minute1,
             version: "0.1.0".into(),
-            tags: ["minute", "pv", "yq", "hurst", "timing"]
-                .map(str::to_string)
-                .to_vec(),
+            tags: vec!["hurst".into()],
             description: format!("{description} Scaling uses {width} one-minute bars."),
             dependencies: vec![future_minute_request(fields(self.kind))],
             intraday_raw_dependencies: Vec::new(),

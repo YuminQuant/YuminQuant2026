@@ -152,9 +152,7 @@ impl Factor for SkewFactor {
             asset_class: AssetClass::Future,
             frequency: Frequency::Minute1,
             version: "0.2.0".into(),
-            tags: ["minute", "pv", "yq", "skewness"]
-                .map(str::to_string)
-                .to_vec(),
+            tags: vec!["skewness".into()],
             description: format!("{description}{history}{volume}{regularization}{standardization}"),
             dependencies: vec![future_minute_request(fields(self.kind))],
             intraday_raw_dependencies: Vec::new(),

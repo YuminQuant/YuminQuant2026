@@ -70,9 +70,7 @@ impl Factor for WaitAndSee {
             asset_class: AssetClass::Future,
             frequency: Frequency::Minute1,
             version: "0.1.0".into(),
-            tags: ["minute", "pv", "yq", "wait_and_see"]
-                .map(str::to_string)
-                .to_vec(),
+            tags: vec!["wait_and_see".into()],
             description: format!(
                 "{description} Uses {n} consecutive one-minute returns within a trading session."
             ),

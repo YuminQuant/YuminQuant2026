@@ -101,9 +101,7 @@ impl Factor for RsiFactor {
             asset_class: AssetClass::Future,
             frequency: Frequency::Minute1,
             version: "0.1.0".into(),
-            tags: ["minute", "price_volume", "pv", "yq", "rsi"]
-                .map(str::to_string)
-                .to_vec(),
+            tags: vec!["RSI".into()],
             description: format!("{description} RSI uses finite-window Wilder weights."),
             dependencies: vec![future_minute_request(signal.fields())],
             intraday_raw_dependencies: Vec::new(),

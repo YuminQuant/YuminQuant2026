@@ -86,6 +86,11 @@ impl Factor for VarianceAmplitudeFactor {
     fn spec(&self) -> FactorSpec {
         let (alias, description) = FACTORS[self.index];
         let id = factor_id(10 + self.index, self.variant);
+        let tag = match self.index {
+            0..=4 => "variance_ratio",
+            5 => "ARCH",
+            _ => "amplitude",
+        };
         FactorSpec {
             name: id.clone(),
             id,
@@ -97,9 +102,7 @@ impl Factor for VarianceAmplitudeFactor {
             asset_class: AssetClass::Future,
             frequency: Frequency::Minute1,
             version: "0.1.0".into(),
-            tags: ["minute", "pv", "yq", "volatility"]
-                .map(str::to_string)
-                .to_vec(),
+            tags: vec![tag.into()],
             description: format!(
                 "{description} {}",
                 window_description(self.index, self.variant)

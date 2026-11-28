@@ -39,26 +39,6 @@ SECTORS = ROOT / "factor_engine/docs/FUTURE_SECTORS.md"
 TEMPLATE = ANALYSIS / "templates/future_factor_review.html"
 FACTOR_ID = re.compile(r"yq_\d{3,}")
 PAYLOAD = re.compile(r'<script type="application/json" id="report-data">([\s\S]*?)</script>')
-# Specialized tags take precedence over broad input or activity categories.
-FAMILY_TAGS = {
-    "cci": "CCI",
-    "wait_and_see": "观望",
-    "reversal_continuation": "反转延续",
-    "runs": "游程",
-    "hurst": "长记忆",
-    "ljung_box": "Ljung-Box",
-    "variance_ratio": "方差比",
-    "snr": "信噪比",
-    "skewness": "偏度",
-    "aroon": "Aroon",
-    "rsi": "RSI",
-    "volatility": "波动率",
-    "volume_open_interest": "量仓",
-    "open_interest": "持仓量",
-    "volume": "成交量",
-    "price_volume": "量价",
-}
-GENERIC_TAGS = {"minute", "minute_1m", "future", "pv", "yq", "timing"}
 TRADING_DAYS = 240
 MIN_COMMON = 120
 MIN_CORRELATION = 0.90
@@ -68,12 +48,8 @@ def factor_number(factor):
     return int(factor.split("_", 1)[1])
 
 
-def family(tags):
-    tags = {tag.strip().lower() for tag in tags if tag.strip()}
-    for tag, name in FAMILY_TAGS.items():
-        if tag in tags:
-            return name
-    return "其他" if tags - GENERIC_TAGS else "未分类"
+def single_tag(tags):
+    return tags[0] if len(tags) == 1 else ""
 
 
 def read_factor_metadata(path):
@@ -115,8 +91,11 @@ def factor_catalog(path, factor_ids, work):
                 print(f"无法从本地引擎补全因子元数据：{error}", file=sys.stderr)
     missing = factor_ids - catalog.keys()
     if missing:
-        print(f"{len(missing)} 个因子缺少元数据，已归为未分类。可用 --metadata 指定最新元数据。",
+        print(f"{len(missing)} 个因子缺少元数据，Tag 将留空。可用 --metadata 指定最新元数据。",
               file=sys.stderr)
+    outdated = sum(not single_tag(catalog[factor]["tags"]) for factor in factor_ids & catalog.keys())
+    if outdated:
+        print(f"{outdated} 个因子缺少单一 Tag，请刷新因子元数据。", file=sys.stderr)
     return catalog
 
 
@@ -313,7 +292,10 @@ def generate(summaries, output, plots, metadata, rebuild, workers=4):
                     print(f"{factor}: {error}", file=sys.stderr)
                     continue
             meta = catalog.get(factor, {"description": "", "aliases": [], "tags": []})
-            entry.update(family=family(meta["tags"]), plot=plot_link(plot, output), **meta)
+            entry.pop("family", None)
+            entry.pop("tags", None)
+            entry.update(tag=single_tag(meta["tags"]), plot=plot_link(plot, output),
+                         description=meta["description"], aliases=meta["aliases"])
             scope = next((row for row in entry.get("distribution", {}).get("scopes", []) if row["ts_code"] == "all"), {})
             coverage = scope.get("coverage")
             entry["minute_coverage"] = finite(100 * coverage) if coverage is not None else None

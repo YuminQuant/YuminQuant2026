@@ -118,7 +118,7 @@ impl Factor for SnrFactor {
             asset_class: AssetClass::Future,
             frequency: Frequency::Minute1,
             version: if self.kind == 10 { "0.2.0" } else { "0.1.0" }.into(),
-            tags: ["minute", "pv", "yq", "snr"].map(str::to_string).to_vec(),
+            tags: vec!["snr".into()],
             description: format!("{description} {windows}"),
             dependencies: vec![future_minute_request(fields(self.kind))],
             intraday_raw_dependencies: Vec::new(),

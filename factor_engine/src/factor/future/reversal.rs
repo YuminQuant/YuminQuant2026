@@ -128,7 +128,7 @@ impl Factor for Reversal {
         FactorSpec {
             name: id.clone(), id, aliases: vec![format!("rvcont_{alias}_{width}m")],
             asset_class: AssetClass::Future, frequency: Frequency::Minute1, version: "0.1.0".into(),
-            tags: ["minute", "pv", "yq", "reversal_continuation"].map(str::to_string).to_vec(),
+            tags: vec!["reversal_continuation".into()],
             description: format!("{description} The full window is {width} minutes and the fixed recent leg, where used, is {short} minutes."),
             dependencies: vec![future_minute_request(Inputs::for_kind(self.kind).fields())],
             intraday_raw_dependencies: Vec::new(), lookback: Lookback { trading_days: 0 },

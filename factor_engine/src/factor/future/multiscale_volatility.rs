@@ -102,9 +102,7 @@ impl Factor for VolatilityFactor {
                 "0.1.0"
             }
             .into(),
-            tags: ["minute", "pv", "yq", "volatility"]
-                .map(str::to_string)
-                .to_vec(),
+            tags: vec!["volatility".into()],
             description: format!(
                 "{description} {}{}",
                 window_description(self.index, self.variant),

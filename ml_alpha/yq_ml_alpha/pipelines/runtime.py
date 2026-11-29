@@ -32,6 +32,7 @@ class TrainingWindow:
     training_cutoff_date: int | None = None
     activation_date: int | None = None
     training_start_date: int | None = None
+    label_date_splits: dict[str, tuple[list[int], list[int]]] | None = None
 
 
 def _predict_write_window(
@@ -86,15 +87,23 @@ def _predict_write_window_active(
 
 def build_windows(config: MlAlphaConfig, calendar: TradingCalendar) -> list[TrainingWindow]:
     windows = _build_windows(config, calendar)
-    adjust = getattr(_model_class(config.model.class_path), "adjust_training_window", None)
+    model = _model_class(config.model.class_path)
+    adjust = getattr(model, "adjust_training_window", None)
     horizon = _label_horizon(config)
     positions = {date: idx for idx, date in enumerate(calendar.dates)}
 
-    def before(dates, boundary):
-        if boundary is None:
-            return dates
-        limit = positions[boundary]
-        return [date for date in dates if positions[date] + horizon < limit]
+    def settle(window, cutoff, lookahead):
+        prediction_start = window.predict_dates[0] if window.predict_dates else None
+        limit = min(positions[cutoff], positions[prediction_start] - 1) if prediction_start else positions[cutoff]
+        valid = [date for date in window.valid_dates if positions[date] + lookahead <= limit]
+        if window.valid_dates and not valid:
+            raise ValueError(f"{window.window_id}: no validation labels settle before prediction")
+        if valid:
+            limit = min(limit, positions[valid[0]] - 1)
+        train = [date for date in window.train_dates if positions[date] + lookahead <= limit]
+        if not train:
+            raise ValueError(f"{window.window_id}: no training labels settle before the next split")
+        return train, valid
 
     output = []
     for window in windows:
@@ -110,16 +119,15 @@ def build_windows(config: MlAlphaConfig, calendar: TradingCalendar) -> list[Trai
                 cutoff = available[-1] if available else None
         if cutoff is None:
             raise ValueError(f"{window.window_id}: no training information cutoff")
-        train_pool = _mature_dates(config, calendar, window.train_dates, cutoff)
-        valid_pool = _mature_dates(config, calendar, window.valid_dates, cutoff)
-        prediction_start = window.predict_dates[0] if window.predict_dates else None
-        valid = before(valid_pool, prediction_start)
-        if window.valid_dates and not valid:
-            raise ValueError(f"{window.window_id}: no validation labels settle before prediction")
-        train = before(train_pool, valid[0] if valid else prediction_start)
-        if not train:
-            raise ValueError(f"{window.window_id}: no training labels settle before the next split")
-        window = replace(window, train_dates=train, valid_dates=valid, training_cutoff_date=cutoff)
+        label_splits = None
+        if getattr(model, "independent_label_windows", False):
+            label_splits = {label.id: settle(window, cutoff, _label_horizon(config, labels=(label,)))
+                            for label in (config.label, *config.label.auxiliary)}
+            train, valid = (sorted({date for split in label_splits.values() for date in split[i]}) for i in (0, 1))
+        else:
+            train, valid = settle(window, cutoff, horizon)
+        window = replace(window, train_dates=train, valid_dates=valid, training_cutoff_date=cutoff,
+                         label_date_splits=label_splits)
         output.append(adjust(config, calendar, window) if adjust is not None else window)
     return output
 
@@ -132,9 +140,9 @@ def _mature_dates(config, calendar, dates, training_date):
     return [date for date in dates if positions[date] + horizon <= limit]
 
 
-def _label_horizon(config: MlAlphaConfig) -> int:
+def _label_horizon(config: MlAlphaConfig, *, labels=None) -> int:
     horizons = []
-    for label in (config.label, *config.label.auxiliary):
+    for label in labels if labels is not None else (config.label, *config.label.auxiliary):
         horizon = label.lookahead_days
         if horizon is None:
             match = re.fullmatch(r"future_(?:vwap|open_\d+m_vwap)_return_(\d+)d", label.id)
@@ -326,11 +334,20 @@ def _load_window_splits(config, dataset, calendar, window, progress):
     if config.preprocess.future_sector_ic_align:
         dataset.fit_window_preprocess(window.train_dates)
     if config.train_scheme.validation_unit != "rows":
+        def load_split(dates, name, index):
+            if window.label_date_splits is None:
+                return _load_bundle(config, dataset, calendar, dates, True, split_name=name)
+            columns_by_date = {date: [] for date in dates}
+            for label, split in window.label_date_splits.items():
+                for date in split[index]:
+                    columns_by_date[date].append(label)
+            return dataset.load(dates, True, split_name=name, label_columns_by_date=columns_by_date)
+
         progress.step("load_train")
-        train = _load_bundle(config, dataset, calendar, window.train_dates, True, split_name="train")
+        train = load_split(window.train_dates, "train", 0)
         progress.step("load_valid")
         try:
-            valid = _load_bundle(config, dataset, calendar, window.valid_dates, True, split_name="valid")
+            valid = load_split(window.valid_dates, "valid", 1)
         except BaseException:
             train.close()
             raise

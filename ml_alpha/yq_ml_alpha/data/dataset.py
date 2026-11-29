@@ -122,7 +122,8 @@ class DatasetBuilder:
             data_io.invalidate_parquet()
 
     @parquet_input_snapshot()
-    def load(self, dates: list[int], include_label: bool, split_name: str | None = None) -> DatasetBundle:
+    def load(self, dates: list[int], include_label: bool, split_name: str | None = None, *,
+             label_columns_by_date: dict[int, list[str]] | None = None) -> DatasetBundle:
         if self.future_pool is not None:
             self.future_pool.prepare(dates)
         if self.config.preprocess.future_sector_ic_align and self.future_sector_ic is None:
@@ -131,6 +132,10 @@ class DatasetBuilder:
             require_hdfs_input(self.config.label.root)
         graph_tensor = isinstance(self.feature_provider, DailySequenceProvider)
         lazy_tensor = isinstance(self.feature_provider, (DerivedChipAgeProvider, DailySequenceProvider))
+        if label_columns_by_date is not None and (not graph_tensor or not include_label):
+            raise ValueError("per-date label projection requires labeled daily tensor inputs")
+        read_labels = self._read_labels if label_columns_by_date is None else (
+            lambda date: self._read_labels(date, label_columns_by_date[date]))
         if lazy_tensor and self.config.preprocess.cross_section_transform != "none":
             raise ValueError("lazy tensors require transform=none")
         frames = []
@@ -157,21 +162,21 @@ class DatasetBuilder:
         try:
             prefetch_targets = getattr(getattr(self.feature_provider, "sequence", None), "prefetch_targets", None)
             sequence_labels = (
-                self._prefetch_sequence_labels(dates)
+                self._prefetch_sequence_labels(dates, read_labels)
                 if (prefetch_targets is not None or callable(batch_load)) and include_label
                 and data_io.backend(self.config.label.root) is not None
                 else {}
             )
             with prefetch_targets(dates) if prefetch_targets is not None else nullcontext():
                 return self._load_dates(dates, include_label, split_name, graph_tensor, lazy_tensor,
-                                        frames, total_dates, started, preloaded, sequence_labels)
+                                        frames, total_dates, started, preloaded, sequence_labels, read_labels)
         finally:
             if preloaded is not None: preloaded.close()
 
-    def _prefetch_sequence_labels(self, dates):
+    def _prefetch_sequence_labels(self, dates, read_labels):
         def load(date):
             try:
-                return date, self._read_labels(date)
+                return date, read_labels(date)
             except Exception as error:
                 # A date with no eligible stocks did not require a label file.
                 return date, error
@@ -183,7 +188,7 @@ class DatasetBuilder:
         return labels
 
     def _load_dates(self, dates, include_label, split_name, graph_tensor, lazy_tensor,
-                    frames, total_dates, started, preloaded, sequence_labels):
+                    frames, total_dates, started, preloaded, sequence_labels, read_labels):
         total_rows = 0
         pool_rows_before = pool_rows_after = 0
         pool_contracts_before: set[str] = set()
@@ -222,7 +227,7 @@ class DatasetBuilder:
                         if isinstance(labels, Exception):
                             raise labels
                     else:
-                        labels = self._read_labels(trade_date)
+                        labels = read_labels(trade_date)
                 if self.minute_frame:
                     feature_rows = len(frame)
                     frame = frame.merge(labels, on=self.config.key_columns, how="inner", validate="one_to_one")
@@ -546,13 +551,14 @@ class DatasetBuilder:
             reads.close()
         return len(missing)
 
-    def _read_labels(self, trade_date: int) -> pd.DataFrame:
+    def _read_labels(self, trade_date: int, columns=None) -> pd.DataFrame:
+        columns = self.config.label.columns if columns is None else columns
         if self.minute_frame:
             return read_minute(
-                self.config.label.root, trade_date, self.config.label.columns,
+                self.config.label.root, trade_date, columns,
                 require_hdfs=self.feature_provider.require_hdfs,
             )
-        return read_daily(self.config.label.root, trade_date, self.config.label.columns)
+        return read_daily(self.config.label.root, trade_date, columns)
 
     def _valid_label_rows(self, frame: pd.DataFrame, *, finite: bool = False) -> pd.Series:
         if self.config.label.auxiliary:

@@ -8,16 +8,14 @@ use crate::artifact_io::{self, StoragePathExt};
 use crate::calendar::TradingCalendar;
 use crate::config::EngineConfig;
 use crate::core::DatasetId;
-use crate::data::parquet_io::read_parquet;
 use crate::data::read_ahead::{read_filtered_inputs, visit_filtered_inputs, write_files};
 use crate::data::{ColumnData, DataCatalog, MarketDataLoader, Table};
-use crate::derive::storage::{derived_stock_bar_path, write_derived_parquet};
+use crate::derive::minute_ohlcv::{adjustment_factors, read_minute, Bar, Bars, MinuteDay, BARS_PER_DAY};
+use crate::derive::storage::write_derived_parquet;
 use crate::error::{err, Result};
 use crate::path_logsignature::PathLogSignature;
 use crate::progress::ProgressBar;
 
-const BAR_SIZE: usize = 5;
-const BARS_PER_DAY: usize = 240 / BAR_SIZE;
 const LOOKBACK: [usize; 2] = [20, 60];
 const ROOTS: [&str; 2] = ["gsm_alpha_5m", "gsm_alpha_daily"];
 const ORDER: usize = 5;
@@ -35,8 +33,6 @@ const PAIRS: [(usize, usize); 10] = [
 ];
 const VERSION: i32 = 1;
 const MINUTE_STEP: f64 = 1.0 / (LOOKBACK[0] * BARS_PER_DAY - 1) as f64;
-type Bar = [f64; 5];
-type MinuteDay = BTreeMap<String, [Bar; BARS_PER_DAY]>;
 type Daily = BTreeMap<String, Bar>;
 
 #[derive(Clone, Copy)]
@@ -73,133 +69,6 @@ fn output_path(root: &Path, branch: usize, date: i32) -> PathBuf {
         .join(ROOTS[branch])
         .join((date / 10000).to_string())
         .join(format!("{date}.parquet"))
-}
-
-fn adjustment_factors(loader: &MarketDataLoader, date: i32) -> Result<HashMap<String, f64>> {
-    let table =
-        loader.load_daily_by_dates(DatasetId::StockAdjFactor, &["adj_factor".into()], &[date])?;
-    if table.len == 0 {
-        return Err(err(format!("missing GSM adjustment data on {date}")));
-    }
-    let mut factors = HashMap::new();
-    for (code, factor) in table
-        .required_utf8("ts_code")?
-        .iter()
-        .zip(table.required_f64_cast("adj_factor")?)
-    {
-        if let (Some(code), Some(factor)) = (code, factor) {
-            if factors.insert(code.clone(), factor).is_some() {
-                return Err(err(format!(
-                    "duplicate GSM adjustment for {code} on {date}"
-                )));
-            }
-        }
-    }
-    Ok(factors)
-}
-
-struct Bars<'a> {
-    dates: Vec<Option<i32>>,
-    codes: &'a [Option<String>],
-    values: [Vec<Option<f64>>; 5],
-}
-
-impl<'a> Bars<'a> {
-    fn new(table: &'a Table, volume: &str) -> Result<Self> {
-        Ok(Self {
-            dates: table.required_i32_date_cast("trade_date")?,
-            codes: table.required_utf8("ts_code")?,
-            values: ["open", "high", "low", "close", volume]
-                .into_iter()
-                .map(|name| table.required_f64_cast(name))
-                .collect::<Result<Vec<_>>>()?
-                .try_into()
-                .map_err(|_| err("invalid GSM OHLCV width"))?,
-        })
-    }
-
-    fn code(&self, index: usize, date: i32) -> Result<&str> {
-        if self.dates[index] != Some(date) {
-            return Err(err(format!("invalid GSM source trading date on {date}")));
-        }
-        self.codes[index]
-            .as_deref()
-            .filter(|code| !code.is_empty())
-            .ok_or_else(|| err(format!("empty GSM stock code on {date}")))
-    }
-
-    fn bar(&self, index: usize, factor: Option<&f64>) -> Option<Bar> {
-        let factor = *factor.filter(|value| value.is_finite() && **value > 0.0)?;
-        let mut bar = std::array::from_fn(|column| self.values[column][index].unwrap_or(f64::NAN));
-        for price in &mut bar[..4] {
-            *price *= factor;
-        }
-        if bar[..4]
-            .iter()
-            .any(|price| !price.is_finite() || *price <= 0.0)
-            || !bar[4].is_finite()
-            || bar[4] < 0.0
-        {
-            return None;
-        }
-        bar[4] = bar[4].ln_1p();
-        Some(bar)
-    }
-}
-
-fn read_minute(root: &Path, date: i32, factors: &HashMap<String, f64>) -> Result<MinuteDay> {
-    let columns = [
-        "trade_date",
-        "ts_code",
-        "bar_index",
-        "minute_count",
-        "open",
-        "high",
-        "low",
-        "close",
-        "volume",
-    ]
-    .map(str::to_owned);
-    let table = read_parquet(
-        &derived_stock_bar_path(root, BAR_SIZE, date),
-        Some(&columns),
-    )?;
-    let bars = Bars::new(&table, "volume")?;
-    let indexes = table.required_i32_date_cast("bar_index")?;
-    let counts = table.required_i32_date_cast("minute_count")?;
-    let mut sessions = BTreeMap::new();
-    for row in 0..table.len {
-        let code = bars.code(row, date)?;
-        let slot = indexes[row]
-            .and_then(|index| usize::try_from(index).ok())
-            .filter(|&index| index < BARS_PER_DAY)
-            .ok_or_else(|| err(format!("invalid five-minute GSM bar index on {date}")))?;
-        let session = sessions.entry(code).or_insert([None; BARS_PER_DAY]);
-        let bar = if counts[row] == Some(BAR_SIZE as i32) {
-            bars.bar(row, factors.get(code))
-        } else {
-            None
-        };
-        if session[slot]
-            .replace(bar.unwrap_or([f64::NAN; 5]))
-            .is_some()
-        {
-            return Err(err(format!(
-                "duplicate GSM minute slot for {code} on {date}"
-            )));
-        }
-    }
-    Ok(sessions
-        .into_iter()
-        .filter_map(|(code, session)| {
-            let points = session.map(|bar| bar.unwrap_or([f64::NAN; 5]));
-            points
-                .iter()
-                .flatten()
-                .all(|value| value.is_finite())
-                .then(|| (code.to_owned(), points))
-        })
-        .collect())
 }
 
 fn read_daily(

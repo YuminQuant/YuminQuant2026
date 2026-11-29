@@ -11,6 +11,8 @@ pub mod gsm_alpha;
 pub mod logsig;
 pub mod logsig_price;
 pub mod logsigrnn;
+pub mod minute_logsig;
+mod minute_ohlcv;
 pub mod request;
 pub mod storage;
 pub mod stock_relations;

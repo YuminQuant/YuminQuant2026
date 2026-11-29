@@ -9,44 +9,12 @@ from yq_ml_alpha.data.filters import TradeFilters
 from yq_ml_alpha.data.stores import read_keyed_daily
 from yq_ml_alpha.data.universe import Universe
 from yq_ml_alpha.features.daily_sequence import DailySequenceProvider
-from yq_ml_alpha.features.transforms import zscore_observed
+from yq_ml_alpha.features.moneyflow import FLOW_COLUMNS, MoneyFlowHistory
+from yq_ml_alpha.features.transforms import window_zscore, zscore_observed
 from yq_ml_alpha.output.parquet_reader import transient_parquet_tables
 
 
 OHLCV = ['open', 'high', 'low', 'close', 'vol']
-FLOW_BUCKETS = ('sm', 'md', 'lg', 'elg')
-FLOW_FIELDS = [f'{side}_{bucket}_amount' for side in ('buy', 'sell') for bucket in FLOW_BUCKETS]
-FLOW_COLUMNS = [f'{feature}_{bucket}' for feature in ('imbalance', 'share') for bucket in FLOW_BUCKETS]
-
-
-def _flow_values(amounts):
-    buy, sell = np.split(amounts, 2, axis=1)
-    turnover = buy + sell
-    total = turnover.sum(axis=1, keepdims=True)
-    imbalance = np.divide(buy - sell, turnover, out=np.zeros_like(turnover), where=turnover > 0)
-    shares = np.divide(turnover, total, out=np.zeros_like(turnover), where=total > 0)
-    return np.concatenate((imbalance, shares), axis=1).astype(np.float32)
-
-
-class MoneyFlowHistory(DailyTensorSequence):
-    def __init__(self, root, length):
-        super().__init__(root, FLOW_COLUMNS, (len(FLOW_COLUMNS),), length=length)
-
-    def _load_day(self, date):
-        with transient_parquet_tables():
-            frame = read_keyed_daily(self.root, date, FLOW_FIELDS).set_index('ts_code')
-        amounts = frame[FLOW_FIELDS].to_numpy(dtype=np.float64, na_value=np.nan)
-        present = np.isfinite(amounts).all(axis=1) & (amounts >= 0).all(axis=1)
-        return pd.DataFrame(_flow_values(amounts[present]), index=frame.index[present], columns=self.columns)
-
-
-def _window_zscore(values, axes, eps):
-    mean = values.mean(axis=axes, keepdims=True, dtype=np.float64)
-    std = values.std(axis=axes, keepdims=True, dtype=np.float64)
-    np.subtract(values, mean, out=values)
-    np.divide(values, np.where(std > eps, std, 1.0), out=values)
-    # Constant/near-constant series contribute no standardized signal.
-    np.copyto(values, 0, where=std <= eps)
 
 
 class PatchStockHistory(DailyTensorSequence):
@@ -105,9 +73,9 @@ class PatchStockHistory(DailyTensorSequence):
         market = np.ascontiguousarray(daily[:, :, :len(OHLCV)])
         barra = np.ascontiguousarray(daily[:, :, len(OHLCV):])
         flow = self.flow.get(date, symbols)
-        _window_zscore(market[:, :, :4], (1, 2), self.eps)
-        _window_zscore(market[:, :, 4:], 1, self.eps)
-        _window_zscore(flow, 1, self.eps)
+        window_zscore(market[:, :, :4], (1, 2), self.eps)
+        window_zscore(market[:, :, 4:], 1, self.eps)
+        window_zscore(flow, 1, self.eps)
         return barra, market, flow
 
     def close(self):

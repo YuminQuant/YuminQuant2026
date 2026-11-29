@@ -1,0 +1,98 @@
+factor_id = "mamba_risk_flow"
+tags = ["DBZQ", "mamba", "logsig", "price_volume", "moneyflow", "graph_risk", "neutralized"]
+data_root = "data"
+data_version = "dbzq_minute_ohlcv_logsig_v1"
+
+[output]
+kind = "factor"
+id = "mamba_risk_flow"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
+
+[dates]
+train = [20110101, 20251231]
+predict = [20160101, 20260424]
+
+[sample]
+train_frequency = "5"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "yearly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_vwap_return_5d"
+lookahead_days = 6
+
+[[label.auxiliary]]
+id = "future_vwap_return_10d"
+lookahead_days = 11
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "none"
+
+[features]
+type = "mamba_risk_flow"
+root = "data/derived/stock/minute_ohlcv_logsig"
+columns = "__all__"
+
+[features.params]
+sequence_length = 20
+include_flow = true
+correlation_history = 30
+correlation_threshold = 0.7
+correlation_block_size = 512
+barra_columns = ["DIVIDEND_YIELD", "GROWTH", "LIQUIDITY", "MOMENTUM", "QUALITY", "SENTIMENT", "SIZE", "VALUE", "VOLATILITY"]
+
+[materialize]
+predict_batch_size = 20
+
+[diagnostics]
+enabled = true
+print_epoch = true
+write_loss_history = true
+write_model_info = true
+write_window_summary = true
+
+[model]
+name = "mamba_risk_flow"
+class = "yq_ml_alpha.models.mamba_risk_flow_model.MambaRiskFlowModel"
+artifact_dir = "data/model_workspace/mamba_risk_flow/artifacts"
+
+[model.params]
+hidden_size = 32
+state_size = 8
+expansion = 2
+dt_rank = 4
+conv_kernel = 4
+dt_min = 0.001
+dt_max = 0.1
+mamba_layers = 1
+risk_hidden_size = 32
+risk_layers = 2
+label_neutralize = "barra:SIZE+sector"
+risk_label_neutralize = "barra:DIVIDEND_YIELD,GROWTH,LIQUIDITY,MOMENTUM,QUALITY,SENTIMENT,SIZE,VALUE,VOLATILITY+sector"
+risk_penalty = 1.0
+batch_size = 5000
+gradient_checkpointing = true
+lr = 0.001
+grad_clip = 3.0
+eps = 0.00000001
+epochs = 100
+patience = 10
+seed = 42
+device = "auto"

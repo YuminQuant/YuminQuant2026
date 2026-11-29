@@ -51,6 +51,8 @@ def artifact_identity(config, window, dataset, *, future_sector_ic=None) -> dict
         if future_sector_ic is None:
             raise ValueError("missing fitted futures sector IC directions")
         identity["future_sector_ic"] = future_sector_ic
+    if getattr(window, "label_date_splits", None) is not None:
+        identity["label_date_splits"] = window.label_date_splits
     if config.calendar_exchange != "SSE":
         identity["calendar_exchange"] = config.calendar_exchange
     if getattr(window, "activation_date", None) is not None:

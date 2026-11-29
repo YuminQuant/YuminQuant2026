@@ -360,3 +360,12 @@ def dense_float32_features(frame: pd.DataFrame, columns: list[str]) -> np.ndarra
         .astype("float32")
         .to_numpy()
     )
+
+
+def window_zscore(values, axes, eps):
+    mean = values.mean(axis=axes, keepdims=True, dtype=np.float64)
+    std = values.std(axis=axes, keepdims=True, dtype=np.float64)
+    np.subtract(values, mean, out=values)
+    np.divide(values, np.where(std > eps, std, 1.0), out=values)
+    # Constant/near-constant series contribute no standardized signal.
+    np.copyto(values, 0, where=std <= eps)

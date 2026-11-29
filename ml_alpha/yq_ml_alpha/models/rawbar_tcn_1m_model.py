@@ -1,40 +1,19 @@
 """Changjiang five-day ensemble of independent intraday TCNs, with Loss4."""
 from __future__ import annotations
 
-import numpy as np
-
+from yq_ml_alpha.data.daily_tensor_sequence import DailyWindowTensor
 from yq_ml_alpha.features.tcn_minute_sequence import MINUTE_COLUMNS, TCNMinuteHistory, TCNMinuteSequenceProvider
 from yq_ml_alpha.models.bar_panel_model import BarPanelAlphaModel, normalize_bar_params
 from yq_ml_alpha.models.bar_training import fit_bar_panel
 from yq_ml_alpha.models.training_losses import rank_return_targets, unit_centered
 
 
-class _MinuteWindowTensor:
-    """Stock-row indexing over cached daily bars, with no expanded dataset."""
-
-    def __init__(self, bundle, params):
-        source = bundle.tensor_source
-        expected = (params["sessions"], params["bars_per_session"])
-        if not isinstance(source, TCNMinuteHistory) or (source.length, source.bars_per_session) != expected:
-            raise ValueError("minute TCN requires matching five-session minute histories")
-        self.source = source
-        self.dates = bundle.frame.trade_date.to_numpy()
-        self.symbols = bundle.frame.ts_code.to_numpy()
-        self.shape = (len(bundle.frame), params["sequence_length"], params["input_size"])
-        self.ndim = len(self.shape)
-
-    def __getitem__(self, rows):
-        dates = self.dates[rows]
-        unique_dates = np.unique(dates)
-        if len(unique_dates) == 1:
-            values = self.source.get(int(unique_dates[0]), self.symbols[rows])
-            return values.reshape(-1, *self.shape[1:])
-        output = np.empty((len(rows), *self.shape[1:]), dtype=np.float32)
-        for date in unique_dates:
-            selected = dates == date
-            values = self.source.get(int(date), self.symbols[rows[selected]])
-            output[selected] = values.reshape(-1, *self.shape[1:])
-        return output
+def _minute_window_tensor(bundle, params):
+    source = bundle.tensor_source
+    expected = (params["sessions"], params["bars_per_session"])
+    if not isinstance(source, TCNMinuteHistory) or (source.length, source.bars_per_session) != expected:
+        raise ValueError("minute TCN requires matching five-session minute histories")
+    return DailyWindowTensor(source, bundle.frame)
 
 
 class RawBarTCN1mAlphaModel(BarPanelAlphaModel):
@@ -168,16 +147,17 @@ class RawBarTCN1mAlphaModel(BarPanelAlphaModel):
         valid = rank_return_targets(valid_bundle.frame, context.label_column)
         fit_bar_panel(
             self, train, valid, context,
-            train_tensor=_MinuteWindowTensor(train_bundle, params),
-            valid_tensor=_MinuteWindowTensor(valid_bundle, params),
+            train_tensor=_minute_window_tensor(train_bundle, params),
+            valid_tensor=_minute_window_tensor(valid_bundle, params),
             validation_loss=self._loss, validation_forward=lambda model: model.components,
             train_full_date=True, require_valid_loss=True, loss_name="loss4_negative_branch_and_ensemble_pearson_ic",
             train_loss_log_key="rawbar_tcn_1m_train_loss",
             missing_loss_error="minute TCN requires finite training and validation objectives",
+            profile_batches=True,
         )
         self.model_info.update(sessions=params["sessions"], bars_per_session=params["bars_per_session"],
                                receptive_field=485, label_transform="date_cross_section_percentile_rank",
                                prediction="equal_weight_intraday_branch_mean")
 
     def predict_bundle(self, bundle, context):
-        return self._predict_tensor(bundle.frame, _MinuteWindowTensor(bundle, self.params), context)
+        return self._predict_tensor(bundle.frame, _minute_window_tensor(bundle, self.params), context)

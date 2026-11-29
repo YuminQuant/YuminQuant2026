@@ -48,6 +48,43 @@ def shared_prediction_day(key, load):
     return value
 
 
+class DailyWindowTensor:
+    """Gather batches from cached daily data using one prepared index per target date."""
+
+    ndim = 3
+
+    def __init__(self, source, frame):
+        steps, channels = source.shape
+        self.source = source
+        self.dates = frame.trade_date.to_numpy()
+        self.symbols = frame.ts_code.to_numpy()
+        self.shape = (len(frame), source.length * steps, channels)
+        self._date_rows = frame.groupby("trade_date", sort=False).indices
+        self._rows_within_date = np.empty(len(frame), dtype=np.intp)
+        for rows in self._date_rows.values():
+            self._rows_within_date[rows] = np.arange(len(rows))
+        self._windows = {}
+
+    def _gather(self, date, rows):
+        date_rows = self._date_rows[date]
+        if date not in self._windows:
+            self._windows[date] = self.source.prepare_window(date, self.symbols[date_rows])
+        window = self._windows[date]
+        selection = slice(None) if np.array_equal(rows, date_rows) else self._rows_within_date[rows]
+        values = self.source.get_prepared(window, selection)
+        return values.reshape(len(rows), *self.shape[1:])
+
+    def __getitem__(self, rows):
+        dates = self.dates[rows]
+        if len(dates) and np.all(dates == dates[0]):
+            return self._gather(int(dates[0]), rows)
+        result = np.empty((len(rows), *self.shape[1:]), dtype=np.float32)
+        for date in np.unique(dates):
+            selected = dates == date
+            result[selected] = self._gather(int(date), rows[selected])
+        return result
+
+
 class DailyTensorSequence:
     time_major_batch = False
     cache_window_alignment = True
@@ -254,6 +291,9 @@ class DailyTensorSequence:
         return self._symbols.tolist()
 
     def get(self, date, symbols):
+        return self.get_prepared(self.prepare_window(date, symbols), slice(None))
+
+    def prepare_window(self, date, symbols):
         if date != self._active_date or self._symbols is None:
             self.symbols(date)
         dates = self.window_dates(date)
@@ -263,27 +303,34 @@ class DailyTensorSequence:
         selected = None if requested.equals(self._symbols) else self._symbols.get_indexer(requested)
         if selected is not None and (selected < 0).any():
             raise ValueError(f"requested stocks lack complete sequence history: {date}")
+        return tuple(
+            (day, self._positions_by_day[day] if selected is None else self._positions_by_day[day][selected])
+            for day in dates
+        )
+
+    def daily_values(self, date):
+        values = self._arrays.get(date)
+        return self.cache[date][0].to_numpy(copy=False) if values is None else values
+
+    def get_prepared(self, window, selection):
+        first_rows = window[0][1][selection]
+        count = len(first_rows)
         if self.time_major_batch:
             # RNN encoders accept the resulting strided stock-major view.
-            result = np.empty((self.length, len(symbols), len(self.columns)), dtype="float32")
+            result = np.empty((self.length, count, len(self.columns)), dtype="float32")
         else:
-            result = np.empty((len(symbols), self.length, len(self.columns)), dtype="float32")
-        for i, day in enumerate(dates):
-            positions = self._positions_by_day[day]
-            if selected is not None:
-                positions = positions[selected]
-            values = self._arrays.get(day)
-            if values is None:
-                values = self.cache[day][0].to_numpy(copy=False)
-            if not self.time_major_batch:
-                result[:, i] = values[positions]
-            elif day not in self._arrays:
-                result[i] = values[positions]
+            result = np.empty((count, self.length, len(self.columns)), dtype="float32")
+        for i, (day, rows) in enumerate(window):
+            positions = first_rows if i == 0 else rows[selection]
+            values = self.daily_values(day)
+            destination = result[i] if self.time_major_batch else result[:, i]
+            if destination.flags.c_contiguous and values.flags.c_contiguous and values.dtype == result.dtype:
+                np.take(values, positions, axis=0, out=destination, mode="clip")
             else:
-                np.take(values, positions, axis=0, out=result[i], mode="clip")
+                destination[...] = values[positions]
         if self.time_major_batch:
-            return result.reshape(self.length, len(symbols), *self.shape).swapaxes(0, 1)
-        return result.reshape(len(symbols), self.length, *self.shape)
+            return result.reshape(self.length, count, *self.shape).swapaxes(0, 1)
+        return result.reshape(count, self.length, *self.shape)
 
     def close(self):
         self._active_date = None

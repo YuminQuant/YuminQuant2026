@@ -27,6 +27,7 @@ class TCNMinuteHistory(DailyTensorSequence):
         self.bars_per_session = len(self.minute_labels)
         super().__init__(root, _feature_columns(MINUTE_COLUMNS, self.bars_per_session),
                          (self.bars_per_session, len(MINUTE_COLUMNS)), length=sessions)
+        self._activity_bounds = {}
 
     def _load_day(self, date):
         path = daily_path(self.root, date)
@@ -56,16 +57,38 @@ class TCNMinuteHistory(DailyTensorSequence):
         return pd.DataFrame(aligned.reshape(len(aligned), len(self.columns)),
                             index=pd.Index(symbols[complete], name="ts_code"), columns=self.columns, copy=False)
 
-    def get(self, date, symbols):
-        values = super().get(date, symbols)
+    def prepare_window(self, date, symbols):
+        rows = super().prepare_window(date, symbols)
+        first_day, first_rows = rows[0]
+        opening_price = self.daily_values(first_day)[first_rows, 0]
+        lows = []
+        highs = []
+        for day, positions in rows:
+            if day not in self._activity_bounds:
+                daily = self.daily_values(day).reshape(-1, *self.shape)
+                activity = daily[..., 4:]
+                self._activity_bounds[day] = activity.min(axis=1), activity.max(axis=1)
+            daily_low, daily_high = self._activity_bounds[day]
+            lows.append(daily_low[positions])
+            highs.append(daily_high[positions])
+        low = np.minimum.reduce(lows)
+        spread = np.maximum.reduce(highs) - low
+        return rows, opening_price, low, spread
+
+    def get_prepared(self, window, selection):
+        rows, opening_price, low, spread = window
+        values = super().get_prepared(rows, selection)
         prices = values[..., :4]
-        prices /= values[:, 0, 0, 0].copy()[:, None, None, None]
+        prices /= opening_price[selection, None, None, None]
         activity = values[..., 4:]
-        low = activity.min(axis=(1, 2), keepdims=True)
-        spread = activity.max(axis=(1, 2), keepdims=True) - low
-        activity -= low
+        activity -= low[selection, None, None, :]
+        spread = spread[selection, None, None, :]
         np.divide(activity, spread, out=activity, where=spread > 0)
         return values
+
+    def close(self):
+        super().close()
+        self._activity_bounds.clear()
 
 
 class TCNMinuteSequenceProvider(DailySequenceProvider):

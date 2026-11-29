@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import time
+from contextlib import contextmanager, nullcontext
 from typing import Any
 
 import numpy as np
@@ -15,6 +16,48 @@ from yq_ml_alpha.models.base import ModelContext
 from yq_ml_alpha.models.torch_support import (
     _cpu_state_dict, _device, _diagnostics, _release_torch_memory, _set_seed, _torch_modules,
 )
+
+
+class _BarBatchTimings:
+    """Accumulate host assembly time and device stream intervals for one split."""
+
+    def __init__(self, torch, device):
+        self.stream = torch.cuda.current_stream(device) if torch.device(device).type == "cuda" else None
+        self.event = torch.cuda.Event if self.stream is not None else None
+        self.seconds = dict(assembly_s=0.0, transfer_s=0.0, compute_s=0.0)
+        self.events = []
+
+    @contextmanager
+    def measure(self, stage):
+        if self.event is not None and stage != "assembly_s":
+            start = self.event(enable_timing=True)
+            end = self.event(enable_timing=True)
+            start.record(self.stream)
+            try:
+                yield
+            finally:
+                end.record(self.stream)
+                self.events.append((stage, start, end))
+        elif stage == "transfer_s":
+            yield
+        else:
+            start = time.perf_counter()
+            try:
+                yield
+            finally:
+                self.seconds[stage] += time.perf_counter() - start
+
+    def report(self, split):
+        if self.events:
+            self.events[-1][2].synchronize()
+        for stage, start, end in self.events:
+            self.seconds[stage] += start.elapsed_time(end) / 1000
+        self.events.clear()
+        return {f"{split}_{stage}": seconds for stage, seconds in self.seconds.items()}
+
+
+def _without_timing(_stage):
+    return nullcontext()
 
 
 class DatewiseICBarAlphaModel(BarPanelAlphaModel):
@@ -54,7 +97,7 @@ def fit_bar_panel(
     alpha, train_data, valid_data, context, *,
     train_tensor, valid_tensor, validation_loss, loss_name, train_loss_log_key,
     missing_loss_error, validation_forward=None, train_full_date=False, require_valid_loss=False,
-    min_delta=1e-12, chronological_training=False,
+    min_delta=1e-12, chronological_training=False, profile_batches=False,
 ):
     torch, nn = _torch_modules()
     alpha.params = alpha._normalize_params(context.model_params)
@@ -86,6 +129,9 @@ def fit_bar_panel(
     chronological_rng = np.random.default_rng(int(alpha.params["seed"])) if chronological_training else None
 
     for epoch in range(1, epochs + 1):
+        train_timings = _BarBatchTimings(torch, device) if profile_batches else None
+        valid_timings = _BarBatchTimings(torch, device) if profile_batches else None
+        measure = train_timings.measure if train_timings is not None else _without_timing
         alpha.model.train()
         date_order = list(train_groups)
         rng = np.random.default_rng(int(alpha.params["seed"]) + epoch)
@@ -111,17 +157,21 @@ def fit_bar_panel(
                     continue
                 x_tensor = y_tensor = loss = None
                 try:
-                    x_np = _bar_tensor_batch(train_data, context.feature_columns, batch_rows, alpha.params, train_tensor)
-                    y_np = train_data.loc[batch_rows, context.label_column].astype("float32").to_numpy()
-                    x_tensor = torch.from_numpy(x_np).to(device)
-                    y_tensor = torch.from_numpy(y_np).to(device)
-                    optimizer.zero_grad()
-                    loss = alpha._backward_batch(torch, x_tensor, y_tensor)
-                    if loss is None:
-                        continue
-                    optimizer.step()
+                    with measure("assembly_s"):
+                        x_np = _bar_tensor_batch(train_data, context.feature_columns, batch_rows, alpha.params, train_tensor)
+                        y_np = train_data.loc[batch_rows, context.label_column].astype("float32").to_numpy()
+                    with measure("transfer_s"):
+                        x_tensor = torch.from_numpy(x_np).to(device)
+                        y_tensor = torch.from_numpy(y_np).to(device)
+                    with measure("compute_s"):
+                        optimizer.zero_grad()
+                        loss = alpha._backward_batch(torch, x_tensor, y_tensor)
+                        if loss is None:
+                            continue
+                        optimizer.step()
                     batch_count = int(len(batch_rows))
-                    train_loss_sum += float(loss.detach().cpu().item()) * batch_count
+                    with measure("transfer_s"):
+                        train_loss_sum += float(loss.detach().cpu().item()) * batch_count
                     train_count += batch_count
                 finally:
                     del x_tensor, y_tensor, loss
@@ -138,6 +188,7 @@ def fit_bar_panel(
             tensor=valid_tensor,
             loss_fn=validation_loss,
             forward=validation_forward,
+            timings=valid_timings,
         )
         if require_valid_loss and valid_loss is None:
             raise ValueError(missing_loss_error)
@@ -154,6 +205,10 @@ def fit_bar_panel(
         elif valid_groups:
             stale_epochs += 1
 
+        timings = {}
+        if profile_batches:
+            timings.update(train_timings.report("train"))
+            timings.update(valid_timings.report("valid"))
         row = {
             "window_id": window_id,
             "epoch": epoch,
@@ -165,15 +220,17 @@ def fit_bar_panel(
             "elapsed_seconds": time.perf_counter() - started_at,
             "device": str(device),
             "model_class": alpha.__class__.__name__,
+            **timings,
         }
         alpha.loss_history.append(row)
 
         if diagnostics["enabled"] and diagnostics["print_epoch"]:
             train_text = "nan" if train_loss is None else f"{train_loss:.6g}"
             valid_text = "nan" if valid_loss is None else f"{valid_loss:.6g}"
+            timing_text = "".join(f" {name}={value:.3f}" for name, value in timings.items())
             print(
                 f"window={window_id} epoch={epoch} {train_loss_log_key}={train_text} "
-                f"valid_loss={valid_text} best={best_loss:.6g} patience={stale_epochs}/{patience}",
+                f"valid_loss={valid_text} best={best_loss:.6g} patience={stale_epochs}/{patience}{timing_text}",
                 flush=True,
             )
 
@@ -212,23 +269,32 @@ def fit_bar_panel(
 
 def evaluate_bar_panel(
     torch, model, frame, groups, context, params, device, tensor: np.ndarray | None = None, *, loss_fn, forward=None,
+    timings=None,
 ) -> float | None:
     predict = model if forward is None else forward(model)
+    measure = timings.measure if timings is not None else _without_timing
 
     def predict_rows(rows):
-        x_np = _bar_tensor_batch(frame, context.feature_columns, rows, params, tensor)
-        return predict(torch.from_numpy(x_np).to(device))
+        with measure("assembly_s"):
+            x_np = _bar_tensor_batch(frame, context.feature_columns, rows, params, tensor)
+        with measure("transfer_s"):
+            x_tensor = torch.from_numpy(x_np).to(device)
+        with measure("compute_s"):
+            return predict(x_tensor)
 
-    return evaluate_date_batches(torch, model, frame, groups, context, params, predict_rows, loss_fn=loss_fn)
+    return evaluate_date_batches(torch, model, frame, groups, context, params, predict_rows, loss_fn=loss_fn,
+                                 timings=timings)
 
 
-def evaluate_date_batches(torch, model, frame, groups, context, params, predict_rows, *, loss_fn) -> float | None:
+def evaluate_date_batches(torch, model, frame, groups, context, params, predict_rows, *, loss_fn,
+                          timings=None) -> float | None:
     """Bound forward-pass memory while evaluating each full date."""
     if frame.empty or not groups:
         return None
     was_training = model.training
     model.eval()
     losses = []
+    measure = timings.measure if timings is not None else _without_timing
     try:
         with torch.no_grad():
             for rows in groups.values():
@@ -237,7 +303,9 @@ def evaluate_date_batches(torch, model, frame, groups, context, params, predict_
                 predictions = []
                 for start in range(0, len(rows), int(params["batch_size"])):
                     batch_rows = rows[start : start + int(params["batch_size"])]
-                    predictions.append(predict_rows(batch_rows).detach().cpu())
+                    scores = predict_rows(batch_rows)
+                    with measure("transfer_s"):
+                        predictions.append(scores.detach().cpu())
                 pred = torch.cat(predictions)
                 y_np = frame.loc[rows, context.label_column].astype("float32").to_numpy()
                 loss = loss_fn(torch, pred, torch.from_numpy(y_np))

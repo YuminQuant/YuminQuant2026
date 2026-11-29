@@ -1,0 +1,87 @@
+factor_id = "patchstock_flow_daily"
+tags = ["DBZQ", "patchstock", "price_volume", "moneyflow", "stock_attention", "neutralized"]
+data_root = "data"
+data_version = "dbzq_patchstock_daily_flow_v1"
+
+[output]
+kind = "factor"
+id = "patchstock_flow_daily"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
+
+[dates]
+train = [20110101, 20251231]
+predict = [20160101, 20260424]
+
+[sample]
+train_frequency = "5"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "yearly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_vwap_return_20d"
+lookahead_days = 21
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "none"
+
+[features]
+type = "patchstock_flow"
+root = "data/chn_stock_data/daily/pv"
+columns = "__all__"
+
+[features.params]
+sequence_length = 60
+flow_length = 20
+history_start_date = 20110104
+barra_columns = ["DIVIDEND_YIELD", "GROWTH", "LIQUIDITY", "MOMENTUM", "QUALITY", "SENTIMENT", "SIZE", "VALUE", "VOLATILITY"]
+
+[materialize]
+predict_batch_size = 20
+
+[diagnostics]
+enabled = true
+print_epoch = true
+write_loss_history = true
+write_model_info = true
+write_window_summary = true
+
+[model]
+name = "patchstock_flow_daily"
+class = "yq_ml_alpha.models.patchstock_flow_model.PatchStockFlowModel"
+artifact_dir = "data/model_workspace/patchstock_flow_daily/artifacts"
+
+[model.params]
+width = 64
+attention_heads = 4
+feedforward_width = 128
+encoder_layers = 1
+dropout = 0.1
+batch_size = 5000
+query_block_size = 512
+gradient_checkpointing = true
+label_neutralize = "barra:SIZE+sector"
+output_neutralize = "barra:SIZE+sector"
+lr = 0.001
+grad_clip = 3.0
+eps = 1e-8
+epochs = 100
+patience = 10
+seed = 42
+device = "auto"

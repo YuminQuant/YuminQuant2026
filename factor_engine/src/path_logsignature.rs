@@ -86,6 +86,10 @@ impl PathLogSignature {
         self.projection.len()
     }
 
+    pub(crate) fn signature_width(&self) -> usize {
+        self.width
+    }
+
     /// Flattened successive increments; no basepoint augmentation is added.
     pub fn signature(&self, increments: &[f64]) -> Result<Vec<f64>> {
         if increments.len() % self.dimension != 0 || !increments.iter().all(|v| v.is_finite()) {

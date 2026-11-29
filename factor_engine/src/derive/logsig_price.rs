@@ -457,42 +457,62 @@ pub fn derive(config: &EngineConfig, request: &PriceLogsigRequest) -> Result<()>
                 } else {
                     Vec::new()
                 };
-                let mut written = 0;
+                let rows = if price_pending {
+                    let engine = engine.as_ref().expect("selected price Logsig branch");
+                    let width = engine.signature_width();
+                    pool.install(|| {
+                        codes
+                            .par_iter()
+                            .map_init(
+                                || SignatureScratch::new(width),
+                                |scratch, code| {
+                                    let days =
+                                        sections.iter().map(|day| &day[code]).collect::<Vec<_>>();
+                                    let mut row = [Vec::new(), Vec::new(), Vec::new()];
+                                    for branch in 0..VOLUME {
+                                        if outputs[branch] {
+                                            row[branch] =
+                                                window_features(engine, &days, branch, scratch)?;
+                                        }
+                                    }
+                                    Ok(row)
+                                },
+                            )
+                            .collect::<Result<Vec<_>>>()
+                    })?
+                } else {
+                    Vec::new()
+                };
+                let mut tables = Vec::new();
                 for (branch, needed) in outputs.into_iter().enumerate() {
                     if !needed {
                         continue;
                     }
                     let path = branch_path(root, date, branch);
-                    let _guard = crate::artifact_io::lock(&path)?;
-                    if request.overwrite || !path.storage_exists() {
-                        let table = if branch == VOLUME {
-                            volume.features(date, &pool)?
-                        } else {
-                            let engine = engine.as_ref().expect("selected price Logsig branch");
-                            let rows = pool.install(|| {
-                                codes
-                                    .par_iter()
-                                    .map(|code| {
-                                        let days = sections
-                                            .iter()
-                                            .map(|day| &day[code])
-                                            .collect::<Vec<_>>();
-                                        let mut scratch =
-                                            SignatureScratch::new(days[0].paths[branch].len());
-                                        window_features(engine, &days, branch, &mut scratch)
-                                    })
-                                    .collect::<Result<Vec<_>>>()
-                            })?;
-                            feature_table(
-                                date,
-                                codes.clone(),
-                                rows.into_iter().flatten().collect(),
-                            )?
-                        };
-                        write_derived_parquet(&path, &table)?;
-                        written += 1;
-                    }
+                    let table = if branch == VOLUME {
+                        volume.features(date, &pool)?
+                    } else {
+                        feature_table(
+                            date,
+                            codes.clone(),
+                            rows.iter()
+                                .flat_map(|row| row[branch].iter().copied())
+                                .collect(),
+                        )?
+                    };
+                    tables.push((path, table));
                 }
+                let written =
+                    crate::data::read_ahead::write_files(root, tables, |(path, table)| {
+                        let _guard = crate::artifact_io::lock(&path)?;
+                        if request.overwrite || !path.storage_exists() {
+                            write_derived_parquet(&path, &table)?;
+                            return Ok(1usize);
+                        }
+                        Ok(0)
+                    })?
+                    .into_iter()
+                    .sum::<usize>();
                 progress.tick(format!("date={date} files_written={written}"));
                 Ok(())
             },

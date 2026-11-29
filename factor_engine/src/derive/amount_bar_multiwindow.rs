@@ -28,11 +28,14 @@ use crate::path_logsignature::PathLogSignature;
 use crate::progress::ProgressBar;
 
 const MINUTES: usize = 240;
-const SCALES: [usize; 2] = [48, 24];
-const WINDOWS: [usize; 6] = [1, 3, 5, 10, 20, 60];
-const HISTORY: usize = 60;
+const BAR_COUNT: usize = 48;
+const WINDOWS: [usize; 3] = [10, 20, 40];
+const HISTORY: usize = WINDOWS[WINDOWS.len() - 1];
 const BLOCK_DAYS: usize = 5;
-const VERSION: i32 = 1;
+const BAR_VERSION: i32 = 2;
+const FEATURE_VERSION: i32 = 3;
+const BAR_ROOT: &str = "amount_bar_ohlcva/v2";
+const FEATURE_ROOT: &str = "amount_bar_multiwindow/v3";
 const FIELDS: [&str; 6] = ["open", "high", "low", "close", "volume", "amount"];
 const PAIRS: [(usize, usize); 15] = [
     (0, 1),
@@ -52,7 +55,6 @@ const PAIRS: [(usize, usize); 15] = [
     (4, 5),
 ];
 type Point = [f64; 6];
-type StockBars = [Vec<AmountBar>; 2];
 
 #[derive(Clone, Copy)]
 struct AmountBar {
@@ -113,7 +115,7 @@ fn input_bars(minutes: &[Point; MINUTES], cumulative: &[f64], count: usize) -> V
     bars
 }
 
-fn read_minutes(catalog: &DataCatalog, date: i32) -> Result<BTreeMap<String, StockBars>> {
+fn read_minutes(catalog: &DataCatalog, date: i32) -> Result<BTreeMap<String, Vec<AmountBar>>> {
     let path = catalog
         .minute_file(DatasetId::StockMinute1m, date)
         .ok_or_else(|| err(format!("missing 1m amount bar input on {date}")))?;
@@ -168,30 +170,26 @@ fn read_minutes(catalog: &DataCatalog, date: i32) -> Result<BTreeMap<String, Sto
             (cumulative[MINUTES].is_finite() && cumulative[MINUTES] > 0.0).then(|| {
                 (
                     code.to_owned(),
-                    SCALES.map(|scale| input_bars(&minutes, &cumulative, scale)),
+                    input_bars(&minutes, &cumulative, BAR_COUNT),
                 )
             })
         })
         .collect())
 }
 
-fn bar_table(date: i32, stocks: &BTreeMap<String, StockBars>) -> Result<Table> {
-    let count = stocks.len() * SCALES.iter().sum::<usize>();
+fn bar_table(date: i32, stocks: &BTreeMap<String, Vec<AmountBar>>) -> Result<Table> {
+    let count = stocks.len() * BAR_COUNT;
     let mut symbols = Vec::with_capacity(count);
-    let mut resolution = Vec::with_capacity(count);
     let mut index = Vec::with_capacity(count);
     let mut last = Vec::with_capacity(count);
     let mut columns: [Vec<Option<f64>>; 6] = std::array::from_fn(|_| Vec::with_capacity(count));
-    for (code, paths) in stocks {
-        for (scale, bars) in SCALES.into_iter().zip(paths) {
-            for (i, bar) in bars.iter().enumerate() {
-                symbols.push(Some(code.clone()));
-                resolution.push(Some(scale as i32));
-                index.push(Some(i as i32));
-                last.push(Some(bar.end_minute as i32));
-                for (column, value) in columns.iter_mut().zip(bar.values) {
-                    column.push(Some(value));
-                }
+    for (code, bars) in stocks {
+        for (i, bar) in bars.iter().enumerate() {
+            symbols.push(Some(code.clone()));
+            index.push(Some(i as i32));
+            last.push(Some(bar.end_minute as i32));
+            for (column, value) in columns.iter_mut().zip(bar.values) {
+                column.push(Some(value));
             }
         }
     }
@@ -201,12 +199,15 @@ fn bar_table(date: i32, stocks: &BTreeMap<String, StockBars>) -> Result<Table> {
             ColumnData::I32(vec![Some(date); count]),
         ),
         ("ts_code".into(), ColumnData::Utf8(symbols)),
-        ("bar_count".into(), ColumnData::I32(resolution)),
+        (
+            "bar_count".into(),
+            ColumnData::I32(vec![Some(BAR_COUNT as i32); count]),
+        ),
         ("bar_index".into(), ColumnData::I32(index)),
         ("end_minute_index".into(), ColumnData::I32(last)),
         (
             "definition_version".into(),
-            ColumnData::I32(vec![Some(VERSION); count]),
+            ColumnData::I32(vec![Some(BAR_VERSION); count]),
         ),
     ]);
     output.extend(
@@ -362,36 +363,34 @@ impl Scratch {
     }
 }
 
-type PreparedDay = BTreeMap<String, [PathSpan; 2]>;
+type PreparedDay = BTreeMap<String, PathSpan>;
 
 fn features_for_stock(
     engine: &PathLogSignature,
-    days: &[&[PathSpan; 2]],
+    days: &[&PathSpan],
     blocks: &BTreeMap<usize, PreparedDay>,
     end: usize,
     code: &str,
-) -> [Vec<f32>; 2] {
-    std::array::from_fn(|scale| {
-        let mut span = days[0][scale].clone();
-        let mut scratch = Scratch::new(&days[0][scale]);
-        let mut output = Vec::with_capacity(WINDOWS.len() * PAIRS.len() * engine.log_width());
-        let mut used = 1;
-        for window in WINDOWS {
-            while used < window {
-                if window - used >= BLOCK_DAYS {
-                    if let Some(block) = blocks.get(&(end - used)).and_then(|day| day.get(code)) {
-                        span.prepend(&block[scale], engine, &mut scratch);
-                        used += BLOCK_DAYS;
-                        continue;
-                    }
+) -> Vec<f32> {
+    let mut span = days[0].clone();
+    let mut scratch = Scratch::new(days[0]);
+    let mut output = Vec::with_capacity(WINDOWS.len() * PAIRS.len() * engine.log_width());
+    let mut used = 1;
+    for window in WINDOWS {
+        while used < window {
+            if window - used >= BLOCK_DAYS {
+                if let Some(block) = blocks.get(&(end - used)).and_then(|day| day.get(code)) {
+                    span.prepend(block, engine, &mut scratch);
+                    used += BLOCK_DAYS;
+                    continue;
                 }
-                span.prepend(&days[used][scale], engine, &mut scratch);
-                used += 1;
             }
-            span.features(engine, &mut scratch, &mut output);
+            span.prepend(days[used], engine, &mut scratch);
+            used += 1;
         }
-        output
-    })
+        span.features(engine, &mut scratch, &mut output);
+    }
+    output
 }
 
 fn completed_block(engine: &PathLogSignature, history: &VecDeque<PreparedDay>) -> PreparedDay {
@@ -406,15 +405,12 @@ fn completed_block(engine: &PathLogSignature, history: &VecDeque<PreparedDay>) -
                 .take(BLOCK_DAYS)
                 .map(|day| day.get(code))
                 .collect::<Option<Vec<_>>>()?;
-            let aggregate = |scale: usize| {
-                let mut span = days[0][scale].clone();
-                let mut scratch = Scratch::new(&days[0][scale]);
-                for day in &days[1..] {
-                    span.prepend(&day[scale], engine, &mut scratch);
-                }
-                span
-            };
-            Some((code.clone(), [aggregate(0), aggregate(1)]))
+            let mut span = days[0].clone();
+            let mut scratch = Scratch::new(days[0]);
+            for day in &days[1..] {
+                span.prepend(day, engine, &mut scratch);
+            }
+            Some((code.clone(), span))
         })
         .collect()
 }
@@ -422,45 +418,40 @@ fn completed_block(engine: &PathLogSignature, history: &VecDeque<PreparedDay>) -
 fn feature_batch(
     date: i32,
     codes: Vec<&str>,
-    rows: Vec<[Vec<f32>; 2]>,
+    rows: Vec<Vec<f32>>,
     width: usize,
 ) -> Result<RecordBatch> {
     let mut columns: Vec<ArrayRef> = vec![
         Arc::new(Int32Array::from(vec![date; codes.len()])),
         Arc::new(StringArray::from(codes)),
-        Arc::new(Int32Array::from(vec![VERSION; rows.len()])),
+        Arc::new(Int32Array::from(vec![FEATURE_VERSION; rows.len()])),
     ];
     let mut fields = vec![
         Field::new("trade_date", DataType::Int32, false),
         Field::new("ts_code", DataType::Utf8, false),
         Field::new("definition_version", DataType::Int32, false),
     ];
-    let scales = SCALES.map(|scale| format!("logsig_{scale}"));
-    let mut values: [Vec<f32>; 2] = std::array::from_fn(|_| Vec::with_capacity(rows.len() * width));
+    let mut values = Vec::with_capacity(rows.len() * width);
     for (idx, row) in rows.into_iter().enumerate() {
-        for (dst, src) in values.iter_mut().zip(row) {
-            if src.len() != width || src.iter().any(|x| !x.is_finite()) {
-                return Err(err(format!(
-                    "invalid amount bar features on {date} row {idx}"
-                )));
-            }
-            dst.extend(src);
+        if row.len() != width || row.iter().any(|x| !x.is_finite()) {
+            return Err(err(format!(
+                "invalid amount bar features on {date} row {idx}"
+            )));
         }
+        values.extend(row);
     }
-    for (name, values) in scales.into_iter().zip(values) {
-        let item = Arc::new(Field::new("item", DataType::Float32, false));
-        fields.push(Field::new(
-            name,
-            DataType::FixedSizeList(item.clone(), width as i32),
-            false,
-        ));
-        columns.push(Arc::new(FixedSizeListArray::try_new(
-            item,
-            width as i32,
-            Arc::new(Float32Array::from(values)),
-            None,
-        )?));
-    }
+    let item = Arc::new(Field::new("item", DataType::Float32, false));
+    fields.push(Field::new(
+        format!("logsig_{BAR_COUNT}"),
+        DataType::FixedSizeList(item.clone(), width as i32),
+        false,
+    ));
+    columns.push(Arc::new(FixedSizeListArray::try_new(
+        item,
+        width as i32,
+        Arc::new(Float32Array::from(values)),
+        None,
+    )?));
     Ok(RecordBatch::try_new(
         Arc::new(Schema::new(fields)),
         columns,
@@ -487,11 +478,10 @@ pub fn derive(config: &EngineConfig, request: &AmountBarRequest) -> Result<()> {
     let history_offset = calendar.open_dates_between(i32::MIN, start - 1).len();
     let pending = read_filtered_inputs(root, &dates, |&date| {
         let bar = date >= first
-            && (request.overwrite || !daily_path(root, "amount_bar_ohlcva", date).storage_exists());
+            && (request.overwrite || !daily_path(root, BAR_ROOT, date).storage_exists());
         let feature = date >= first
             && !request.bars_only
-            && (request.overwrite
-                || !daily_path(root, "amount_bar_multiwindow", date).storage_exists());
+            && (request.overwrite || !daily_path(root, FEATURE_ROOT, date).storage_exists());
         Ok((bar, feature))
     })?;
     let mut needed = vec![false; dates.len()];
@@ -543,11 +533,9 @@ pub fn derive(config: &EngineConfig, request: &AmountBarRequest) -> Result<()> {
                             .filter_map(|(code, bars)| {
                                 let factor =
                                     *adj.get(code).filter(|&&x| x.is_finite() && x > 0.0)?;
-                                let prepare =
-                                    |scale: usize| PathSpan::new(&bars[scale], factor, &kernel);
                                 Some(
-                                    prepare(0)
-                                        .and_then(|fine| Ok((code.clone(), [fine, prepare(1)?]))),
+                                    PathSpan::new(bars, factor, &kernel)
+                                        .map(|span| (code.clone(), span)),
                                 )
                             })
                             .collect::<Result<PreparedDay>>()
@@ -603,8 +591,8 @@ pub fn derive(config: &EngineConfig, request: &AmountBarRequest) -> Result<()> {
                     Features(RecordBatch),
                 }
                 let outputs = [
-                    ("amount_bar_ohlcva", bars.map(Output::Bars)),
-                    ("amount_bar_multiwindow", features.map(Output::Features)),
+                    (BAR_ROOT, bars.map(Output::Bars)),
+                    (FEATURE_ROOT, features.map(Output::Features)),
                 ]
                 .into_iter()
                 .filter_map(|(kind, value)| value.map(|data| (daily_path(root, kind, date), data)))
@@ -629,19 +617,17 @@ pub fn derive(config: &EngineConfig, request: &AmountBarRequest) -> Result<()> {
                     }
                 })?;
                 let errors = write_bars.then(|| {
-                    std::array::from_fn::<_, 2, _>(|scale| {
-                        let (mut sum, mut max) = (0.0, 0.0_f64);
-                        for paths in raw.values() {
-                            let target = paths[scale].iter().map(|bar| bar.values[5]).sum::<f64>()
-                                / SCALES[scale] as f64;
-                            for bar in &paths[scale] {
-                                let deviation = (bar.values[5] / target - 1.0).abs();
-                                sum += deviation;
-                                max = max.max(deviation);
-                            }
+                    let (mut sum, mut max) = (0.0, 0.0_f64);
+                    for bars in raw.values() {
+                        let target =
+                            bars.iter().map(|bar| bar.values[5]).sum::<f64>() / BAR_COUNT as f64;
+                        for bar in bars {
+                            let deviation = (bar.values[5] / target - 1.0).abs();
+                            sum += deviation;
+                            max = max.max(deviation);
                         }
-                        (sum / (raw.len() * SCALES[scale]).max(1) as f64, max)
-                    })
+                    }
+                    (sum / (raw.len() * BAR_COUNT).max(1) as f64, max)
                 });
                 progress.tick(format!(
                     "date={date} output_rows={written:?} amount_relative_error_mean_max={errors:?}"

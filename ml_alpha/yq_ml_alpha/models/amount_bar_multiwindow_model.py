@@ -1,10 +1,10 @@
-"""Two-scale gated decomposition of OHLCVA Logsig windows."""
+"""Gated decomposition of OHLCVA Logsig windows at 48 bars per day."""
 from pathlib import Path
 from time import perf_counter
 
 import numpy as np
 
-from yq_ml_alpha.features.amount_bar_multiwindow import AmountBarProvider, COLUMNS, SCALES, WIDTH, WINDOWS
+from yq_ml_alpha.features.amount_bar_multiwindow import AmountBarProvider, BAR_COUNT, COLUMNS, WIDTH, WINDOWS
 from yq_ml_alpha.features.neutralization import apply_rust_neutralization
 from yq_ml_alpha.models.daily_sequence_model import DailySequenceAlphaModel, full_date_ic_loss
 from yq_ml_alpha.models.torch_support import _cpu_state_dict, _device, _diagnostics, _set_seed, _torch_modules
@@ -29,7 +29,7 @@ def _network(torch, nn, params):
 
     width = params['hidden_size']
 
-    class ScaleModel(nn.Module):
+    class WindowModel(nn.Module):
         def __init__(self):
             super().__init__()
             self.embedding = nn.Linear(WIDTH, width)
@@ -63,7 +63,7 @@ def _network(torch, nn, params):
                 return score, torch.cat(similar).mean(), torch.cat(orthogonal).mean()
             return score
 
-    return nn.ModuleDict({str(scale): ScaleModel() for scale in SCALES})
+    return WindowModel()
 
 
 class AmountBarMultiwindowModel(DailySequenceAlphaModel):
@@ -71,7 +71,7 @@ class AmountBarMultiwindowModel(DailySequenceAlphaModel):
     def make_feature_provider(config):
         if (config.features.type != 'amount_bar_multiwindow' or config.features.columns != '__all__'
                 or config.features.params['ram_dtype'] not in ('float16', 'float32')):
-            raise ValueError('amount-bar multiwindow requires its two versioned Logsig scales')
+            raise ValueError('amount-bar multiwindow requires its versioned 48-point Logsig inputs')
         _params(config.model.params)
         return AmountBarProvider(config)
 
@@ -90,38 +90,34 @@ class AmountBarMultiwindowModel(DailySequenceAlphaModel):
             std = target.std()
             if std <= self.params['eps']:
                 continue
-            matrices = self._inputs(bundle, date, bundle.frame.iloc[indices])
-            sections.append((tuple(map(torch.from_numpy, matrices)), torch.from_numpy(rows),
+            values = self._inputs(bundle, date, bundle.frame.iloc[indices])
+            sections.append((torch.from_numpy(values), torch.from_numpy(rows),
                              torch.from_numpy(((target - target.mean()) / std).astype(np.float32))))
         if not sections:
             raise ValueError('amount-bar multiwindow split has no usable neutralized sections')
         return sections
 
-    def _epoch(self, torch, sections, device, active, optimizers=None):
-        training = optimizers is not None
+    def _epoch(self, torch, sections, device, optimizer=None):
+        training = optimizer is not None
         self.model.train(training)
-        stats = {str(scale): torch.zeros(4 if training else 1, device=device) for scale in active}
+        stats = torch.zeros(4 if training else 1, device=device)
         with torch.set_grad_enabled(training):
-            for inputs, rows, target in sections:
+            for values, rows, target in sections:
                 rows, target = rows.to(device), target.to(device)
-                for scale, values in zip(SCALES, inputs):
-                    if scale not in active:
-                        continue
-                    name = str(scale)
-                    x = values.to(device=device, dtype=torch.float32)
-                    if not training:
-                        score = self.model[name](x).index_select(0, rows)
-                        stats[name] += 1 - full_date_ic_loss(score, target, self.params['eps'])
-                        continue
-                    optimizers[name].zero_grad(set_to_none=True)
-                    score, similar, specific = self.model[name](x, regularize=True)
-                    ic_loss = full_date_ic_loss(score.index_select(0, rows), target, self.params['eps']) - 1
-                    loss = ic_loss + self.params['similarity_weight'] * similar + self.params['orthogonality_weight'] * specific
-                    loss.backward()
-                    torch.nn.utils.clip_grad_norm_(self.model[name].parameters(), self.params['grad_clip'], error_if_nonfinite=True)
-                    optimizers[name].step()
-                    stats[name] += torch.stack((loss.detach(), -ic_loss.detach(), similar.detach(), specific.detach()))
-        return {name: (values / len(sections)).tolist() for name, values in stats.items()}
+                x = values.to(device=device, dtype=torch.float32)
+                if not training:
+                    score = self.model(x).index_select(0, rows)
+                    stats += 1 - full_date_ic_loss(score, target, self.params['eps'])
+                    continue
+                optimizer.zero_grad(set_to_none=True)
+                score, similar, specific = self.model(x, regularize=True)
+                ic_loss = full_date_ic_loss(score.index_select(0, rows), target, self.params['eps']) - 1
+                loss = ic_loss + self.params['similarity_weight'] * similar + self.params['orthogonality_weight'] * specific
+                loss.backward()
+                torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.params['grad_clip'], error_if_nonfinite=True)
+                optimizer.step()
+                stats += torch.stack((loss.detach(), -ic_loss.detach(), similar.detach(), specific.detach()))
+        return (stats / len(sections)).tolist()
 
     def fit_bundle(self, train, valid, context):
         torch, nn = _torch_modules()
@@ -130,7 +126,7 @@ class AmountBarMultiwindowModel(DailySequenceAlphaModel):
         self.input_dim = len(self.feature_columns)
         if (self.feature_columns != COLUMNS or context.model_search or train.frame.empty or valid.frame.empty
                 or train.frame.trade_date.max() >= valid.frame.trade_date.min()):
-            raise ValueError('amount-bar multiwindow requires both scales and chronological nonempty splits')
+            raise ValueError('amount-bar multiwindow requires 48-point inputs and chronological nonempty splits')
         started = perf_counter()
         training = self._sections(torch, train, context.label_column)
         validation = self._sections(torch, valid, context.label_column)
@@ -139,54 +135,48 @@ class AmountBarMultiwindowModel(DailySequenceAlphaModel):
         _set_seed(torch, params['seed'])
         device = _device(torch, params['device'])
         self.model = _network(torch, nn, params).to(device)
-        optimizers = {name: torch.optim.Adam(model.parameters(), lr=params['lr']) for name, model in self.model.items()}
-        best = {name: dict(valid_ic=-np.inf, stale=0, epoch=0) for name in self.model}
-        saved = {}
+        optimizer = torch.optim.Adam(self.model.parameters(), lr=params['lr'])
+        best_ic, stale, best_epoch = -np.inf, 0, 0
         self.loss_history = []
         log = _diagnostics(context)['print_epoch']
         for epoch in range(1, params['epochs'] + 1):
-            active = [scale for scale in SCALES if best[str(scale)]['stale'] < params['patience']]
-            if not active:
-                break
             order = np.random.default_rng(params['seed'] + epoch).permutation(len(training))
-            metrics = self._epoch(torch, [training[i] for i in order], device, active, optimizers)
-            checked = self._epoch(torch, validation, device, active)
-            for name, (loss, train_ic, similarity, orthogonality) in metrics.items():
-                valid_ic, = checked[name]
-                if not np.isfinite([loss, train_ic, similarity, orthogonality, valid_ic]).all():
-                    raise ValueError(f'nonfinite amount-bar multiwindow metric at epoch {epoch} scale {name}')
-                info = best[name]
-                improved = valid_ic > info['valid_ic']
-                if improved:
-                    info.update(valid_ic=valid_ic, stale=0, epoch=epoch)
-                    saved[name] = _cpu_state_dict(self.model[name])
-                else:
-                    info['stale'] += 1
-                self.loss_history.append(dict(window_id=context.artifact_dir.name, scale=int(name), epoch=epoch,
-                    train_loss=loss, train_ic=train_ic, similarity_loss=similarity, orthogonality_loss=orthogonality,
-                    valid_ic=valid_ic, is_best=improved, stale_epochs=info['stale'], elapsed_seconds=perf_counter() - started))
-                if log:
-                    print(f'amount-bar-multiwindow scale={name} epoch={epoch} train_ic={train_ic:.6g} '
-                          f'valid_ic={valid_ic:.6g} similarity={similarity:.6g} orthogonality={orthogonality:.6g} '
-                          f'stale={info["stale"]}/{params["patience"]}', flush=True)
-        for name, state in saved.items():
-            self.model[name].load_state_dict(state)
+            loss, train_ic, similarity, orthogonality = self._epoch(torch, [training[i] for i in order], device, optimizer)
+            valid_ic, = self._epoch(torch, validation, device)
+            if not np.isfinite([loss, train_ic, similarity, orthogonality, valid_ic]).all():
+                raise ValueError(f'nonfinite amount-bar multiwindow metric at epoch {epoch}')
+            improved = valid_ic > best_ic
+            if improved:
+                best_ic, stale, best_epoch = valid_ic, 0, epoch
+                saved = _cpu_state_dict(self.model)
+            else:
+                stale += 1
+            self.loss_history.append(dict(window_id=context.artifact_dir.name, scale=BAR_COUNT, epoch=epoch,
+                train_loss=loss, train_ic=train_ic, similarity_loss=similarity, orthogonality_loss=orthogonality,
+                valid_ic=valid_ic, is_best=improved, stale_epochs=stale, elapsed_seconds=perf_counter() - started))
+            if log:
+                print(f'amount-bar-multiwindow scale={BAR_COUNT} epoch={epoch} train_ic={train_ic:.6g} '
+                      f'valid_ic={valid_ic:.6g} similarity={similarity:.6g} orthogonality={orthogonality:.6g} '
+                      f'stale={stale}/{params["patience"]}', flush=True)
+            if stale >= params['patience']:
+                break
+        self.model.load_state_dict(saved)
         self.model.to('cpu').eval()
-        self.model_info = dict(window_id=context.artifact_dir.name, params=params, scales=best,
+        self.model_info = dict(window_id=context.artifact_dir.name, params=params, scale=BAR_COUNT,
+                               windows=WINDOWS, best_epoch=best_epoch, best_valid_ic=best_ic,
                                train_dates=len(training), valid_dates=len(validation))
 
     def _scores(self, torch, bundle, date, frame, device, *, training):
-        matrices = self._inputs(bundle, date, frame)
-        scores = torch.stack([self.model[str(scale)](torch.from_numpy(values).to(device=device, dtype=torch.float32))
-                              for scale, values in zip(SCALES, matrices)], dim=1)
-        centered = scores - scores.mean(dim=0)
-        deviation = centered.square().mean(dim=0).clamp_min(self.params['eps']**2).sqrt()
-        return (centered / deviation).mean(dim=1)
+        values = self._inputs(bundle, date, frame)
+        scores = self.model(torch.from_numpy(values).to(device=device, dtype=torch.float32))
+        centered = scores - scores.mean()
+        deviation = centered.square().mean().clamp_min(self.params['eps']**2).sqrt()
+        return centered / deviation
 
     def save(self, path):
         path = Path(path)
         artifact_io.mkdir(path.parent, parents=True, exist_ok=True)
-        artifact_io.torch_save(dict(kind='amount_bar_multiwindow', version=1, params=self.params,
+        artifact_io.torch_save(dict(kind='amount_bar_multiwindow', version=3, params=self.params,
             feature_columns=self.feature_columns, state_dict=_cpu_state_dict(self.model),
             model_info=self.model_info, loss_history=self.loss_history), path)
 
@@ -194,7 +184,7 @@ class AmountBarMultiwindowModel(DailySequenceAlphaModel):
     def load(cls, path):
         torch, nn = _torch_modules()
         saved = artifact_io.torch_load(Path(path), map_location='cpu')
-        if saved.get('kind') != 'amount_bar_multiwindow' or saved.get('version') != 1:
+        if saved.get('kind') != 'amount_bar_multiwindow' or saved.get('version') != 3:
             raise ValueError('unsupported amount-bar multiwindow checkpoint')
         model = cls()
         model.params = _params(saved['params'])

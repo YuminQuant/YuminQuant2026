@@ -1,7 +1,7 @@
 factor_id = "amount_bar_multiwindow"
-tags = ["DBZQ", "price_volume", "logsig", "multiscale", "multiwindow", "amount_bar"]
+tags = ["DBZQ", "price_volume", "logsig", "multiwindow", "amount_bar"]
 data_root = "data"
-data_version = "dbzq_amount_bar_multiwindow_v1"
+data_version = "dbzq_amount_bar_multiwindow_v3"
 
 [output]
 kind = "factor"
@@ -43,7 +43,7 @@ cross_section_transform = "none"
 
 [features]
 type = "amount_bar_multiwindow"
-root = "data/derived/stock/amount_bar_multiwindow"
+root = "data/derived/stock/amount_bar_multiwindow/v3"
 columns = "__all__"
 
 [features.params]

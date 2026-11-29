@@ -1,4 +1,4 @@
-"""Read the two-scale amount-bar window vectors in aligned daily cross-sections."""
+"""Read 48-point amount-bar window vectors in aligned daily cross-sections."""
 import numpy as np
 import pandas as pd
 import pyarrow as pa
@@ -12,10 +12,12 @@ from yq_ml_alpha.output import artifact_io
 from yq_ml_alpha.output.parquet_reader import transient_parquet_tables
 
 
-SCALES = (48, 24)
-WINDOWS = (1, 3, 5, 10, 20, 60)
+BAR_COUNT = 48
+WINDOWS = (10, 20, 40)
 WIDTH = 1200
-COLUMNS = [f'logsig_{scale}' for scale in SCALES]
+DEFINITION_VERSION = 3
+FEATURE_COLUMN = f'logsig_{BAR_COUNT}'
+COLUMNS = [FEATURE_COLUMN]
 
 
 def _matrix(column, path):
@@ -45,30 +47,28 @@ class AmountBarHistory(DailyTensorSequence):
             table = artifact_io.read_arrow_table(path, columns=['trade_date', 'ts_code', 'definition_version', *self.columns])
         keys = table.select(['trade_date', 'ts_code', 'definition_version']).to_pandas()
         if (keys.isna().any().any() or keys.ts_code.duplicated().any() or not keys.trade_date.eq(date).all()
-                or not keys.definition_version.eq(1).all()):
+                or not keys.definition_version.eq(DEFINITION_VERSION).all()):
             raise ValueError(f'invalid amount-bar feature keys or definition: {path}')
         frame = keys[['trade_date', 'ts_code']].assign(row=np.arange(len(keys)))
         selected = self.filters.apply(self.universe.filter(frame, date), date).sort_values('ts_code')
         symbols = pd.Index(selected.ts_code, name='ts_code')
         rows = selected.row.to_numpy(dtype=np.intp)
-        return symbols, rows, tuple(_matrix(table[column], path) for column in self.columns)
+        return symbols, rows, _matrix(table[FEATURE_COLUMN], path)
 
     def _remember(self, date, loaded):
-        symbols, rows, matrices = loaded
-        normalized = []
-        for values in matrices:
-            values = values[rows]  # writable float32, independent of the Arrow buffers
-            if not np.isfinite(values).all():
-                raise ValueError(f'nonfinite amount-bar Logsig values on {date}')
-            if len(values):
-                values -= values.mean(axis=0, dtype=np.float64).astype(np.float32)
-                std = np.sqrt(np.einsum('ijk,ijk->jk', values, values, dtype=np.float64) / len(values))
-                values /= np.where(std > self.eps, std, 1).astype(np.float32)
-                values[:, std <= self.eps] = 0
-            normalized.append(values.astype(self.ram_dtype, copy=False))
-        self.values[date] = tuple(normalized)
+        symbols, rows, source = loaded
+        values = source[rows]  # writable float32, independent of the Arrow buffers
+        if not np.isfinite(values).all():
+            raise ValueError(f'nonfinite amount-bar Logsig values on {date}')
+        if len(values):
+            values -= values.mean(axis=0, dtype=np.float64).astype(np.float32)
+            std = np.sqrt(np.einsum('ijk,ijk->jk', values, values, dtype=np.float64) / len(values))
+            values /= np.where(std > self.eps, std, 1).astype(np.float32)
+            values[:, std <= self.eps] = 0
+        normalized = values.astype(self.ram_dtype, copy=False)
+        self.values[date] = normalized
         frame = super()._remember(date, pd.DataFrame(index=symbols))
-        self.cache[date] = frame, self.cache[date][1] + sum(x.nbytes for x in normalized)
+        self.cache[date] = frame, self.cache[date][1] + normalized.nbytes
         return frame
 
     def inputs(self, date, symbols):
@@ -87,6 +87,7 @@ class AmountBarProvider(DailySequenceProvider):
         super().__init__(AmountBarHistory(config))
 
     def dataset_identity(self):
-        return {'kind': 'amount_bar_multiwindow_v1', 'scales': SCALES, 'windows': WINDOWS,
+        return {'kind': 'amount_bar_multiwindow', 'definition_version': DEFINITION_VERSION,
+                'bar_count': BAR_COUNT, 'windows': WINDOWS,
                 'logsig_width': WIDTH, 'normalization': 'date_cross_section_zscore',
                 'ram_dtype': self.sequence.ram_dtype.name}

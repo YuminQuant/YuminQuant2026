@@ -1,0 +1,81 @@
+factor_id = "amount_bar_multiwindow"
+tags = ["DBZQ", "price_volume", "logsig", "multiscale", "multiwindow", "amount_bar"]
+data_root = "data"
+data_version = "dbzq_amount_bar_multiwindow_v1"
+
+[output]
+kind = "factor"
+id = "amount_bar_multiwindow"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
+
+[dates]
+train = [20110101, 20251231]
+predict = [20160101, 20260424]
+
+[sample]
+train_frequency = "5"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "yearly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_vwap_return_20d"
+lookahead_days = 21
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "none"
+
+[features]
+type = "amount_bar_multiwindow"
+root = "data/derived/stock/amount_bar_multiwindow"
+columns = "__all__"
+
+[features.params]
+ram_dtype = "float16"
+
+[materialize]
+predict_batch_size = 20
+
+[diagnostics]
+enabled = true
+print_epoch = true
+write_loss_history = true
+write_model_info = true
+write_window_summary = true
+
+[model]
+name = "amount_bar_multiwindow"
+class = "yq_ml_alpha.models.amount_bar_multiwindow_model.AmountBarMultiwindowModel"
+artifact_dir = "data/model_workspace/amount_bar_multiwindow/artifacts"
+
+[model.params]
+hidden_size = 64
+dropout = 0.1
+temperature = 1.0
+similarity_weight = 0.1
+orthogonality_weight = 0.1
+batch_size = 5000
+label_neutralize = "barra:SIZE+sector"
+lr = 0.001
+grad_clip = 3.0
+eps = 0.00000001
+epochs = 100
+patience = 10
+seed = 42
+device = "auto"

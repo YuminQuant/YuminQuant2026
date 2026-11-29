@@ -696,6 +696,9 @@ def make_feature_provider(config: MlAlphaConfig) -> FeatureProvider:
         return DerivedLogsigProvider(config.features.root)
     if config.features.type in FACTOR_FRAME_TYPES:
         provider = FactorFrameProvider(config.features.root, factor_columns(config))
+        if config.features.type == "rrl_factor_frame":
+            from yq_ml_alpha.features.rrl_history import RRLFactorProvider
+            return RRLFactorProvider(config, provider)
         if config.features.type == "tra_factor_sequence":
             return TraSequenceProvider(config, provider)
         if config.features.type == "factor_sequence":

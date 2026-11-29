@@ -121,7 +121,7 @@ impl VolumeWindow {
     }
 }
 
-fn feature_table(date: i32, codes: Vec<String>, features: Vec<f32>) -> Result<Table> {
+pub(super) fn feature_table(date: i32, codes: Vec<String>, features: Vec<f32>) -> Result<Table> {
     let count = codes.len();
     if features.len() != count * WIDTH {
         return Err(err("invalid logsignature output shape"));

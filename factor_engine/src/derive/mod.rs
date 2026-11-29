@@ -8,6 +8,7 @@ pub mod engine;
 pub mod future_main_oi;
 pub mod future_main_pool;
 pub mod logsig;
+pub mod logsig_price;
 pub mod logsigrnn;
 pub mod request;
 pub mod storage;

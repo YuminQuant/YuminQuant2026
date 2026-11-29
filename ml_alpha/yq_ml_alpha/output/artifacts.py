@@ -113,6 +113,11 @@ def validate_manifest(path: Path, config, window, dataset) -> None:
     payload = json.loads(artifact_io.read_text(manifest, encoding="utf-8"))
     saved = payload.get("identity")
     sector_ic = saved.get("future_sector_ic") if isinstance(saved, dict) else None
+    select_columns = getattr(dataset.feature_provider, "select_checkpoint_columns", None)
+    if select_columns is not None and isinstance(saved, dict):
+        if payload.get("fingerprint") != hashlib.sha256(_canonical(saved).encode()).hexdigest():
+            raise ValueError(f"invalid model manifest fingerprint: {path}")
+        select_columns(saved.get("feature_columns"))
     identity = artifact_identity(config, window, dataset, future_sector_ic=sector_ic)
     expected = hashlib.sha256(_canonical(identity).encode()).hexdigest()
     if payload.get("fingerprint") != expected:

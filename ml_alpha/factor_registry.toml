@@ -279,6 +279,36 @@ label = "future_vwap_return_10d"
 tags = ["e2e", "residual_multi_bar_gru", "daily", "minute", "ic_loss", "HTZQ"]
 
 [[factors]]
+factor_id = "logsig_alpha_c"
+config = "factors/logsig_alpha_c.toml"
+status = "active"
+display_name = "DBZQ Logsig-Alpha close lead-lag"
+model_class = "yq_ml_alpha.models.logsig_orthogonal_mlp_model.LogsigOrthogonalMLPAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_vwap_return_5d"
+tags = ["e2e", "logsig", "signature", "price_volume", "orthogonal_mlp", "neutralized", "DBZQ"]
+
+[[factors]]
+factor_id = "logsig_alpha_oc"
+config = "factors/logsig_alpha_oc.toml"
+status = "active"
+display_name = "DBZQ Logsig-Alpha open/close"
+model_class = "yq_ml_alpha.models.logsig_orthogonal_mlp_model.LogsigOrthogonalMLPAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_vwap_return_5d"
+tags = ["e2e", "logsig", "signature", "price_volume", "orthogonal_mlp", "neutralized", "DBZQ"]
+
+[[factors]]
+factor_id = "logsig_alpha_hl"
+config = "factors/logsig_alpha_hl.toml"
+status = "active"
+display_name = "DBZQ Logsig-Alpha high/low"
+model_class = "yq_ml_alpha.models.logsig_orthogonal_mlp_model.LogsigOrthogonalMLPAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_vwap_return_5d"
+tags = ["e2e", "logsig", "signature", "price_volume", "orthogonal_mlp", "neutralized", "DBZQ"]
+
+[[factors]]
 factor_id = "logsig_alpha_v"
 config = "factors/logsig_alpha_v.toml"
 status = "active"

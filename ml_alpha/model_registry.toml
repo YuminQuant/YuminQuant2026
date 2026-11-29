@@ -631,6 +631,23 @@ features = "60-day histories of valid formal factors and nine CNE6 styles in sep
 tags = ["DFZQ", "tra", "transformer", "barra", "optimal_transport", "factor_combination"]
 
 [[models]]
+model_id = "mdl_000044"
+alpha_id = "mdl_000044"
+run_id = "mdl_000044"
+config = "models/mdl_000044.toml"
+status = "active"
+display_name = "DBZQ recurrent reinforcement learning factor weights"
+description = "Learns daily long-only factor weights from historical mature RankIC and ICIR with a recurrent policy."
+model_class = "yq_ml_alpha.models.rrl_model.RRLAlphaModel"
+model_family = "recurrent_reinforcement_learning"
+label = "future_vwap_return_20d"
+preprocess = "mad5_zscore_observed"
+train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
+features = "rrl_factor_frame: formal daily manual and end-to-end factors"
+components = ["mature RankIC and ICIR", "GRU", "softmax factor weights"]
+tags = ["DBZQ", "gru", "rrl", "factor_frame"]
+
+[[models]]
 model_id = "mdl_100000"
 alpha_id = "mdl_100000"
 run_id = "mdl_100000"

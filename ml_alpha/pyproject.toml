@@ -23,6 +23,7 @@ xgb = ["xgboost"]
 torch = ["torch"]
 optuna = ["optuna"]
 text = ["jieba==0.42.1", "scipy", "xgboost"]
+rrl = ["torch", "scipy>=1.10"]
 
 [project.scripts]
 yq-ml-alpha = "yq_ml_alpha.cli:main"

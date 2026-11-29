@@ -164,6 +164,18 @@ impl PathLogSignature {
         }
         output
     }
+
+    /// Divide path values by a common price scale before projecting.
+    pub(crate) fn normalize_signature(&self, signature: &mut [f64], scale: f64) {
+        let mut divisor = 1.0;
+        for degree in 1..=self.order {
+            divisor *= scale;
+            let start = self.offsets[degree];
+            for value in &mut signature[start..start + self.powers[degree]] {
+                *value /= divisor;
+            }
+        }
+    }
 }
 
 fn encode(word: &[usize], dimension: usize) -> usize {

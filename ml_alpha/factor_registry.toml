@@ -326,7 +326,7 @@ display_name = "Report title RPTF sentiment (local report_rc adaptation)"
 model_class = "yq_ml_alpha.models.report_sentiment_model.ReportTermFrequencyAlphaModel"
 output = "data/factors/stock/daily"
 label = "report_np_revision_current_fy"
-tags = ["e2e", "DFZQ", "analyst", "text", "rptf", "title_only", "monthly_update"]
+tags = ["e2e", "DFZQ", "analyst", "text", "rptf", "title_only", "daily_rolling"]
 
 [[factors]]
 factor_id = "kd_ensemble"

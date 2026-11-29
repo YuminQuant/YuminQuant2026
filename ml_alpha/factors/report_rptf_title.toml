@@ -1,5 +1,5 @@
 factor_id = "report_rptf_title"
-tags = ["DFZQ", "analyst", "text", "rptf", "title_only", "monthly_update"]
+tags = ["DFZQ", "analyst", "text", "rptf", "title_only", "daily_rolling"]
 data_root = "data"
 data_version = "report_rc_title_v2"
 
@@ -49,10 +49,12 @@ columns = ["report_title"]
 
 [features.params]
 revision_lookback_months = 12
+# Retain the original checkpoint identity and the 2015 warm-up training window.
 aggregation_months = 3
 
 [materialize]
 predict_batch_size = 20
+prediction_lookback_sessions = 60
 
 [diagnostics]
 enabled = true

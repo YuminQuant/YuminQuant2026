@@ -130,6 +130,7 @@ class MaterializeConfig:
     cache_dir: Path = Path("data/model_workspace/cache")
     predict_batch_size: int = 20
     tensor_storage: str = "memory"
+    prediction_lookback_sessions: int = 60
 
 
 @dataclass(frozen=True)
@@ -316,6 +317,7 @@ def load_config(path: str | Path) -> MlAlphaConfig:
             cache_dir=_project_path(materialize.get("cache_dir", data_root / "model_workspace" / run_id / "cache")),
             predict_batch_size=max(1, int(materialize.get("predict_batch_size", 20))),
             tensor_storage=str(materialize.get("tensor_storage", "memory")),
+            prediction_lookback_sessions=int(materialize.get("prediction_lookback_sessions", 60)),
         ),
         diagnostics=DiagnosticsConfig(
             enabled=bool(diagnostics.get("enabled", False)),

@@ -56,6 +56,8 @@ def _bytes(value, seen=None):
 def _input_key(config, dates, index):
     cls = _model_class(config.model.class_path)
     if (config.preprocess.future_sector_ic_align or not getattr(cls, 'prediction_inputs_readonly', False)
+            or getattr(cls, 'prediction_checkpoint_schema', False)
+            or callable(getattr(cls, 'prepare_prediction', None))
             or callable(getattr(cls, 'prediction_input_scope', None))):
         return ('isolated', index, tuple(dates))
     from yq_ml_alpha.pipelines.runtime import _uses_sequence_dataset
@@ -177,13 +179,12 @@ def _predict_group(configs, options, target_dates):
     if len({c.output.id for c in configs}) != len(configs):
         raise ValueError('Duplicate model output in one prediction group')
     first = configs[0]
-    if any(callable(getattr(_model_class(c.model.class_path), "run_factor_workflow", None)) for c in configs):
+    classes = [_model_class(c.model.class_path) for c in configs]
+    prepare = {i: cls.prepare_prediction for i, cls in enumerate(classes)
+               if callable(getattr(cls, 'prepare_prediction', None))}
+    if any(callable(getattr(cls, "run_factor_workflow", None)) and i not in prepare
+           for i, cls in enumerate(classes)):
         raise ValueError("A model in this group requires its single-factor prediction workflow")
-    if len(configs) > 1 and any(
-            not getattr(_model_class(c.model.class_path), 'prediction_replay_safe', False)
-            and c.model.params.get('device', 'cpu') != 'cpu' for c in configs):
-        raise ValueError('Unreviewed GPU/stateful models retain the single-model workflow; '
-                         'do not interleave their device sessions')
     calendar = TradingCalendar.for_config(first)
     coverage = {c.output.id: set(_predict_dates(c, calendar)) for c in configs}
     all_dates = sorted(set.union(*coverage.values()))
@@ -220,6 +221,17 @@ def _predict_group(configs, options, target_dates):
     shared = 0
     completed_dates = 0
     requests = _projection_requests(configs, units)
+    predictors = {}
+
+    def collect(index, prediction, dates):
+        config = configs[index]
+        name = config.output.id
+        prediction = prediction.loc[prediction.trade_date.isin(owned)].copy()
+        prediction['ts_code'] = prediction.ts_code.astype('category')
+        grouped = {int(d): frame for d, frame in prediction.groupby('trade_date', observed=True, sort=False)}
+        for date in dates:
+            if date in owned:
+                pending[date][name] = grouped.get(date, _empty_prediction_frame(config.key_columns))
 
     def flush_ready():
         nonlocal completed_dates
@@ -256,6 +268,12 @@ def _predict_group(configs, options, target_dates):
             with parquet_input_snapshot(), projected_inputs(requests):
                 for compatible in by_input.values():
                     index, window, dates = compatible[0]
+                    if index in prepare:
+                        active = sorted(owned.intersection(dates))
+                        if index not in predictors:
+                            predictors[index] = prepare[index](configs[index], calendar, sorted(owned & computed[index]))
+                        collect(index, predictors[index](active), active)
+                        continue
                     dataset = datasets.get(index)
                     bundle = None
                     try:
@@ -266,7 +284,9 @@ def _predict_group(configs, options, target_dates):
                         if config.preprocess.future_sector_ic_align:
                             path = window_artifact_path(config.model.artifact_dir, window.window_id)
                             validate_manifest(path, config, window, dataset)
-                        owns_inputs = callable(getattr(_model_class(config.model.class_path), 'prediction_input_scope', None))
+                        cls = classes[index]
+                        owns_inputs = (callable(getattr(cls, 'prediction_input_scope', None))
+                                       or getattr(cls, 'prediction_checkpoint_schema', False))
                         input_model = models.get(index, window, dataset) if owns_inputs else None
                         bundle = _load_prediction_bundle(config, dataset, calendar, dates, input_model)
                         print(f'grouped-predict input model={configs[index].output.id} dates={len(dates)} '
@@ -320,13 +340,7 @@ def _predict_group(configs, options, target_dates):
                                     with ThreadPoolExecutor(max_workers=options.model_predict_workers) as pool:
                                         results = list(pool.map(infer, jobs))
                             for mi, prediction in results:
-                                name = configs[mi].output.id
-                                prediction = prediction.loc[prediction.trade_date.isin(owned)].copy()
-                                prediction['ts_code'] = prediction.ts_code.astype('category')
-                                grouped = {int(d): frame for d, frame in prediction.groupby('trade_date', observed=True, sort=False)}
-                                for date in dates:
-                                    if date in owned:
-                                        pending[date][name] = grouped.get(date, _empty_prediction_frame(configs[mi].key_columns))
+                                collect(mi, prediction, dates)
                             del results, jobs
                     finally:
                         if bundle is not None:

@@ -81,7 +81,9 @@ def plan_tasks(configs, action, options, *, include_column_catalog=True):
             if destination in layouts and layouts[destination] != inputs:
                 raise ValueError('Models writing the same daily files must share the calendar and base universe')
             layouts[destination] = inputs
-            if callable(getattr(load_model_class(config.model.class_path), "run_factor_workflow", None)):
+            cls = load_model_class(config.model.class_path)
+            if (callable(getattr(cls, "run_factor_workflow", None))
+                    and not callable(getattr(cls, "prepare_prediction", None))):
                 raise ValueError(f"{config.output.id} requires its single-factor prediction workflow")
             groups[output_group(config)].append(index)
         else:

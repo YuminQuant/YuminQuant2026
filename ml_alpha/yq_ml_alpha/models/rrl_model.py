@@ -101,6 +101,8 @@ def _score(section, weights, eps):
 
 
 class RRLAlphaModel(DailySequenceAlphaModel):
+    prediction_checkpoint_schema = True
+
     def _prepare(self, source, dates, device, torch):
         paths = [_trajectory(source, date, self.params) for date in dates]
         source.prepare_states(day for path in paths for day in path)

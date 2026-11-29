@@ -381,13 +381,9 @@ pub fn prepare_backtest_data_plan(
     let index_groups = load_index_group_plans(config, &target_dates, &instruments)?;
 
     let barra_columns = resolve_backtest_barra_columns(request);
-    let sector_map = if request.neutralize.uses_sector() {
-        Some(load_backtest_classification_map(
-            &config.stock_sw_classification_path,
-        )?)
-    } else {
-        None
-    };
+    let sector_map = request.neutralize.sector_source()
+        .map(|source| load_detail_classification_map(config, source))
+        .transpose()?;
     let detail_sector_map = if request.detail.needs_sector() {
         Some(load_detail_classification_map(
             config,

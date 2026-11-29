@@ -500,6 +500,28 @@ fn run_cli() -> Result<()> {
                 overwrite: flag_bool(&flags, "overwrite", false),
             })?;
         }
+        "derive-gsm-alpha" => {
+            let flags = parse_flags(&args[1..])?;
+            for key in flags.keys() {
+                if !["asset", "start-date", "end-date", "variant", "date-batch-size", "threads", "overwrite", "config", "project-config"].contains(&key.as_str()) {
+                    return Err(yq_factor_engine::error::err(format!("unsupported derive-gsm-alpha flag --{key}")));
+                }
+            }
+            if flags.get("asset").map(String::as_str) != Some("stock") {
+                return Err(yq_factor_engine::error::err("derive-gsm-alpha requires --asset stock"));
+            }
+            let date = |key: &str| -> Result<i32> {
+                parse_yyyymmdd(flags.get(key).ok_or_else(|| yq_factor_engine::error::err(format!("missing --{key}")))?, key)
+            };
+            let config = EngineConfig::discover(flags.get("project-config").or_else(|| flags.get("config")).map(PathBuf::from))?;
+            yq_factor_engine::derive::gsm_alpha::derive(&config, &yq_factor_engine::derive::gsm_alpha::GsmAlphaRequest {
+                start_date: date("start-date")?, end_date: date("end-date")?,
+                variant: flags.get("variant").map(String::as_str).unwrap_or("all").parse()?,
+                date_batch_size: flags.get("date-batch-size").map(|v| v.parse()).transpose()?.unwrap_or(DEFAULT_DERIVE_DATE_BATCH_SIZE),
+                threads: flags.get("threads").map(|v| v.parse()).transpose()?.unwrap_or(2),
+                overwrite: flag_bool(&flags, "overwrite", false),
+            })?;
+        }
         "derive-logsig-price" => {
             let flags = parse_flags(&args[1..])?;
             for key in flags.keys() {
@@ -1742,6 +1764,7 @@ fn print_help() {
     println!("  derive-logsig --asset stock --start-date YYYYMMDD --end-date YYYYMMDD [--threads 2] [--overwrite true|false]");
     println!("    raw minute volume -> 5m/20d/order10 (226 columns), daily Snappy derived/stock/logsig_v; sequential dates with rolling state");
     println!("  derive-logsig-price --asset stock --start-date YYYYMMDD --end-date YYYYMMDD [--variant all|v|c|oc|hl] [--date-batch-size 120] [--threads 2] [--overwrite true|false]");
+    println!("  derive-gsm-alpha --asset stock --start-date YYYYMMDD --end-date YYYYMMDD [--variant all|5m|daily] [--date-batch-size 120] [--threads 2] [--overwrite true|false]");
     println!("    all four Logsig-Alpha inputs by default; --variant selects one dataset");
     println!("YuminQuant factor engine MVP");
     println!();
@@ -1796,7 +1819,7 @@ fn print_help() {
     );
     println!("  --groups N (backtest default 10)");
     println!("  --rebalance daily|N|weekly|biweekly|monthly|quarterly");
-    println!("  --neutralize none|sector|barra:SIZE|barra:SIZE+sector|barra:all+sector (all = primary Barra style exposures)");
+    println!("  --neutralize none|sector|ci_l1|barra:SIZE|barra:SIZE+sector|barra:SIZE+ci_l1|barra:all+sector (sector = Shenwan L1, ci_l1 = CITIC L1)");
     println!("  --universe mkt_all|000300.SH|000905.SH|000852.SH|000985.CSI|custom_id");
     println!("  --benchmark mkt_mean|000300.SH|000905.SH|000852.SH|000985.CSI|custom_id");
     println!(

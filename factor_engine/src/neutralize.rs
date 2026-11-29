@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::backtest::preprocess::maybe_neutralize;
-use crate::backtest::request::NeutralizeSpec;
+use crate::backtest::request::{BacktestDetailSector, NeutralizeSpec};
 use crate::barra::engine::DEFAULT_BARRA_MODEL;
 use crate::config::EngineConfig;
 use crate::core::{AssetClass, Frequency};
@@ -72,7 +72,10 @@ pub fn neutralize_daily_values(request: &NeutralizeDailyValuesRequest) -> Result
         None
     };
     let sector_map = if needs_sector_from_config {
-        Some(load_sector_map(config.as_ref().expect("config loaded"))?)
+        Some(load_sector_map(
+            config.as_ref().expect("config loaded"),
+            request.neutralize.sector_source().expect("sector source selected"),
+        )?)
     } else {
         None
     };
@@ -211,9 +214,13 @@ fn daily_barra_columns(
         .collect()
 }
 
-fn load_sector_map(config: &EngineConfig) -> Result<ClassificationMap> {
+fn load_sector_map(config: &EngineConfig, source: &BacktestDetailSector) -> Result<ClassificationMap> {
+    let path = match source {
+        BacktestDetailSector::ShenwanL1 => &config.stock_sw_classification_path,
+        BacktestDetailSector::CiticL1 => &config.stock_ci_classification_path,
+    };
     let table = read_parquet(
-        &config.stock_sw_classification_path,
+        path,
         Some(&[
             "ts_code".to_string(),
             "in_date".to_string(),

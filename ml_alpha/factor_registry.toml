@@ -279,6 +279,26 @@ label = "future_vwap_return_10d"
 tags = ["e2e", "residual_multi_bar_gru", "daily", "minute", "ic_loss", "HTZQ"]
 
 [[factors]]
+factor_id = "gsm_alpha"
+config = "factors/gsm_alpha.toml"
+status = "active"
+display_name = "DBZQ GSM-Alpha minute and daily"
+model_class = "yq_ml_alpha.models.gsm_alpha_model.GsmAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_vwap_return_20d"
+tags = ["e2e", "DBZQ", "gsm", "logsig", "price_volume", "stock_attention", "neutralized"]
+
+[[factors]]
+factor_id = "gsm_alpha_min"
+config = "factors/gsm_alpha_min.toml"
+status = "active"
+display_name = "DBZQ GSM-Alpha minute only"
+model_class = "yq_ml_alpha.models.gsm_alpha_model.GsmAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_vwap_return_20d"
+tags = ["e2e", "DBZQ", "gsm", "logsig", "price_volume", "stock_attention", "neutralized"]
+
+[[factors]]
 factor_id = "logsig_alpha_c"
 config = "factors/logsig_alpha_c.toml"
 status = "active"

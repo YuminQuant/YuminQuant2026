@@ -218,10 +218,10 @@ impl RebalanceRule {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum NeutralizeSpec {
     None,
-    Sector,
+    Sector(BacktestDetailSector),
     Barra {
         columns: Vec<String>,
-        sector: bool,
+        sector: Option<BacktestDetailSector>,
         all: bool,
     },
 }
@@ -233,14 +233,17 @@ impl NeutralizeSpec {
             return Ok(Self::None);
         }
         if value.eq_ignore_ascii_case("sector") {
-            return Ok(Self::Sector);
+            return Ok(Self::Sector(BacktestDetailSector::ShenwanL1));
+        }
+        if let Ok(source) = BacktestDetailSector::parse(value) {
+            return Ok(Self::Sector(source));
         }
         let Some(rest) = value.strip_prefix("barra:") else {
             return Err(err(format!(
-                "--neutralize must be none|sector|barra:COL[,COL][+sector], got {value}"
+                "--neutralize must be none|sector|ci_l1|barra:COL[,COL][+sector|+ci_l1], got {value}"
             )));
         };
-        let mut sector = false;
+        let mut sector = None;
         let mut all = false;
         let mut columns = Vec::new();
         for part in rest
@@ -248,8 +251,16 @@ impl NeutralizeSpec {
             .map(str::trim)
             .filter(|part| !part.is_empty())
         {
-            if part.eq_ignore_ascii_case("sector") {
-                sector = true;
+            let industry = if part.eq_ignore_ascii_case("sector") {
+                Some(BacktestDetailSector::ShenwanL1)
+            } else {
+                BacktestDetailSector::parse(part).ok()
+            };
+            if let Some(industry) = industry {
+                if sector.as_ref().is_some_and(|prior| prior != &industry) {
+                    return Err(err("--neutralize requires one industry classification"));
+                }
+                sector = Some(industry);
                 continue;
             }
             for column in part
@@ -269,7 +280,7 @@ impl NeutralizeSpec {
         }
         columns.sort();
         columns.dedup();
-        if columns.is_empty() && !sector && !all {
+        if columns.is_empty() && sector.is_none() && !all {
             return Err(err(
                 "--neutralize barra: requires at least one Barra column, all, or +sector",
             ));
@@ -284,7 +295,7 @@ impl NeutralizeSpec {
     pub fn label(&self) -> String {
         match self {
             Self::None => "none".to_string(),
-            Self::Sector => "sector".to_string(),
+            Self::Sector(source) => Self::sector_label(source).to_string(),
             Self::Barra {
                 columns,
                 sector,
@@ -295,11 +306,13 @@ impl NeutralizeSpec {
                 } else {
                     format!("barra_{}", columns.join("_"))
                 };
-                if *sector {
+                if let Some(source) = sector {
+                    let name = Self::sector_label(source);
                     if columns.is_empty() && !*all {
-                        label = "barra_sector".to_string();
+                        label = format!("barra_{name}");
                     } else {
-                        label.push_str("_sector");
+                        label.push('_');
+                        label.push_str(name);
                     }
                 }
                 label
@@ -315,7 +328,21 @@ impl NeutralizeSpec {
     }
 
     pub fn uses_sector(&self) -> bool {
-        matches!(self, Self::Sector | Self::Barra { sector: true, .. })
+        self.sector_source().is_some()
+    }
+
+    pub fn sector_source(&self) -> Option<&BacktestDetailSector> {
+        match self {
+            Self::Sector(source) | Self::Barra { sector: Some(source), .. } => Some(source),
+            _ => None,
+        }
+    }
+
+    fn sector_label(source: &BacktestDetailSector) -> &'static str {
+        match source {
+            BacktestDetailSector::ShenwanL1 => "sector",
+            BacktestDetailSector::CiticL1 => "ci_l1",
+        }
     }
 
     pub fn uses_all_barra(&self) -> bool {

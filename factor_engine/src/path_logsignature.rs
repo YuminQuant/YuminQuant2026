@@ -94,15 +94,7 @@ impl PathLogSignature {
         let mut signature = vec![0.0; self.width];
         let mut exponential = vec![0.0; self.width];
         for delta in increments.chunks_exact(self.dimension) {
-            exponential[..self.dimension].copy_from_slice(delta);
-            for degree in 2..=self.order {
-                for word in 0..self.powers[degree] {
-                    exponential[self.offsets[degree] + word] = exponential
-                        [self.offsets[degree - 1] + word / self.dimension]
-                        * delta[word % self.dimension]
-                        / degree as f64;
-                }
-            }
+            self.set_segment_signature(delta, &mut exponential);
             for degree in (1..=self.order).rev() {
                 for word in 0..self.powers[degree] {
                     let mut value = exponential[self.offsets[degree] + word];
@@ -121,6 +113,37 @@ impl PathLogSignature {
     /// Chen product for consecutive path segments, scalar terms both equal 1.
     pub fn concatenate(&self, left: &[f64], right: &[f64]) -> Vec<f64> {
         self.product(left, right, true)
+    }
+
+    /// Reuse a caller's signature buffer for a single straight segment.
+    pub(crate) fn set_segment_signature(&self, delta: &[f64], output: &mut [f64]) {
+        debug_assert_eq!(delta.len(), self.dimension);
+        debug_assert_eq!(output.len(), self.width);
+        output[..self.dimension].copy_from_slice(delta);
+        for degree in 2..=self.order {
+            for word in 0..self.powers[degree] {
+                output[self.offsets[degree] + word] = output
+                    [self.offsets[degree - 1] + word / self.dimension]
+                    * delta[word % self.dimension]
+                    / degree as f64;
+            }
+        }
+    }
+
+    pub(crate) fn concatenate_in_place(&self, left: &mut [f64], right: &[f64]) {
+        // Descending degree preserves every lower-degree term until it has been used.
+        for degree in (1..=self.order).rev() {
+            for word in 0..self.powers[degree] {
+                let index = self.offsets[degree] + word;
+                let mut value = left[index] + right[index];
+                for split in 1..degree {
+                    let suffix = degree - split;
+                    value += left[self.offsets[split] + word / self.powers[suffix]]
+                        * right[self.offsets[suffix] + word % self.powers[suffix]];
+                }
+                left[index] = value;
+            }
+        }
     }
 
     fn product(&self, left: &[f64], right: &[f64], identities: bool) -> Vec<f64> {
@@ -173,6 +196,23 @@ impl PathLogSignature {
             let start = self.offsets[degree];
             for value in &mut signature[start..start + self.powers[degree]] {
                 *value /= divisor;
+            }
+        }
+    }
+
+    /// Apply a diagonal linear map to a path signature before log projection.
+    pub(crate) fn scale_signature_axes(&self, signature: &mut [f64], scales: &[f64]) {
+        debug_assert_eq!(scales.len(), self.dimension);
+        for degree in 1..=self.order {
+            for (mut word, value) in signature
+                [self.offsets[degree]..self.offsets[degree] + self.powers[degree]]
+                .iter_mut()
+                .enumerate()
+            {
+                for _ in 0..degree {
+                    *value *= scales[word % self.dimension];
+                    word /= self.dimension;
+                }
             }
         }
     }

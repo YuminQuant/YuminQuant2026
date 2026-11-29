@@ -88,7 +88,7 @@ def _without_history_cache_budget(identity: dict) -> dict:
     features = identity["features"]
     params = {key: value for key, value in features["params"].items()
               if key not in {"memory_budget_mb", "future_memory_budget_mb", "max_cache_sessions",
-                             "max_cache_days", "cache_days", "history_read_workers"}}
+                             "max_cache_days", "cache_days", "history_read_workers", "history_prefetch_mb"}}
     return {**identity, "features": {**features, "params": params}}
 
 
@@ -123,7 +123,7 @@ def validate_manifest(path: Path, config, window, dataset) -> None:
     identity = artifact_identity(config, window, dataset, future_sector_ic=sector_ic)
     expected = hashlib.sha256(_canonical(identity).encode()).hexdigest()
     if payload.get("fingerprint") != expected:
-        # Existing weights remain compatible when only RAM retention changes.
+        # Existing weights remain compatible when only history cache and prefetch settings change.
         if not (isinstance(saved, dict)
                 and isinstance(saved.get("features"), dict)
                 and isinstance(saved["features"].get("params"), dict)

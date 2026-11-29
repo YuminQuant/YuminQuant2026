@@ -5,10 +5,9 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from yq_ml_alpha.data.stores import read_keyed_daily
 from yq_ml_alpha.features.daily_sequence import DailySequenceProvider
-from yq_ml_alpha.features.gsm_alpha import DEFINITION_VERSION, GsmHistory
-from yq_ml_alpha.features.transforms import zscore_observed
+from yq_ml_alpha.features.gsm_alpha import DEFINITION_VERSION
+from yq_ml_alpha.features.gsm_risk import GsmRiskHistory
 from yq_ml_alpha.output import artifact_io
 
 
@@ -177,30 +176,13 @@ def _add_dates(selected, candidates, minimum):
     return sorted([*selected, *(remaining[i] for i in positions)])
 
 
-class AdaptiveGsmHistory(GsmHistory):
+class AdaptiveGsmHistory(GsmRiskHistory):
     def __init__(self, config):
-        self.risk_columns = list(config.features.params['barra_columns'])
-        if len(self.risk_columns) != 9 or len(set(self.risk_columns)) != 9:
-            raise ValueError('adaptive GSM requires nine distinct Barra risk columns')
-        super().__init__(config, extra_columns=self.risk_columns)
-        if self.branches != ['5m', 'daily']:
-            raise ValueError('adaptive GSM requires the minute and daily features')
-        self.barra_root = config.data_root / 'barra' / 'stock' / 'daily' / 'CNE6'
+        super().__init__(config)
         self.market = IndexMarket(config.data_root, config.features.params)
         self.prediction_end = config.dates.predict[1]
         self.prediction_markets = {}
         self.split = self.geometry = None
-
-    def _load_day(self, date):
-        gsm = super()._load_day(date)
-        if gsm.empty:
-            return gsm.reindex(columns=self.columns).astype(np.float32)
-        barra = read_keyed_daily(self.barra_root, date, self.risk_columns).set_index('ts_code')
-        raw = barra.reindex(gsm.index)[self.risk_columns].to_numpy(dtype=np.float64, na_value=np.nan)
-        values = np.empty((len(gsm), len(self.columns)), dtype=np.float32)
-        values[:, :len(self.gsm_columns)] = gsm.to_numpy(copy=False)
-        values[:, len(self.gsm_columns):] = zscore_observed(raw)
-        return pd.DataFrame(values, index=gsm.index, columns=self.columns, copy=False)
 
     def market_point(self, date):
         return self.prediction_markets[date]

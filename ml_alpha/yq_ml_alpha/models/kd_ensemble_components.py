@@ -1,4 +1,4 @@
-"""Train KD's three component encoders and compute point-in-time features."""
+"""Manage KD-Ensemble's three encoders through training and prediction."""
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, replace

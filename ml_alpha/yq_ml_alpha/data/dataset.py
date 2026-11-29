@@ -21,7 +21,6 @@ from yq_ml_alpha.data.universe import Universe
 from yq_ml_alpha.features.base import FeatureProvider
 from yq_ml_alpha.features.daily_sequence import DailySequenceProvider
 from yq_ml_alpha.features.market_style_sequence import MarketStyleSequenceProvider
-from yq_ml_alpha.features.kd_components import KDComponentsProvider
 from yq_ml_alpha.features.rawbar_sequence import RawBarSequenceProvider
 from yq_ml_alpha.features.derived_logsigrnn import DerivedLogsigRnnProvider
 from yq_ml_alpha.features.bar_panel import BarPanelProvider, MultiBarPanelProvider
@@ -675,8 +674,6 @@ def make_feature_provider(config: MlAlphaConfig) -> FeatureProvider:
         provider = factory(config)
         if provider is not None:
             return provider
-    if config.features.type == "kd_components":
-        return KDComponentsProvider(config)
     if config.features.type == "minute_factor_frame":
         if set(config.label.columns).intersection([*config.key_columns, *config.features.columns]):
             raise ValueError("minute label columns must be separate from keys and feature columns")

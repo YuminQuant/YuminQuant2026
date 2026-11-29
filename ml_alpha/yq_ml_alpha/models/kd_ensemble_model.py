@@ -10,6 +10,9 @@ from yq_ml_alpha.models.torch_support import (
     TorchAlphaModel, _cpu_state_dict, _device, _diagnostics, _set_seed, _torch_modules,
 )
 from yq_ml_alpha.models.xgb_training import make_matrix
+from yq_ml_alpha.models.kd_ensemble_components import (
+    KDComponentsProvider, adjust_student_window, branch_path, train_stage,
+)
 from yq_ml_alpha.output import artifact_io
 
 
@@ -69,20 +72,23 @@ class KDEnsembleAlphaModel(TorchAlphaModel):
     prediction_inputs_readonly = True
 
     @staticmethod
+    def make_feature_provider(config):
+        if config.features.type == "kd_components":
+            return KDComponentsProvider(config)
+        return None
+
+    @staticmethod
     def adjust_training_window(config, calendar, window):
-        from yq_ml_alpha.features.kd_components import adjust_student_window
         return adjust_student_window(config, calendar, window)
 
     @staticmethod
     def training_stage_path(config, window_id, stage):
-        from yq_ml_alpha.features.kd_components import branch_path
         if stage == "distill":
             return config.model.artifact_dir / window_id
         return branch_path(config, window_id, stage)
 
     @staticmethod
     def execute_training_stage(config, window_id, stage, run_id, *, resume=False):
-        from yq_ml_alpha.features.kd_components import train_stage
         return train_stage(config, window_id, stage, run_id, resume=resume)
 
     def capture_prediction_weights(self, provider, dates):

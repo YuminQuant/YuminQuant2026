@@ -347,11 +347,11 @@ for torch model storage.
 
 Sequence models may implement `fit_bundle` / `predict_bundle`; see the GRU
 implementations. `DatasetBundle` separates keys/labels from float32 sequence
-tensors; `TensorSpool` supports mmap storage. Close bundles and release accelerator
+tensors held in memory. Close bundles and release accelerator
 memory using the existing lifecycle. Do not expand tensors back into huge pandas
 wide tables or assume all tabular training is out-of-core.
 
-序列模型可实现 `fit_bundle/predict_bundle`；复用 tensor/mmap 通路，及时关闭 bundle。
+序列模型可实现 `fit_bundle/predict_bundle`，复用内存张量通路并及时关闭 bundle。
 不要为方便把序列重新展开为巨型 pandas 宽表。普通表格模型仍可能将完整训练/验证样本
 装入内存；派生数据逐日落盘并不等于训练阶段完全流式。
 
@@ -464,8 +464,8 @@ English handoff checklist:
 
 单模型性能通路见 [PERFORMANCE_WORKFLOW.md](PERFORMANCE_WORKFLOW.md)：序列位置索引复用、
 避免重复读取 HDFS、窗口级预测会话、多因子一次写出和按日复用组装结果。
-BarPanel 默认 `tensor_storage="memory"`。旧的 `indexed` 和 `mmap` 仍可本地显式选择。
-显式启用的旧模式只在模型 workspace 下创建临时数据，禁止写 C 盘。公共 fit/predict 结束或异常时关闭
+BarPanel 按日期在内存中保留输入。旧的 `indexed` 和 `mmap` 配置值映射到同一内存路径。
+公共 fit/predict 结束或异常时关闭
 bundle；新增模型应配合 `prediction_session()`，不要恢复逐日期显存缓存清理。
 
 ### ASTGNN 完整截面图训练

@@ -1,8 +1,9 @@
 """Shared lazy market/style inputs and label-free date-wise prediction."""
 from __future__ import annotations
 
+from yq_ml_alpha.data.training_sections import materialize_sections
 from yq_ml_alpha.features.market_style_sequence import normalize_market_style
-from yq_ml_alpha.models.daily_sequence_model import DailySequenceAlphaModel, full_date_ic_loss
+from yq_ml_alpha.models.daily_sequence_model import DailySequenceAlphaModel
 
 
 class MarketStyleAlphaModel(DailySequenceAlphaModel):
@@ -18,3 +19,8 @@ class MarketStyleAlphaModel(DailySequenceAlphaModel):
         if sorted(symbols) != source.symbols(int(date)):
             raise ValueError("market/style normalization requires the complete eligible date cross-section")
         return normalize_market_style(source.get(int(date), symbols), mode=source.normalization, eps=self.params["eps"])
+
+    def _training_inputs(self, bundle, sections):
+        """Prepare the fixed, narrow market/style panels once per split."""
+        return materialize_sections(((date, frame) for date, (frame, _, _) in sections.items()),
+                                    lambda date, frame: self._inputs(bundle, date, frame))

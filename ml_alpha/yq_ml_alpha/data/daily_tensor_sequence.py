@@ -15,6 +15,32 @@ from yq_ml_alpha.output.parquet_reader import transient_parquet_tables
 
 
 _prediction_days = ContextVar('shared_prediction_days', default=None)
+_training_rows = ContextVar("training_sequence_rows", default=None)
+
+
+@contextmanager
+def training_sequence_rows(*bundles):
+    """Reuse immutable stock row plans for the lifetime of a single fit."""
+    token = _training_rows.set({})
+    try:
+        for bundle in bundles:
+            source = bundle.tensor_source
+            if isinstance(source, DailyTensorSequence) and type(source).get is DailyTensorSequence.get:
+                for date, stocks in bundle.frame.groupby("trade_date", sort=False).ts_code:
+                    source.prepare_window(int(date), stocks)
+        yield
+    finally:
+        _training_rows.reset(token)
+
+
+def training_row_plan(source, date, symbols, prepare):
+    plans = _training_rows.get()
+    if plans is None:
+        return prepare(date, symbols)
+    key = source, date, tuple(symbols)
+    if key not in plans:
+        plans[key] = prepare(date, symbols)
+    return plans[key]
 
 
 @contextmanager
@@ -293,7 +319,14 @@ class DailyTensorSequence:
     def get(self, date, symbols):
         return self.get_prepared(self.prepare_window(date, symbols), slice(None))
 
+    def window_batches(self, window, count, batch_size):
+        for start in range(0, count, batch_size):
+            yield self.get_prepared(window, slice(start, start + batch_size))
+
     def prepare_window(self, date, symbols):
+        return training_row_plan(self, date, symbols, self._prepare_window)
+
+    def _prepare_window(self, date, symbols):
         if date != self._active_date or self._symbols is None:
             self.symbols(date)
         dates = self.window_dates(date)

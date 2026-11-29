@@ -57,8 +57,8 @@ class TCNMinuteHistory(DailyTensorSequence):
         return pd.DataFrame(aligned.reshape(len(aligned), len(self.columns)),
                             index=pd.Index(symbols[complete], name="ts_code"), columns=self.columns, copy=False)
 
-    def prepare_window(self, date, symbols):
-        rows = super().prepare_window(date, symbols)
+    def _prepare_window(self, date, symbols):
+        rows = super()._prepare_window(date, symbols)
         first_day, first_rows = rows[0]
         opening_price = self.daily_values(first_day)[first_rows, 0]
         lows = []

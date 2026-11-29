@@ -59,5 +59,5 @@ BarPanel、RawBar、MultiBarPanel 和 ResNetPanel 默认使用 `tensor_storage="
 无需再次拼成一块大数组。HDFS 训练与预测的 ResNet 输入都按目标日期的源数据并集预读，
 并发读取标签，预测按日期批次释放张量。本地读取保持串行。
 
-显式指定 `tensor_storage="indexed"` 或 `"mmap"` 可沿用本地临时存储路径。
-存储模式不改变复权、聚合、截面预处理、筛选、标签或模型 manifest。
+旧配置中的 `tensor_storage="indexed"` 和 `"mmap"` 也使用内存路径，以便每轮复用已组装张量。
+长序列保留逐日数组和训练窗口的股票行号。固定标签和已有截面张量按窗口复用。

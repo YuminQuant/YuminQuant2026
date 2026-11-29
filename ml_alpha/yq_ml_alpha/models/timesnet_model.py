@@ -1,6 +1,7 @@
 """DFQ-TimesNet: fixed 5/60-session periods and equally averaged 2D convolutions."""
 from __future__ import annotations
 
+from yq_ml_alpha.data.training_sections import labeled_sections
 from yq_ml_alpha.output import artifact_io
 
 from collections import deque
@@ -139,31 +140,31 @@ class TimesNetAlphaModel(TorchAlphaModel):
         return source
 
     def _scores(self, date, rows, source, device):
+        window = source.prepare_window(int(date), rows.ts_code)
+        return self._score_window(int(date), window, len(rows), source, device)
+
+    def _score_window(self, date, window, count, source, device):
         torch, _ = _torch_modules()
-        symbols = rows.ts_code.tolist()
-        result = np.empty(len(rows), dtype=np.float32)
-        for start in range(0, len(rows), self.params["batch_size"]):
-            selected = symbols[start:start + self.params["batch_size"]]
-            x = torch.from_numpy(source.get(int(date), selected)).to(device)
-            result[start:start + len(selected)] = self.model(x).cpu().numpy()
+        size = self.params["batch_size"]
+        result = np.empty(count, dtype=np.float32)
+        for index, values in enumerate(source.window_batches(window, count, size)):
+            x = torch.from_numpy(values).to(device)
+            start = index * size
+            result[start:start + len(values)] = self.model(x).cpu().numpy()
             del x
         if not np.isfinite(result).all():
             raise ValueError(f"nonfinite TimesNet scores on {date}")
         return result
 
-    def _evaluate(self, bundle, device):
+    def _evaluate(self, bundle, sections, device):
         torch, _ = _torch_modules()
         source = self._source(bundle)
         self.model.eval()
         metrics = []
         with torch.no_grad():
-            for date, rows in bundle.frame.groupby("trade_date", sort=True):
-                target = _target(rows, bundle.label_column)
-                keep = np.isfinite(target)
-                if keep.sum() < 2 or target[keep].std() <= 1e-8:
-                    continue
-                score = self._scores(date, rows.loc[keep], source, device)
-                metrics.append(float(np.corrcoef(score, target[keep])[0, 1]) if score.std() > 1e-8 else 0.0)
+            for date, (window, target) in sections.items():
+                score = self._score_window(date, window, len(target), source, device)
+                metrics.append(float(np.corrcoef(score, target)[0, 1]) if score.std() > 1e-8 else 0.0)
         if not metrics:
             raise ValueError("TimesNet validation has no usable labeled cross-sections")
         return float(np.mean(metrics))
@@ -175,20 +176,21 @@ class TimesNetAlphaModel(TorchAlphaModel):
         self.feature_columns = list(context.feature_columns)
         self.input_dim = len(self.feature_columns)
         source = self._source(train)
-        self._source(valid)
+        valid_source = self._source(valid)
         if not self.input_dim or train.frame.empty or valid.frame.empty:
             raise ValueError("TimesNet requires factors and separate nonempty train/validation partitions")
         if train.label_column != context.label_column or valid.label_column != context.label_column:
             raise ValueError("TimesNet label columns must match context")
         if train.frame.trade_date.max() >= valid.frame.trade_date.min():
             raise ValueError("TimesNet train/validation dates must be chronological and disjoint")
-        # Precompute date-local labels, not expanded feature sequence tensors.
-        groups = []
-        for date, rows in train.frame.groupby("trade_date", sort=True):
-            y = _target(rows, context.label_column)
-            keep = np.isfinite(y)
-            if keep.sum() >= 2 and y[keep].std() > 1e-8:
-                groups.append((int(date), rows.ts_code.to_numpy()[keep].tolist(), y[keep]))
+        training = labeled_sections(train, context.label_column, _target, eps=1e-8)
+        validation = labeled_sections(valid, context.label_column, _target, eps=1e-8)
+        groups = [(date, source.prepare_window(date, rows.loc[keep, "ts_code"]), target)
+                  for date, (rows, keep, target) in training.items()]
+        validation_windows = {
+            date: (valid_source.prepare_window(date, rows.loc[keep, "ts_code"]), target)
+            for date, (rows, keep, target) in validation.items()
+        }
         if not groups:
             raise ValueError("TimesNet training has no usable labeled cross-sections")
         torch, nn = _torch_modules()
@@ -207,14 +209,15 @@ class TimesNetAlphaModel(TorchAlphaModel):
                 selected = range(len(groups))
                 total = 0.0
                 for index in selected:
-                    date, symbols, target = groups[index]
+                    date, window, target = groups[index]
                     optimizer.zero_grad(set_to_none=True)
-                    for start in range(0, len(symbols), self.params["batch_size"]):
-                        codes = symbols[start:start + self.params["batch_size"]]
-                        x = torch.from_numpy(source.get(date, codes)).to(device)
-                        y = torch.from_numpy(target[start:start + len(codes)]).to(device)
+                    size = self.params["batch_size"]
+                    for chunk, values in enumerate(source.window_batches(window, len(target), size)):
+                        x = torch.from_numpy(values).to(device)
+                        start = chunk * size
+                        y = torch.from_numpy(target[start:start + len(values)]).to(device)
                         # Sum/N gives the complete-date MSE gradient, including a short final chunk.
-                        loss = (self.model(x) - y).square().sum() / len(symbols)
+                        loss = (self.model(x) - y).square().sum() / len(target)
                         if not bool(torch.isfinite(loss).item()):
                             raise ValueError(f"nonfinite TimesNet loss on {date}")
                         loss.backward()
@@ -230,7 +233,7 @@ class TimesNetAlphaModel(TorchAlphaModel):
                 averaged = {name: sum(state[name] for state in recent) / len(recent) for name in live}
                 self.model.load_state_dict(averaged)
                 try:
-                    metric = self._evaluate(valid, device)
+                    metric = self._evaluate(valid, validation_windows, device)
                 finally:
                     self.model.load_state_dict(live)
                 if not np.isfinite(metric):

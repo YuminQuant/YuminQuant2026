@@ -39,8 +39,7 @@ from yq_ml_alpha.features.resnet_panel import ResNetPanelProvider
 from yq_ml_alpha.features.derived_logsig import DerivedLogsigProvider
 from yq_ml_alpha.features.derived_chip_age import DerivedChipAgeProvider
 from yq_ml_alpha.data.sampler import sample_dates
-from yq_ml_alpha.data.tensor_storage import ChunkedTensor, TensorSpool, MemoryTensorSpool
-from yq_ml_alpha.data.indexed_panel import IndexedPanelStore, IndexedPanelTensor
+from yq_ml_alpha.data.tensor_storage import ChunkedTensor, MemoryTensorSpool
 from yq_ml_alpha.features.transforms import apply_cross_section_transform
 from yq_ml_alpha.models.base import load_model_class
 from yq_ml_alpha.output.parquet_reader import parquet_input_snapshot
@@ -51,9 +50,9 @@ class DatasetBundle:
     frame: pd.DataFrame
     feature_columns: list[str]
     label_column: str
-    tensors: dict[str, np.ndarray | IndexedPanelTensor | ChunkedTensor] | None = None
+    tensors: dict[str, np.ndarray | ChunkedTensor] | None = None
     tensor_columns: dict[str, list[str]] | None = None
-    storage: TensorSpool | MemoryTensorSpool | IndexedPanelStore | None = None
+    storage: MemoryTensorSpool | None = None
     tensor_source: object | None = None
     full_cross_section: bool = False
     information_cutoff: int | None = None
@@ -411,16 +410,11 @@ class DatasetBuilder:
         if not callable(getattr(self.feature_provider, "load_window_tensor", None)):
             raise TypeError("load_bar_panel requires a bar tensor feature provider")
         frames = []
-        tensor_chunks: list[dict[str, np.ndarray]] = []
         storage_mode = self.config.materialize.tensor_storage
-        remote_memory = data_io.remote_enabled()
-        if remote_memory:
-            storage_mode = 'memory'
         if storage_mode not in {"indexed", "mmap", "memory"}:
             raise ValueError("materialize.tensor_storage must be indexed, mmap or memory")
-        spool = TensorSpool(Path(self.config.materialize.cache_dir) / "scratch") if storage_mode == "mmap" and include_label else None
-        if storage_mode == "memory":
-            spool = MemoryTensorSpool()
+        # Legacy storage names remain readable. All panels use prepared RAM tensors.
+        spool = MemoryTensorSpool()
         self._building_storage = spool
         tensor_columns: dict[str, list[str]] | None = None
         total_dates = len(dates)
@@ -432,16 +426,10 @@ class DatasetBuilder:
                 f"bar-panel {split_name} cache_auto {self.feature_provider.cache_policy_summary()}",
                 flush=True,
             )
-        indexed = IndexedPanelStore(
-            Path(self.config.materialize.cache_dir) / "scratch", self.feature_provider,
-            lambda frame, tensors: self._preprocess_tensors(frame, tensors, False)[1],
-        ) if storage_mode == "indexed" and include_label else None
-        self._building_storage = indexed if indexed is not None else spool
-        provider = indexed.provider if indexed is not None else self.feature_provider
+        provider = self.feature_provider
         resnet_panel = isinstance(provider, ResNetPanelProvider)
         lookback = (max(panel.lookback_sessions for _, panel in provider.panels)
                     if isinstance(provider, MultiBarPanelProvider) else provider.lookback_sessions)
-        shapes = {}
         for date_idx, trade_date in enumerate(dates, start=1):
             history_dates = _bar_history(calendar, trade_date, lookback)
             if resnet_panel:
@@ -467,7 +455,6 @@ class DatasetBuilder:
             frame = self.universe.filter(window.frame, trade_date)
             frame = self.filters.apply(frame, trade_date)
             frame = frame[["trade_date", "ts_code"]].reset_index(drop=True)
-            eligible_symbols = frame.ts_code.tolist()
             tensors = _select_tensors_by_symbols(
                 window.tensors,
                 window.frame["ts_code"].astype(str).tolist(),
@@ -492,23 +479,14 @@ class DatasetBuilder:
             else:
                 frame = frame.reset_index(drop=True)
             frames.append(frame)
-            if indexed is not None:
-                indexed.add(trade_date, history_dates,
-                            dict(exclude_bj=self.config.filters.exclude_bj, st_symbols_by_date=source_st),
-                            eligible_symbols, frame.ts_code.tolist())
-                shapes = {key: value.shape[1:] for key, value in tensors.items()}
-            elif spool is not None:
-                spool.append(tensors)
-            else:
-                tensor_chunks.append(tensors)
+            spool.append(tensors)
             tensor_columns = window.tensor_columns
             if resnet_panel:
                 progress(f"target_prepare_s={perf_counter() - prepared:.3f} dataset_rows={len(frame)}")
         joined = perf_counter()
         if frames:
             output = pd.concat(frames, ignore_index=True)
-            output_tensors = (indexed.finish(output, shapes) if indexed is not None else
-                              spool.finish() if spool is not None else _concat_tensor_chunks(tensor_chunks))
+            output_tensors = spool.finish()
         else:
             columns = ["trade_date", "ts_code"]
             if include_label:
@@ -524,7 +502,7 @@ class DatasetBuilder:
             self.config.label.id,
             tensors=output_tensors,
             tensor_columns=tensor_columns,
-            storage=indexed if indexed is not None else spool,
+            storage=spool,
             full_cross_section=self.feature_provider.requires_full_cross_section,
         )
 
@@ -770,13 +748,6 @@ def _select_tensors_by_symbols(
 
 def _take_tensor_rows(tensors: dict[str, np.ndarray], keep: np.ndarray) -> dict[str, np.ndarray]:
     return {key: value[keep] for key, value in tensors.items()}
-
-
-def _concat_tensor_chunks(chunks: list[dict[str, np.ndarray]]) -> dict[str, np.ndarray]:
-    if not chunks:
-        return {}
-    keys = list(chunks[0])
-    return {key: np.concatenate([chunk[key] for chunk in chunks], axis=0) for key in keys}
 
 
 def _empty_provider_tensors(provider) -> tuple[dict[str, np.ndarray], dict[str, list[str]]]:

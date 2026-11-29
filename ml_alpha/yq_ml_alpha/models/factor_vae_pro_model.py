@@ -228,8 +228,9 @@ class FactorVAEProAlphaModel(TorchAlphaModel):
         if sorted(symbols) != source.symbols(date):
             raise ValueError(f"FactorVAE-pro requires the complete stock cross-section on {date}")
         size = self.params["batch_size"]
-        for start in range(0, len(symbols), size):
-            yield torch.from_numpy(source.get(date, symbols[start:start + size]))
+        window = source.prepare_window(date, symbols)
+        for values in source.window_batches(window, len(symbols), size):
+            yield torch.from_numpy(values)
 
     def _score(self, date, rows, source, device, torch):
         encoded = [self.model.encode(host, device) for host in self._batches(date, rows, source, torch)]
@@ -240,7 +241,7 @@ class FactorVAEProAlphaModel(TorchAlphaModel):
         metrics = []
         with torch.no_grad():
             for date, (labeled, target) in targets.items():
-                score = self._score(int(date), groups.get_group(date), source, device, torch)[labeled]
+                score = self._score(int(date), groups[date], source, device, torch)[labeled]
                 if not np.isfinite(score).all():
                     raise ValueError(f"nonfinite FactorVAE-pro validation output on {date}")
                 metrics.append(float(np.corrcoef(score, target)[0, 1]) if score.std() > 1e-8 else 0.0)
@@ -258,13 +259,13 @@ class FactorVAEProAlphaModel(TorchAlphaModel):
             raise ValueError("FactorVAE-pro requires nonempty chronological, disjoint train and validation sets")
         if train.label_column != context.label_column or valid.label_column != context.label_column:
             raise ValueError("FactorVAE-pro train and validation labels must match the context")
-        train_groups = train.frame.groupby("trade_date", sort=True)
-        valid_groups = valid.frame.groupby("trade_date", sort=True)
+        train_groups = {date: frame[["ts_code"]] for date, frame in train.frame.groupby("trade_date", sort=True)}
+        valid_groups = {date: frame[["ts_code"]] for date, frame in valid.frame.groupby("trade_date", sort=True)}
         train_targets = _observed_targets(train.frame, context.label_column)
         valid_targets = _observed_targets(valid.frame, context.label_column)
         if not train_targets or not valid_targets:
             raise ValueError("FactorVAE-pro requires usable labeled train and validation cross-sections")
-        self.environment_years = sorted({int(date) // 10000 for date in train_groups.groups})
+        self.environment_years = sorted({int(date) // 10000 for date in train_groups})
         year_index = {year: i for i, year in enumerate(self.environment_years)}
         environment_size = len(year_index) + 12
         _set_seed(torch, self.params["seed"])
@@ -290,7 +291,7 @@ class FactorVAEProAlphaModel(TorchAlphaModel):
             self.model.train()
             totals = torch.zeros(7, device=device, dtype=torch.float64)
             for date, (labeled, observed) in train_targets.items():
-                rows = train_groups.get_group(date)
+                rows = train_groups[date]
                 optimizer.zero_grad(set_to_none=True)
                 main, conditioned, errors = [], [], []
                 for host in self._batches(int(date), rows, train_source, torch):

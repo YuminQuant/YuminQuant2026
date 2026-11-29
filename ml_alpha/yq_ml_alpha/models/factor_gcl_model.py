@@ -1,6 +1,7 @@
 """DFQ-FactorGCL with historical hypergraphs and training-only future supervision."""
 from __future__ import annotations
 
+from yq_ml_alpha.data.training_sections import labeled_sections
 from yq_ml_alpha.output import artifact_io
 
 from collections import deque
@@ -136,8 +137,9 @@ class FactorGCLAlphaModel(TorchAlphaModel):
     def _encode(self, date, symbols, source, device, future=False):
         torch, _ = _torch_modules()
         chunks = []
-        for start in range(0, len(symbols), self.params["batch_size"]):
-            host = torch.from_numpy(source.get(date, symbols[start:start + self.params["batch_size"]]))
+        window = source.prepare_window(date, symbols)
+        for values in source.window_batches(window, len(symbols), self.params["batch_size"]):
+            host = torch.from_numpy(values)
             chunks.append(self.model.encode(host, device, future=future))
         return torch.cat(chunks)
 
@@ -164,21 +166,17 @@ class FactorGCLAlphaModel(TorchAlphaModel):
             ends[int(date)] = end
         return ends
 
-    def _evaluate(self, bundle, device):
+    def _evaluate(self, bundle, sections, device):
         torch, _ = _torch_modules()
         source = self._source(bundle)
         self.model.eval()
         metrics = []
         with torch.no_grad():
-            for date, rows in bundle.frame.groupby("trade_date", sort=True):
-                y = _target(rows, bundle.label_column)
-                keep = np.isfinite(y)
-                if keep.sum() < 2 or y[keep].std() <= 1e-8:
-                    continue
+            for date, (rows, keep, y) in sections.items():
                 score = self._historical(int(date), rows, source, device)[0].cpu().numpy()[keep]
                 if not np.isfinite(score).all():
                     raise ValueError(f"nonfinite FactorGCL validation score on {date}")
-                metrics.append(float(np.corrcoef(score, y[keep])[0, 1]) if score.std() > 1e-8 else 0.0)
+                metrics.append(float(np.corrcoef(score, y)[0, 1]) if score.std() > 1e-8 else 0.0)
         if not metrics:
             raise ValueError("FactorGCL validation has no usable labeled dates")
         return float(np.mean(metrics))
@@ -200,9 +198,8 @@ class FactorGCLAlphaModel(TorchAlphaModel):
         ends = self._future_ends(train, valid, source)
         self.concepts = HistConcepts(_project_path(self.params["concept_root"]))
         self.concepts.identity()
-        grouped = train.frame.groupby("trade_date", sort=True)
-        days = np.asarray(sorted(grouped.groups))
-        targets = {int(day): _target(grouped.get_group(day), context.label_column) for day in days}
+        training = labeled_sections(train, context.label_column, _target, eps=1e-8)
+        validation = labeled_sections(valid, context.label_column, _target, eps=1e-8)
         future_source = source.forward_view(self.params["future_look"])
         future_pairs = {}
         torch, nn = _torch_modules()
@@ -217,20 +214,13 @@ class FactorGCLAlphaModel(TorchAlphaModel):
         try:
             for epoch in range(1, self.params["epochs"] + 1):
                 self.model.train()
-                selected = days
                 totals = np.zeros(4)
                 used, paired, missing, unpaired_dates = 0, 0, 0, 0
-                for date in selected:
-                    date = int(date)
-                    rows = grouped.get_group(date)
-                    y = targets[date]
-                    keep = np.isfinite(y)
-                    if keep.sum() < 2 or y[keep].std() <= 1e-8:
-                        continue
+                for date, (rows, keep, y) in training.items():
                     optimizer.zero_grad(set_to_none=True)
                     score, past_alpha, beta, incidence = self._historical(date, rows, source, device)
                     mask = torch.as_tensor(keep, device=device)
-                    mse = (score[mask] - torch.as_tensor(y[keep], device=device)).square().mean()
+                    mse = (score[mask] - torch.as_tensor(y, device=device)).square().mean()
                     projected = self.model.projection(past_alpha)
                     kwargs = dict(temperature=self.params["tau"], chunk_size=self.params["contrastive_chunk_size"],
                                   checkpointing=self.params["gradient_checkpointing"])
@@ -274,7 +264,7 @@ class FactorGCLAlphaModel(TorchAlphaModel):
                 averaged = {name: sum(state[name] for state in recent) / len(recent) for name in live}
                 self.model.load_state_dict(averaged)
                 try:
-                    metric = self._evaluate(valid, device)
+                    metric = self._evaluate(valid, validation, device)
                 finally:
                     self.model.load_state_dict(live)
                 if not np.isfinite(metric):

@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 
 from yq_ml_alpha.models.base import AlphaModel
+from yq_ml_alpha.data.training_sections import labeled_sections
 
 
 def _network(torch, params):
@@ -92,8 +93,8 @@ class ChipAgeCNNGRUAlphaModel(AlphaModel):
         from torch.utils.checkpoint import checkpoint
         pieces = []
         size = int(self.params["micro_batch_size"])
-        for start in range(0, len(symbols), size):
-            array = source.get(date, symbols[start:start + size])
+        window = source.prepare_window(date, symbols)
+        for array in source.window_batches(window, len(symbols), size):
             x = torch.from_numpy(array).to(device)
             if training:
                 # Recompute activations in backward; retain all stocks for ONE
@@ -104,22 +105,15 @@ class ChipAgeCNNGRUAlphaModel(AlphaModel):
                 pieces.append(network.encode(x))
         return network.norm(torch.cat(pieces, dim=0)).reshape(-1)
 
-    def _epoch(self, torch, network, bundle, context, device, optimizer=None):
+    def _epoch(self, torch, network, source, sections, device, optimizer=None):
         training = optimizer is not None
         network.train(training)
         losses = []
-        skipped = 0
-        # Chronological dates permit bounded daily-buffer reuse across samples.
-        for date, frame in bundle.frame.groupby("trade_date", sort=True):
-            labels = frame[context.label_column].to_numpy(dtype="float32")
-            if len(frame) < self.params["min_stocks"] or np.std(labels) <= self.params["ic_eps"]:
-                skipped += 1
-                continue
-            symbols = frame.ts_code.tolist()
+        for date, symbols, labels in sections:
             with torch.set_grad_enabled(training):
                 if training:
                     optimizer.zero_grad()
-                scores = self._scores(torch, network, bundle.tensor_source, int(date), symbols, device, training)
+                scores = self._scores(torch, network, source, date, symbols, device, training)
                 y = torch.from_numpy(labels).to(device)
                 loss = _negative_ic(torch, scores, y, float(self.params["ic_eps"]))
                 if not torch.isfinite(loss).item():
@@ -131,7 +125,14 @@ class ChipAgeCNNGRUAlphaModel(AlphaModel):
                 losses.append(float(loss.detach().cpu()))
         if not losses:
             raise ValueError("no valid daily cross sections for IC loss")
-        return float(np.mean(losses)), skipped
+        return float(np.mean(losses))
+
+    def _sections(self, bundle, label):
+        sections = labeled_sections(bundle, label, lambda frame, col: frame[col].to_numpy(dtype="float32"),
+                                    eps=self.params["ic_eps"])
+        prepared = [(date, frame.ts_code.tolist(), target) for date, (frame, keep, target) in sections.items()
+                    if len(frame) >= self.params["min_stocks"] and keep.all()]
+        return prepared, bundle.frame.trade_date.nunique() - len(prepared)
 
     def fit_bundle(self, train_bundle, valid_bundle, context):
         import torch
@@ -140,6 +141,8 @@ class ChipAgeCNNGRUAlphaModel(AlphaModel):
         if train_bundle.tensor_source is None or valid_bundle.tensor_source is None:
             raise ValueError("missing chip tensor source")
         self.params = _params(context.model_params)
+        train_sections, train_skipped = self._sections(train_bundle, context.label_column)
+        valid_sections, valid_skipped = self._sections(valid_bundle, context.label_column)
         self.states, self.loss_history = [], []
         device = self._device(torch)
         started = perf_counter()
@@ -157,8 +160,9 @@ class ChipAgeCNNGRUAlphaModel(AlphaModel):
                                           weight_decay=float(self.params["weight_decay"]))
             best, stale, best_state, best_epoch = float("inf"), 0, None, 0
             for epoch in range(1, int(self.params["epochs"]) + 1):
-                train_loss, train_skipped = self._epoch(torch, network, train_bundle, context, device, optimizer)
-                valid_loss, valid_skipped = self._epoch(torch, network, valid_bundle, context, device)
+                train_loss = self._epoch(torch, network, train_bundle.tensor_source, train_sections,
+                                         device, optimizer)
+                valid_loss = self._epoch(torch, network, valid_bundle.tensor_source, valid_sections, device)
                 improved = valid_loss < best - float(self.params["min_improvement"])
                 if improved:
                     best, stale, best_epoch = valid_loss, 0, epoch
@@ -213,7 +217,6 @@ class ChipAgeCNNGRUAlphaModel(AlphaModel):
         return pd.Series(output, index=bundle.frame.index, dtype="float32")
 
     def save(self, path):
-        import torch
         if not self.states:
             raise RuntimeError("cannot save unfitted chip model")
         path = Path(path)
@@ -223,7 +226,6 @@ class ChipAgeCNNGRUAlphaModel(AlphaModel):
 
     @classmethod
     def load(cls, path):
-        import torch
         try:
             saved = artifact_io.torch_load(path, map_location="cpu", weights_only=False)
         except TypeError:

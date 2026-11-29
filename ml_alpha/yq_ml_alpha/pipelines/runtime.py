@@ -18,6 +18,7 @@ import pandas as pd
 from yq_ml_alpha.calendar import TradingCalendar
 from yq_ml_alpha.config import MlAlphaConfig
 from yq_ml_alpha.data.dataset import DatasetBuilder, DatasetBundle
+from yq_ml_alpha.data.daily_tensor_sequence import training_sequence_rows
 from yq_ml_alpha.data.sampler import refit_dates, sample_dates
 from yq_ml_alpha.data.stores import KEY_COLUMNS, MINUTE_KEY_COLUMNS
 from yq_ml_alpha.models.base import AlphaModel, ModelContext, load_model_class as _model_class
@@ -308,7 +309,8 @@ def _fit_model(model: AlphaModel, train_bundle, valid_bundle, context: ModelCont
     try:
         fit_bundle = getattr(model, "fit_bundle", None)
         if callable(fit_bundle) and (train_bundle.tensors is not None or getattr(train_bundle, "tensor_source", None) is not None):
-            fit_bundle(train_bundle, valid_bundle, context)
+            with training_sequence_rows(train_bundle, valid_bundle):
+                fit_bundle(train_bundle, valid_bundle, context)
             return
         model.fit(train_bundle.frame, valid_bundle.frame, context)
     finally:

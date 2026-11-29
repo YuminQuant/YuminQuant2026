@@ -1,6 +1,7 @@
 """DFQ-FactorVAE with local factor sequences and a label-free prediction path."""
 from __future__ import annotations
 
+from yq_ml_alpha.data.training_sections import labeled_sections
 from yq_ml_alpha.output import artifact_io
 
 from collections import deque
@@ -182,27 +183,24 @@ class FactorVAEAlphaModel(TorchAlphaModel):
         if sorted(symbols) != source.symbols(date):
             raise ValueError("FactorVAE requires the complete eligible date cross-section, including unlabeled stocks")
         encoded = []
-        for start in range(0, len(symbols), self.params["batch_size"]):
-            host = torch.from_numpy(source.get(date, symbols[start:start + self.params["batch_size"]]))
+        window = source.prepare_window(date, symbols)
+        for values in source.window_batches(window, len(symbols), self.params["batch_size"]):
+            host = torch.from_numpy(values)
             encoded.append(self.model.encode(host, device))
         return torch.cat(encoded)
 
-    def _evaluate(self, bundle, device):
+    def _evaluate(self, bundle, sections, device):
         torch, _ = _torch_modules()
         source = self._source(bundle)
         self.model.eval()
         metrics = []
         with torch.no_grad():
-            for date, rows in bundle.frame.groupby("trade_date", sort=True):
-                target = _target(rows, bundle.label_column)
-                keep = np.isfinite(target)
-                if keep.sum() < 2 or target[keep].std() <= 1e-8:
-                    continue
+            for date, (rows, keep, target) in sections.items():
                 # Deterministic prior mean; posterior and sampling are training-only.
                 score = self.model(self._encode(int(date), rows, source, device))[0].cpu().numpy()[keep]
                 if not np.isfinite(score).all():
                     raise ValueError(f"nonfinite FactorVAE validation output on {date}")
-                metrics.append(float(np.corrcoef(score, target[keep])[0, 1]) if score.std() > 1e-8 else 0.0)
+                metrics.append(float(np.corrcoef(score, target)[0, 1]) if score.std() > 1e-8 else 0.0)
         if not metrics:
             raise ValueError("FactorVAE validation has no usable labeled cross-sections")
         return float(np.mean(metrics))
@@ -229,8 +227,8 @@ class FactorVAEAlphaModel(TorchAlphaModel):
         self.model = build_factor_vae(nn, self.input_dim, self.params).to(device)
         optimizer = torch.optim.Adam(self.model.parameters(), lr=self.params["lr"],
                                      weight_decay=self.params["weight_decay"])
-        grouped = train.frame.groupby("trade_date", sort=True)
-        days = np.asarray(sorted(grouped.groups))
+        training = labeled_sections(train, context.label_column, _target, eps=1e-8)
+        validation = labeled_sections(valid, context.label_column, _target, eps=1e-8)
         recent = deque(maxlen=self.params["average_epochs"])
         best, best_state, stale, best_epoch = -np.inf, None, 0, 0
         self.loss_history = []
@@ -240,18 +238,12 @@ class FactorVAEAlphaModel(TorchAlphaModel):
             epoch_started = perf_counter()
             cache_before = source.cache_info()
             self.model.train()
-            selected = days
             totals = np.zeros(3, dtype=np.float64)
             used = 0
-            for date in selected:
-                rows = grouped.get_group(date)
-                y = _target(rows, context.label_column)
-                keep = np.isfinite(y)
-                if keep.sum() < 2 or y[keep].std() <= 1e-8:
-                    continue
+            for date, (rows, keep, y) in training.items():
                 optimizer.zero_grad(set_to_none=True)
                 encoded = self._encode(int(date), rows, source, device)
-                target = torch.as_tensor(y[keep], device=device)
+                target = torch.as_tensor(y, device=device)
                 mask = torch.as_tensor(keep, device=device)
                 loss, mse, kl = self.model.training_loss(encoded, target, mask)
                 if not torch.isfinite(loss):
@@ -271,7 +263,7 @@ class FactorVAEAlphaModel(TorchAlphaModel):
             averaged = {name: sum(state[name] for state in recent) / len(recent) for name in live}
             self.model.load_state_dict(averaged)
             try:
-                metric = self._evaluate(valid, device)
+                metric = self._evaluate(valid, validation, device)
             finally:
                 self.model.load_state_dict(live)
             improved = metric > best + self.params["min_delta"]

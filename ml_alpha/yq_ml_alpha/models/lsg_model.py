@@ -7,7 +7,9 @@ from time import perf_counter
 import numpy as np
 import pandas as pd
 
-from yq_ml_alpha.models.market_style_model import MarketStyleAlphaModel, full_date_ic_loss
+from yq_ml_alpha.data.training_sections import labeled_sections
+from yq_ml_alpha.models.daily_sequence_model import full_date_ic_loss
+from yq_ml_alpha.models.market_style_model import MarketStyleAlphaModel
 from yq_ml_alpha.models.torch_support import _cpu_state_dict, _device, _set_seed, _torch_modules
 from yq_ml_alpha.output import artifact_io
 
@@ -59,8 +61,10 @@ def _params(raw):
 
 class LSGAlphaModel(MarketStyleAlphaModel):
     def _scores(self, torch, bundle, date, frame, device, *, training):
+        return self._score_values(torch, self._inputs(bundle, date, frame), device, training=training)
+
+    def _score_values(self, torch, values, device, *, training):
         from torch.utils.checkpoint import checkpoint
-        values = self._inputs(bundle, date, frame)
         scores = []
         for start in range(0, len(values), self.params["batch_size"]):
             inputs = torch.from_numpy(values[start:start + self.params["batch_size"]]).to(device)
@@ -70,23 +74,19 @@ class LSGAlphaModel(MarketStyleAlphaModel):
                 scores.append(self.model(inputs))
         return torch.cat(scores)
 
-    def _epoch(self, torch, bundle, context, device, optimizer=None):
+    def _epoch(self, torch, sections, inputs, device, optimizer=None):
         training = optimizer is not None
         self.model.train(training)
         losses = []
-        for date, frame in bundle.frame.groupby("trade_date", sort=True):
-            target = pd.to_numeric(frame[context.label_column], errors="coerce").to_numpy(dtype="float32")
-            keep = np.isfinite(target)
-            if keep.sum() < 2 or target[keep].std() <= self.params["eps"]:
-                continue
+        for date, (_, keep, target) in sections.items():
             with torch.set_grad_enabled(training):
                 if training:
                     optimizer.zero_grad(set_to_none=True)
-                scores = self._scores(torch, bundle, date, frame, device, training=training)
+                scores = self._score_values(torch, inputs[date], device, training=training)
                 if not torch.isfinite(scores).all():
                     raise ValueError(f"nonfinite LSG scores on {date}")
                 observed = scores[torch.as_tensor(keep, device=device)]
-                labels = torch.as_tensor(target[keep], device=device)
+                labels = torch.as_tensor(target, device=device)
                 loss = full_date_ic_loss(observed, labels, self.params["eps"])
                 if not torch.isfinite(loss):
                     raise ValueError(f"nonfinite LSG IC loss on {date}")
@@ -117,6 +117,13 @@ class LSGAlphaModel(MarketStyleAlphaModel):
             raise ValueError("LSG input_size must match market/style feature columns")
         source = self._source(train)
         self._source(valid)
+
+        def target(frame, column):
+            return pd.to_numeric(frame[column], errors="coerce").to_numpy(dtype="float32")
+
+        training = labeled_sections(train, context.label_column, target, eps=self.params["eps"])
+        validation = labeled_sections(valid, context.label_column, target, eps=self.params["eps"])
+        train_inputs, valid_inputs = self._training_inputs(train, training), self._training_inputs(valid, validation)
         _set_seed(torch, self.params["seed"])
         device = _device(torch, self.params["device"])
         self.model = build_lsg(nn, self.params).to(device)
@@ -127,8 +134,8 @@ class LSGAlphaModel(MarketStyleAlphaModel):
         for epoch in range(1, self.params["epochs"] + 1):
             epoch_started = perf_counter()
             before = source.cache_info()
-            train_loss, train_dates = self._epoch(torch, train, context, device, optimizer)
-            valid_loss, valid_dates = self._epoch(torch, valid, context, device)
+            train_loss, train_dates = self._epoch(torch, training, train_inputs, device, optimizer)
+            valid_loss, valid_dates = self._epoch(torch, validation, valid_inputs, device)
             improved = valid_loss < best - self.params["min_delta"]
             if improved:
                 best, best_state, stale, best_epoch = valid_loss, _cpu_state_dict(self.model), 0, epoch

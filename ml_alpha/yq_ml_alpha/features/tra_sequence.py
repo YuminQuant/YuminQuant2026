@@ -43,16 +43,22 @@ class _BarraHistory(DailyTensorSequence):
         normalized = zscore_observed(risk, mad5=True, fill_value=self.fill_value)
         return pd.DataFrame(normalized, columns=self.columns, index=pd.Index(frame.ts_code), copy=False)
 
-    def get(self, date, symbols):
+    def _prepare_window(self, date, symbols):
         # Both branches have the same eligible stock keys. Missing Barra
         # exposures are filled after normalization on observed Barra stocks.
         index = pd.Index(symbols)
         dates = self.window_dates(date)
         if len(dates) != self.length:
             raise ValueError(f"insufficient TRA Barra history on {date}")
-        history = np.empty((len(symbols), self.length, len(self.columns)), dtype=np.float32)
-        for i, (_, frame) in enumerate(self._days(dates)):
-            history[:, i] = frame.reindex(index, fill_value=self.fill_value).to_numpy(copy=False)
+        return tuple((day, frame.index.get_indexer(index)) for day, frame in self._days(dates))
+
+    def get_prepared(self, window, selection):
+        count = len(window[0][1][selection])
+        history = np.full((count, self.length, len(self.columns)), self.fill_value, dtype=np.float32)
+        for i, (day, rows) in enumerate(window):
+            selected = rows[selection]
+            present = selected >= 0
+            history[present, i] = self.daily_values(day)[selected[present]]
         return history
 
 

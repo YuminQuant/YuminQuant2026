@@ -7,9 +7,9 @@ from pathlib import Path
 from time import perf_counter
 
 import numpy as np
-import pandas as pd
 
 from yq_ml_alpha.features.transforms import zscore_observed
+from yq_ml_alpha.data.training_sections import materialize_sections
 from yq_ml_alpha.models.daily_sequence_model import DailySequenceAlphaModel
 from yq_ml_alpha.models.torch_support import _cpu_state_dict, _device, _diagnostics, _set_seed, _torch_modules
 from yq_ml_alpha.output import artifact_io
@@ -112,21 +112,21 @@ class DiversifyAlphaModel(DailySequenceAlphaModel):
         return self.model(self.model.encode(values))
 
     @staticmethod
-    def _tensor(torch, source, section, device):
-        return torch.from_numpy(source.get(section.date, section.symbols)).to(device)
+    def _tensor(torch, inputs, section, device):
+        return torch.from_numpy(inputs[section.date]).to(device)
 
-    def _refresh_domains(self, torch, source, sections, device):
+    def _refresh_domains(self, torch, inputs, sections, device):
         """Stream sufficient statistics, then assign nearest cosine centers in a second pass."""
         from torch.nn import functional
 
         self.model.eval()
         with torch.no_grad():
             domains = self.params["domain_count"]
-            width = self.input_dim * source.length
+            width = self.input_dim * self.params["sequence_length"]
             sums = torch.zeros(domains, width, device=device)
             counts = torch.zeros(domains, device=device)
             for section in sections:
-                values = self._tensor(torch, source, section, device)
+                values = self._tensor(torch, inputs, section, device)
                 features = self.model.domain_features(self.model.encode(values))
                 probabilities = self.model.domain_classifier(features).softmax(dim=1)
                 sums.addmm_(probabilities.T, values.flatten(1))
@@ -135,18 +135,18 @@ class DiversifyAlphaModel(DailySequenceAlphaModel):
             centers = functional.normalize(sums / counts.clamp_min(eps)[:, None], dim=1, eps=eps)
             labels = []
             for section in sections:
-                values = self._tensor(torch, source, section, device).flatten(1)
+                values = self._tensor(torch, inputs, section, device).flatten(1)
                 # The sample norm is common to all candidate centers.
                 labels.append((values @ centers.T).argmax(dim=1).cpu())
             histogram = torch.bincount(torch.cat(labels), minlength=domains).tolist()
         return labels, histogram
 
-    def _update(self, torch, source, sections, labels, device, optimizer, objective):
+    def _update(self, torch, inputs, sections, labels, device, optimizer, objective):
         self.model.train()
         totals = torch.zeros(2, device=device)
         for section, domain in zip(sections, labels):
             optimizer.zero_grad(set_to_none=True)
-            encoded = self.model.encode(self._tensor(torch, source, section, device))
+            encoded = self.model.encode(self._tensor(torch, inputs, section, device))
             primary, adversary = objective(encoded, domain.to(device), torch.from_numpy(section.labeled).to(device),
                                             torch.from_numpy(section.target).to(device))
             (primary + adversary).backward()
@@ -155,14 +155,14 @@ class DiversifyAlphaModel(DailySequenceAlphaModel):
             totals += torch.stack((primary.detach(), adversary.detach()))
         return (totals / len(sections)).tolist()
 
-    def _validate(self, torch, source, sections, device):
+    def _validate(self, torch, inputs, sections, device):
         self.model.eval()
         metrics = []
         with torch.no_grad():
             for section in sections:
                 if len(section.target) < 2 or section.target.std() <= self.params["eps"]:
                     continue
-                scores = self.model(self.model.encode(self._tensor(torch, source, section, device))).cpu().numpy()
+                scores = self.model(self.model.encode(self._tensor(torch, inputs, section, device))).cpu().numpy()
                 scores = scores[section.labeled]
                 if not np.isfinite(scores).all():
                     raise ValueError(f"nonfinite Diversify validation predictions on {section.date}")
@@ -185,6 +185,8 @@ class DiversifyAlphaModel(DailySequenceAlphaModel):
         train_dates, valid_dates = (_sections(bundle.frame, context.label_column) for bundle in (train, valid))
         if not any(section.target.size for section in train_dates):
             raise ValueError("Diversify has no usable training return labels")
+        train_inputs = materialize_sections(((s.date, s.symbols) for s in train_dates), source.get)
+        valid_inputs = materialize_sections(((s.date, s.symbols) for s in valid_dates), valid_source.get)
         _set_seed(torch, params["seed"])
         device = _device(torch, params["device"])
         self.model = _network(torch, nn, params).to(device)
@@ -197,21 +199,21 @@ class DiversifyAlphaModel(DailySequenceAlphaModel):
         for epoch in range(1, params["epochs"] + 1):
             start = perf_counter()
             cache_before = source.cache_info()
-            domain_ce, adversary_mse = self._update(torch, source, train_dates, domains, device, optimizer,
+            domain_ce, adversary_mse = self._update(torch, train_inputs, train_dates, domains, device, optimizer,
                                                     self.model.domain_objective)
             domain_seconds = perf_counter() - start
             refresh_started = perf_counter()
-            domains, histogram = self._refresh_domains(torch, source, train_dates, device)
+            domains, histogram = self._refresh_domains(torch, train_inputs, train_dates, device)
             refresh_seconds = perf_counter() - refresh_started
             returns_started = perf_counter()
-            return_mse, adversary_ce = self._update(torch, source, train_dates, domains, device, optimizer,
+            return_mse, adversary_ce = self._update(torch, train_inputs, train_dates, domains, device, optimizer,
                                                     self.model.returns_objective)
             returns_seconds = perf_counter() - returns_started
             live = _cpu_state_dict(self.model)
             recent.append(live)
             averaged = {name: sum(state[name] for state in recent) / len(recent) for name in live}
             self.model.load_state_dict(averaged)
-            metric = self._validate(torch, valid_source, valid_dates, device)
+            metric = self._validate(torch, valid_inputs, valid_dates, device)
             self.model.load_state_dict(live)
             improved = metric > best
             if improved:

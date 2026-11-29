@@ -7,10 +7,12 @@ from time import perf_counter
 import numpy as np
 import pandas as pd
 
+from yq_ml_alpha.data.training_sections import labeled_sections
 from yq_ml_alpha.data.latent_reference import LatentReferenceBank, reference_refresh_due
 from yq_ml_alpha.features.transforms import _mad5_zscore_series
 from yq_ml_alpha.models.adversarial import critic_objective, frozen_critics, noisy_samples
-from yq_ml_alpha.models.market_style_model import MarketStyleAlphaModel, full_date_ic_loss
+from yq_ml_alpha.models.daily_sequence_model import full_date_ic_loss
+from yq_ml_alpha.models.market_style_model import MarketStyleAlphaModel
 from yq_ml_alpha.models.torch_support import _cpu_state_dict, _device, _set_seed, _torch_modules
 from yq_ml_alpha.output import artifact_io
 
@@ -95,19 +97,15 @@ class DTANAlphaModel(MarketStyleAlphaModel):
         return self._forward_values(torch, self._inputs(bundle, date, frame), device,
                                     training=training, latent=False)[0]
 
-    def _fill_bank(self, torch, train, context, bank, epoch, device):
-        # Candidate selection reads ONLY training labels already admitted by the
-        # public maturity/split policy. Validation never enters this interface.
-        groups = {int(date): frame for date, frame in train.frame.groupby("trade_date", sort=True)}
+    def _bank_candidates(self, training):
         candidates = []
-        for date, frame in groups.items():
-            target = _target(frame, context.label_column)
-            keep = np.flatnonzero(np.isfinite(target))
-            if len(keep) < 2 or target[keep].std() <= self.params["eps"]:
-                continue
-            count = max(1, int(np.ceil(len(keep) * self.params["top_fraction"])))
-            selected = keep[np.argsort(target[keep], kind="stable")[-count:]]
+        for date, (_, observed, target) in training.items():
+            count = max(1, int(np.ceil(len(target) * self.params["top_fraction"])))
+            selected = np.flatnonzero(observed)[np.argsort(target, kind="stable")[-count:]]
             candidates.extend((date, int(index)) for index in selected)
+        return candidates
+
+    def _fill_bank(self, torch, candidates, inputs, bank, epoch, device):
         if len(candidates) < 2:
             raise ValueError("DTAN needs at least two labeled training references")
         rng = np.random.default_rng(self.params["seed"] + epoch)
@@ -122,7 +120,7 @@ class DTANAlphaModel(MarketStyleAlphaModel):
         try:
             with torch.no_grad():
                 for date, indices in sorted(selected_by_date.items()):
-                    values = self._inputs(train, date, groups[date])
+                    values = inputs[date]
                     _, latent = self._forward_values(torch, values[indices], device, training=False, latent=True)
                     references.append(latent.cpu().numpy())
         finally:
@@ -143,17 +141,13 @@ class DTANAlphaModel(MarketStyleAlphaModel):
         optimizer.zero_grad(set_to_none=True)
         return float(loss.detach()), float(gap.detach()), float(penalty.detach())
 
-    def _train_epoch(self, torch, train, context, device, generator_optimizer, critics, critic_optimizers, bank, rng):
+    def _train_epoch(self, torch, sections, inputs, device, generator_optimizer, critics, critic_optimizers, bank, rng):
         self.model.train()
         active = bank.version is not None
         totals = []
-        for date, frame in train.frame.groupby("trade_date", sort=True):
-            target = _target(frame, context.label_column)
-            keep = np.isfinite(target)
-            if keep.sum() < 2 or target[keep].std() <= self.params["eps"]:
-                continue
-            values = self._inputs(train, date, frame)
-            labels = torch.as_tensor(target[keep], device=device).reshape(-1, 1)
+        for date, (_, keep, target) in sections.items():
+            values = inputs[date]
+            labels = torch.as_tensor(target, device=device).reshape(-1, 1)
             mask = torch.as_tensor(keep, device=device)
             generator_optimizer.zero_grad(set_to_none=True)
             with torch.no_grad():
@@ -196,17 +190,13 @@ class DTANAlphaModel(MarketStyleAlphaModel):
                  "critic_latent_loss", "latent_wasserstein_gap", "latent_gradient_penalty"]
         return dict(zip(names, values)), len(totals)
 
-    def _validate(self, torch, valid, context, device):
+    def _validate(self, torch, sections, inputs, device):
         self.model.eval()
         losses = []
         with torch.no_grad():
-            for date, frame in valid.frame.groupby("trade_date", sort=True):
-                target = _target(frame, context.label_column)
-                keep = np.isfinite(target)
-                if keep.sum() < 2 or target[keep].std() <= self.params["eps"]:
-                    continue
-                prediction = self._scores(torch, valid, date, frame, device, training=False)
-                labels = torch.as_tensor(target[keep], device=device)
+            for date, (_, keep, target) in sections.items():
+                prediction = self._forward_values(torch, inputs[date], device, training=False, latent=False)[0]
+                labels = torch.as_tensor(target, device=device)
                 loss = full_date_ic_loss(prediction[torch.as_tensor(keep, device=device)], labels, self.params["eps"])
                 if not torch.isfinite(loss):
                     raise ValueError(f"nonfinite DTAN validation loss on {date}")
@@ -230,6 +220,10 @@ class DTANAlphaModel(MarketStyleAlphaModel):
             raise ValueError("DTAN input size must match market/style columns")
         source = self._source(train)
         self._source(valid)
+        training = labeled_sections(train, context.label_column, _target, eps=self.params["eps"])
+        validation = labeled_sections(valid, context.label_column, _target, eps=self.params["eps"])
+        train_inputs, valid_inputs = self._training_inputs(train, training), self._training_inputs(valid, validation)
+        candidates = self._bank_candidates(training)
         _set_seed(torch, self.params["seed"])
         device = _device(torch, self.params["device"])
         self.model = build_generator(nn, self.params).to(device)
@@ -246,9 +240,9 @@ class DTANAlphaModel(MarketStyleAlphaModel):
         for epoch in range(1, self.params["epochs"] + 1):
             epoch_started, before = perf_counter(), source.cache_info()
             if reference_refresh_due(epoch, self.params["memory_warmup_epochs"], self.params["memory_refill_epochs"]):
-                self._fill_bank(torch, train, context, bank, epoch, device)
-            metrics, dates = self._train_epoch(torch, train, context, device, optimizer, critics, critic_optimizers, bank, rng)
-            valid_loss = self._validate(torch, valid, context, device)
+                self._fill_bank(torch, candidates, train_inputs, bank, epoch, device)
+            metrics, dates = self._train_epoch(torch, training, train_inputs, device, optimizer, critics, critic_optimizers, bank, rng)
+            valid_loss = self._validate(torch, validation, valid_inputs, device)
             improved = valid_loss < best - self.params["min_delta"]
             if improved:
                 best, best_epoch, stale, best_state = valid_loss, epoch, 0, _cpu_state_dict(self.model)

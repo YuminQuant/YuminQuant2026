@@ -1,6 +1,7 @@
 """DFQ-HIST: concept correction, hidden concepts and double residual learning."""
 from __future__ import annotations
 
+from yq_ml_alpha.data.training_sections import labeled_sections
 from yq_ml_alpha.output import artifact_io
 
 from collections import deque
@@ -212,26 +213,23 @@ class HISTAlphaModel(TorchAlphaModel):
         if sorted(symbols) != source.symbols(date):
             raise ValueError("HIST requires the complete eligible date cross-section, including unlabeled nodes")
         encoded = []
-        for start in range(0, len(symbols), self.params["batch_size"]):
-            host = torch.from_numpy(source.get(date, symbols[start:start + self.params["batch_size"]]))
+        window = source.prepare_window(date, symbols)
+        for values in source.window_batches(window, len(symbols), self.params["batch_size"]):
+            host = torch.from_numpy(values)
             encoded.append(self.model.encode(host, device))
         return self.model(torch.cat(encoded), self.concepts.load(date, symbols, device))
 
-    def _evaluate(self, bundle, device):
+    def _evaluate(self, bundle, sections, device):
         torch, _ = _torch_modules()
         source = self._source(bundle)
         self.model.eval()
         values = []
         with torch.no_grad():
-            for date, rows in bundle.frame.groupby("trade_date", sort=True):
-                target = _rank_target(rows, bundle.label_column)
-                keep = np.isfinite(target)
-                if keep.sum() < 2:
-                    continue
+            for date, (rows, keep, target) in sections.items():
                 score = self._score(int(date), rows, source, device).cpu().numpy()[keep]
                 if not np.isfinite(score).all():
                     raise ValueError(f"nonfinite HIST validation output on {date}")
-                values.append(float(np.corrcoef(score, target[keep])[0, 1]) if score.std() > 1e-8 else 0.0)
+                values.append(float(np.corrcoef(score, target)[0, 1]) if score.std() > 1e-8 else 0.0)
         if not values:
             raise ValueError("HIST validation has no usable labeled cross-sections")
         return float(np.mean(values))
@@ -256,8 +254,8 @@ class HISTAlphaModel(TorchAlphaModel):
         self.model = build_hist(nn, self.input_dim, self.params).to(device)
         optimizer = torch.optim.Adam(self.model.parameters(), lr=self.params["lr"],
                                      weight_decay=self.params["weight_decay"])
-        grouped = train.frame.groupby("trade_date", sort=True)
-        days = np.asarray(sorted(grouped.groups))
+        training = labeled_sections(train, context.label_column, _rank_target)
+        validation = labeled_sections(valid, context.label_column, _rank_target)
         recent = deque(maxlen=self.params["average_epochs"])
         best, best_state, stale, best_epoch = -np.inf, None, 0, 0
         self.loss_history = []
@@ -265,18 +263,12 @@ class HISTAlphaModel(TorchAlphaModel):
         for epoch in range(1, self.params["epochs"] + 1):
             self.model.train()
             # Every epoch traverses all eligible training dates in calendar order.
-            selected = days
             loss_sum, used = 0.0, 0
-            for date in selected:
-                rows = grouped.get_group(date)
-                y = _rank_target(rows, context.label_column)
-                keep = np.isfinite(y)
-                if keep.sum() < 2:
-                    continue
+            for date, (rows, keep, y) in training.items():
                 optimizer.zero_grad(set_to_none=True)
                 score = self._score(int(date), rows, source, device)
                 mask = torch.as_tensor(keep, device=device)
-                target = torch.as_tensor(y[keep], device=device)
+                target = torch.as_tensor(y, device=device)
                 loss = (score[mask] - target).square().mean()
                 if not torch.isfinite(loss):
                     raise ValueError(f"nonfinite HIST loss on {date}")
@@ -293,7 +285,7 @@ class HISTAlphaModel(TorchAlphaModel):
             averaged = {name: sum(state[name] for state in recent) / len(recent) for name in live}
             self.model.load_state_dict(averaged)
             try:
-                metric = self._evaluate(valid, device)
+                metric = self._evaluate(valid, validation, device)
             finally:
                 # Evaluation must never replace the optimizer's live trajectory.
                 self.model.load_state_dict(live)

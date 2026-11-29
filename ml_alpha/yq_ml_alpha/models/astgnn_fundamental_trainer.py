@@ -77,11 +77,13 @@ class ASTGNNFundamentalTrainer(DailySequenceAlphaModel):
     def _forward(self, torch, bundle, date, frame, device, *, training):
         from torch.utils.checkpoint import checkpoint
 
-        host = torch.from_numpy(self._inputs(bundle, date, frame))
+        source = self._source(bundle)
+        window = source.prepare_window(int(date), frame.ts_code)
         token = torch.zeros((), device=device, requires_grad=training)
         encode = self.model.encode
         encoded = []
-        for values in host.split(self.params["batch_size"]):
+        for block in source.window_batches(window, len(frame), self.params["batch_size"]):
+            values = torch.from_numpy(block)
             if training and self.params["gradient_checkpointing"]:
                 encoded.append(checkpoint(encode, values, token, use_reentrant=True))
             else:
@@ -134,17 +136,16 @@ class ASTGNNFundamentalTrainer(DailySequenceAlphaModel):
         self.model.train(training)
         total_alpha, total_loss, count = 0.0, 0.0, 0
         with torch.set_grad_enabled(training):
-            for date, frame, targets, observed in sections:
+            for date, frame, primary, risk_targets, observed in sections:
                 if training:
                     optimizer.zero_grad(set_to_none=True)
                 factors, risk = self._forward(torch, bundle, date, frame, device, training=training)
                 mask = torch.from_numpy(observed).to(device)
-                primary = torch.from_numpy(targets[0, observed]).to(device)
+                primary = torch.from_numpy(primary).to(device)
                 alpha_loss = (factors[mask].mean(dim=1) - primary).square().mean()
                 loss = alpha_loss
                 if training:
-                    risk_targets = torch.from_numpy(targets[[1, 2, 0]]).to(device)
-                    loss = (loss + self._risk_loss(torch, risk, risk_targets)
+                    loss = (loss + self._risk_loss(torch, risk, torch.from_numpy(risk_targets).to(device))
                             + self.params["alpha_orthogonal_weight"] * self._orthogonal_penalty(factors))
                 if not bool(torch.isfinite(loss)):
                     raise ValueError(f"nonfinite ASTGNN LFQ loss on {date}")
@@ -167,7 +168,7 @@ class ASTGNNFundamentalTrainer(DailySequenceAlphaModel):
             primary = targets[0, observed]
             if len(primary) > 1 and primary.std() > 1e-8:
                 targets[0, observed] = (primary - primary.mean()) / primary.std()
-                sections.append((int(date), frame[["ts_code"]], targets, observed))
+                sections.append((int(date), frame[["ts_code"]], targets[0, observed], targets[[1, 2, 0]], observed))
         if not sections:
             raise ValueError("ASTGNN LFQ requires usable labeled dates in both splits")
         return sections

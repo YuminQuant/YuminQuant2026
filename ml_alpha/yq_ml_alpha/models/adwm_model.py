@@ -61,10 +61,12 @@ def _network(torch, nn, params):
             self.risk_output = nn.Linear(risk, risk)
 
         def encode(self, host, device):
+            return self.encode_blocks(host.split(params["batch_size"]), device)
+
+        def encode_blocks(self, blocks, device):
             def encode_block(values):
                 return self.gru(values.to(device))[1][-1]
 
-            blocks = host.split(params["batch_size"])
             recompute = self.training and params["gradient_checkpointing"]
             return torch.cat([checkpoint(encode_block, block, use_reentrant=False, preserve_rng_state=False)
                               if recompute else encode_block(block) for block in blocks])
@@ -168,6 +170,44 @@ class ADWMAlphaModel(DailySequenceAlphaModel):
         if not abcm or not gate or not valid:
             raise ValueError(f"{window.window_id}: ADWM has an empty split after label maturity filtering")
         return replace(window, train_dates=abcm + gate, valid_dates=valid)
+
+    def _abcm_input_plans(self, source, sections):
+        histories, anchors = {}, {}
+        for date, rows, *_ in sections:
+            position = source.positions[date]
+            days = source.dates[max(0, position - 2):position + 1]
+            for day in days:
+                if day not in histories:
+                    symbols = pd.Index(source.symbols(day))
+                    history = source.prepare_window(day, symbols) if len(symbols) else None
+                    histories[day] = (symbols, history)
+            current, history = histories[date]
+            lags = []
+            for day in days[:-1]:
+                symbols, lag = histories[day]
+                if lag is not None:
+                    aligned = symbols.get_indexer(current)
+                    present = np.flatnonzero(aligned >= 0)
+                    lags.append((lag, present, aligned[present]))
+            anchors[date] = (history, lags, current.get_indexer(rows))
+        return anchors
+
+    def _train_weak_factors(self, torch, source, plan, device):
+        generator = self.model.abcm
+        history, lags, _ = plan
+
+        def encode(window):
+            batches = source.window_batches(window, len(window[0][1]), self.params["batch_size"])
+            return generator.encode_blocks((torch.from_numpy(batch) for batch in batches), device)
+
+        hidden = encode(history)
+        smoothed = generator.risk_graph(hidden)
+        for lag, rows, aligned in lags:
+            previous = generator.risk_graph(encode(lag))
+            if len(rows):
+                smoothed = smoothed.index_add(0, torch.as_tensor(rows, device=device),
+                                             previous[torch.as_tensor(aligned, device=device)])
+        return generator.alpha(hidden), generator.risk_output(smoothed)
 
     def _weak_factors(self, torch, source, date, device, previous):
         generator = self.model.abcm
@@ -295,6 +335,7 @@ class ADWMAlphaModel(DailySequenceAlphaModel):
                 or valid.frame.trade_date.min() < valid_start):
             raise ValueError("ADWM requires chronological and disjoint training/validation cuts")
         abcm = self._abcm_sections(train.frame[train.frame.trade_date < gate_start], primary, auxiliary)
+        abcm_inputs = self._abcm_input_plans(source, abcm)
         _set_seed(torch, params["seed"])
         device = _device(torch, params["device"])
         self.model = _network(torch, nn, params).to(device)
@@ -307,10 +348,11 @@ class ADWMAlphaModel(DailySequenceAlphaModel):
 
         def abcm_epoch(optimizer):
             totals = torch.zeros(5, device=device)
-            for date, rows, alpha_rows, alpha_target, risk_rows, risk_target in abcm:
+            for date, _, alpha_rows, alpha_target, risk_rows, risk_target in abcm:
                 optimizer.zero_grad(set_to_none=True)
-                symbols, alpha, risk = self._weak_factors(torch, source, date, device, None)
-                ids = symbols.get_indexer(rows)
+                plan = abcm_inputs[date]
+                alpha, risk = self._train_weak_factors(torch, source, plan, device)
+                ids = plan[2]
                 x = alpha[torch.as_tensor(ids[alpha_rows], device=device)]
                 y = torch.as_tensor(alpha_target, device=device)
                 mse = (x - y[:, None]).square().mean()

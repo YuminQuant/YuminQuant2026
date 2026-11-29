@@ -171,7 +171,8 @@ class MambaRiskFlowHistory(DailyTensorSequence):
 
     def _risk_day(self, date):
         with transient_parquet_tables():
-            return read_keyed_daily(self.barra_root, date, self.barra_columns).set_index('ts_code')
+            frame = read_keyed_daily(self.barra_root, date, self.barra_columns)
+        return frame.set_index('ts_code')[self.barra_columns]
 
     def risk_inputs(self, sections):
         import torch

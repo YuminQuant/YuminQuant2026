@@ -367,7 +367,7 @@ class DatasetBuilder:
     ) -> DatasetBundle:
         self._building_storage = None
         try:
-            labels = (self._prefetch_sequence_labels(dates) if include_label
+            labels = (self._prefetch_sequence_labels(dates, self._read_labels) if include_label
                       and data_io.backend(self.config.label.root) is not None else {})
             with self._prefetch_bar_panel(dates, include_label, calendar):
                 return self._load_bar_panel(dates, include_label, calendar, labels)

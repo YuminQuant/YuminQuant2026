@@ -508,6 +508,8 @@ def _normalize_feature_params(params: dict[str, Any]) -> dict[str, Any]:
         normalized["feature_cache_dir"] = _project_path(normalized["feature_cache_dir"])
     if "daily_root" in normalized:
         normalized["daily_root"] = _project_path(normalized["daily_root"])
+    if "coverage_root" in normalized:
+        normalized["coverage_root"] = _project_path(normalized["coverage_root"])
     panels = normalized.get("panels")
     if isinstance(panels, dict):
         normalized_panels: dict[str, dict[str, Any]] = {}

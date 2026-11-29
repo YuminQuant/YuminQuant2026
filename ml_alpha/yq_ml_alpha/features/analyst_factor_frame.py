@@ -1,7 +1,6 @@
 """Single-date factor inputs normalized within the visible analyst-covered universe."""
 from __future__ import annotations
 
-from yq_ml_alpha.config import _project_path
 from yq_ml_alpha.data.analyst_coverage import AnalystCoverage
 from yq_ml_alpha.features.graph_factor_frame import FactorHistory, FactorSequenceProvider
 
@@ -28,7 +27,7 @@ class AnalystFactorFrameProvider(FactorSequenceProvider):
         params = config.features.params
         self.feature_columns = list(provider.feature_columns)
         self.coverage = AnalystCoverage(
-            _project_path(params.get("coverage_root", "data/derived/stock/analyst_coverage")),
+            params.get("coverage_root", config.data_root / "derived/stock/analyst_coverage"),
             params.get("coverage_window_months", 6),
         )
         self.sequence = AnalystFactorHistory(config, provider, self.coverage)

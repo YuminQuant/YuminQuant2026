@@ -61,7 +61,7 @@ class StockEventsProvider(FeatureProvider):
                 and list(config.features.columns) != self.feature_columns):
             raise ValueError("stock_events columns must follow the complete ordered own/related event taxonomy")
         self.coverage = AnalystCoverage(
-            _project_path(params.get("coverage_root", "data/derived/stock/analyst_coverage")),
+            params.get("coverage_root", config.data_root / "derived/stock/analyst_coverage"),
             params.get("coverage_window_months", 6),
         ) if self.include_related else None
         self._manifest = None

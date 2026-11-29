@@ -4,6 +4,7 @@ pub mod analyst_gat_inputs;
 pub mod amount_bar_multiwindow;
 pub mod bar;
 pub mod chip_age;
+pub mod chip_dist;
 pub mod fundamental_lfq;
 pub mod engine;
 pub mod future_main_oi;

@@ -259,6 +259,16 @@ label = "future_vwap_return_10d"
 tags = ["e2e", "chip_age", "cnn_gru", "ic_loss", "HTZQ"]
 
 [[factors]]
+factor_id = "chip_dist_tcn"
+config = "factors/chip_dist_tcn.toml"
+status = "active"
+display_name = "Changjiang minute-price chip distribution statistics TCN"
+model_class = "yq_ml_alpha.models.chip_dist_tcn_model.ChipDistTCNAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_vwap_return_10d"
+tags = ["e2e", "CJZQ", "chip_distribution", "tcn", "minute_1m", "ic_loss"]
+
+[[factors]]
 factor_id = "bar_gru_15m"
 config = "factors/bar_gru_15m.toml"
 status = "active"

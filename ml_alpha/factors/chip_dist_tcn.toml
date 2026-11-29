@@ -1,0 +1,92 @@
+factor_id = "chip_dist_tcn"
+tags = ["CJZQ", "chip_distribution", "tcn", "minute_1m", "ic_loss"]
+data_root = "data"
+data_version = "cjzq_chip_dist_30_v1"
+
+[output]
+kind = "factor"
+id = "chip_dist_tcn"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
+
+[dates]
+train = [20110101, 20251231]
+predict = [20160101, 20260424]
+
+[sample]
+train_frequency = "5"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "yearly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_vwap_return_10d"
+lookahead_days = 11
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "none"
+
+[features]
+type = "bar_panel"
+root = "data/derived/stock/chip_dist_tcn/v1"
+columns = [
+    "volume_all_mean", "volume_all_std", "volume_all_skew", "volume_all_kurt", "volume_all_entropy",
+    "volume_profit_mean", "volume_profit_std", "volume_profit_skew", "volume_profit_kurt", "volume_profit_entropy",
+    "volume_loss_mean", "volume_loss_std", "volume_loss_skew", "volume_loss_kurt", "volume_loss_entropy",
+    "volume_per_active_minute_all_mean", "volume_per_active_minute_all_std",
+    "volume_per_active_minute_all_skew", "volume_per_active_minute_all_kurt", "volume_per_active_minute_all_entropy",
+    "volume_per_active_minute_profit_mean", "volume_per_active_minute_profit_std",
+    "volume_per_active_minute_profit_skew", "volume_per_active_minute_profit_kurt", "volume_per_active_minute_profit_entropy",
+    "volume_per_active_minute_loss_mean", "volume_per_active_minute_loss_std",
+    "volume_per_active_minute_loss_skew", "volume_per_active_minute_loss_kurt", "volume_per_active_minute_loss_entropy",
+]
+
+[features.params]
+lookback_sessions = 20
+
+[materialize]
+tensor_storage = "memory"
+predict_batch_size = 20
+
+[diagnostics]
+enabled = true
+print_epoch = true
+write_loss_history = true
+write_model_info = true
+write_window_summary = true
+
+[model]
+name = "chip_dist_tcn"
+class = "yq_ml_alpha.models.chip_dist_tcn_model.ChipDistTCNAlphaModel"
+artifact_dir = "data/model_workspace/chip_dist_tcn/artifacts"
+
+[model.params]
+sequence_length = 20
+input_size = 30
+hidden_size = 64
+num_layers = 4
+kernel_size = 2
+dilation_base = 2
+dropout = 0.1
+epochs = 100
+batch_size = 5000
+lr = 0.001
+weight_decay = 0.0
+seed = 42
+device = "auto"
+patience = 10

@@ -55,7 +55,7 @@ class DerivedAnalystGATProvider(FeatureProvider):
             raise FileNotFoundError(f"missing analyst GAT inputs: {path}; run derive-analyst-gat-inputs")
         return path
 
-    def load(self, trade_date):
+    def load(self, trade_date, *, require_file=True):
         path = self.require_date(trade_date)
         columns = ["trade_date", "ts_code", *self.feature_columns]
         frame = data_io.read_projected_frame(path, columns, required=columns)

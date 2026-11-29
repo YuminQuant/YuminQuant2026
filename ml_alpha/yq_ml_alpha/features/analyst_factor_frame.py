@@ -1,6 +1,8 @@
 """Single-date factor inputs normalized within the visible analyst-covered universe."""
 from __future__ import annotations
 
+from threading import Lock
+
 from yq_ml_alpha.data.analyst_coverage import AnalystCoverage
 from yq_ml_alpha.features.graph_factor_frame import FactorHistory, FactorSequenceProvider
 
@@ -11,13 +13,16 @@ class AnalystFactorHistory(FactorHistory):
             raise ValueError("analyst_factor_sequence requires sequence_length=1")
         super().__init__(config, provider, sequence_length=1)
         self.coverage = coverage
+        self._coverage_lock = Lock()
 
     def set_calendar_dates(self, dates):
         super().set_calendar_dates(dates)
         self.coverage.set_calendar_dates(dates)
 
     def _filter_frame(self, frame, date):
-        return frame.loc[frame.ts_code.isin(self.coverage.covered_symbols(date))].copy()
+        with self._coverage_lock:
+            symbols = self.coverage.covered_symbols(date)
+        return frame.loc[frame.ts_code.isin(symbols)].copy()
 
 
 class AnalystFactorFrameProvider(FactorSequenceProvider):

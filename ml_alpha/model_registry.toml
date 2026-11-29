@@ -615,6 +615,22 @@ features = "factor_frame: metadata fundamental tag, excluding price_volume/analy
 tags = ["optuna", "gpu", "rolling", "factor_frame", "fundamental"]
 
 [[models]]
+model_id = "mdl_000043"
+alpha_id = "mdl_000043"
+run_id = "mdl_000043"
+config = "models/mdl_000043.toml"
+status = "active"
+display_name = "DFZQ TRA2 formal-factor and CNE6 routed alpha"
+description = "Independently fit formal-factor and CNE6 Transformer routes with five heads and mature error feedback, then average their scores."
+model_class = "yq_ml_alpha.models.tra_model.TRAAlphaModel"
+model_family = "tra2"
+label = "future_vwap_return_10d"
+preprocess = "feature_mad5_zscore_label_rank_zscore"
+train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
+features = "60-day histories of valid formal factors and nine CNE6 styles in separate branches"
+tags = ["DFZQ", "tra", "transformer", "barra", "optimal_transport", "factor_combination"]
+
+[[models]]
 model_id = "mdl_100000"
 alpha_id = "mdl_100000"
 run_id = "mdl_100000"

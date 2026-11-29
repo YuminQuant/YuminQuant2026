@@ -14,7 +14,7 @@ from yq_ml_alpha.output import artifact_io
 _active = ContextVar("prediction_column_catalog", default=None)
 SUBMISSION_CATALOG_ENV = "YQ_FACTOR_COLUMN_CATALOG"
 FACTOR_FRAME_TYPES = {"factor_frame", "factor_sequence", "graph_factor_frame", "hist_factor_frame",
-                      "concept_factor_sequence", "analyst_factor_sequence"}
+                      "concept_factor_sequence", "analyst_factor_sequence", "tra_factor_sequence"}
 
 
 def _catalog_key(root, end_date):

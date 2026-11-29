@@ -33,6 +33,7 @@ from yq_ml_alpha.features.derived_analyst_gat import DerivedAnalystGATProvider
 from yq_ml_alpha.features.stock_events import StockEventsProvider
 from yq_ml_alpha.features.hist_factor_frame import HistDailyPriceVolumeProvider, HistFactorFrameProvider, ConceptFactorSequenceProvider
 from yq_ml_alpha.features.diversify_sequence import DiversifySequenceProvider
+from yq_ml_alpha.features.tra_sequence import TraSequenceProvider
 from yq_ml_alpha.features.raw_panel import RawPanelProvider
 from yq_ml_alpha.features.rawbar import RawBarProvider
 from yq_ml_alpha.features.resnet_panel import ResNetPanelProvider
@@ -695,6 +696,8 @@ def make_feature_provider(config: MlAlphaConfig) -> FeatureProvider:
         return DerivedLogsigProvider(config.features.root)
     if config.features.type in FACTOR_FRAME_TYPES:
         provider = FactorFrameProvider(config.features.root, factor_columns(config))
+        if config.features.type == "tra_factor_sequence":
+            return TraSequenceProvider(config, provider)
         if config.features.type == "factor_sequence":
             return FactorSequenceProvider(config, provider)
         if config.features.type == "graph_factor_frame":

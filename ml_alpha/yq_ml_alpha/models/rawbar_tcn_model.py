@@ -3,11 +3,10 @@ from __future__ import annotations
 
 import math
 
-import numpy as np
-
 from yq_ml_alpha.features.tcn_daily_panel import TCNDailyPanelProvider
 from yq_ml_alpha.models.bar_panel_model import BarPanelAlphaModel, normalize_bar_params
 from yq_ml_alpha.models.bar_training import fit_bar_panel
+from yq_ml_alpha.models.training_losses import rank_return_targets, unit_centered
 
 
 class RawBarTCNAlphaModel(BarPanelAlphaModel):
@@ -84,11 +83,6 @@ class RawBarTCNAlphaModel(BarPanelAlphaModel):
         if len(target) < 2:
             return None
 
-        def unit_centered(values):
-            centered = values - values.mean(dim=0, keepdim=True)
-            norm = centered.square().sum(dim=0, keepdim=True).clamp_min(1e-12).sqrt()
-            return centered / norm
-
         target_unit = unit_centered(target)
         factor_unit = unit_centered(components)
         individual_ic = (factor_unit.T @ target_unit).mean()
@@ -119,18 +113,9 @@ class RawBarTCNAlphaModel(BarPanelAlphaModel):
         return loss
 
     def _fit(self, train_data, valid_data, context, *, train_tensor, valid_tensor):
-        def rank_targets(frame):
-            if frame.empty:
-                raise ValueError("daily TCN requires separate nonempty train and validation splits")
-            labels = frame[context.label_column]
-            groups = labels.where(np.isfinite(labels)).groupby(frame.trade_date, sort=False)
-            ranks = groups.rank(method="average", pct=True).where(groups.transform("nunique").gt(1))
-            if not ranks.notna().any():
-                raise ValueError("daily TCN requires variable finite returns in each split")
-            return frame.assign(**{context.label_column: ranks.astype("float32")})
-
         fit_bar_panel(
-            self, rank_targets(train_data), rank_targets(valid_data), context,
+            self, rank_return_targets(train_data, context.label_column),
+            rank_return_targets(valid_data, context.label_column), context,
             train_tensor=train_tensor, valid_tensor=valid_tensor,
             validation_loss=self._loss, validation_forward=lambda model: model.components,
             train_full_date=True, require_valid_loss=True,

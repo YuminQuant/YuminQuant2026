@@ -31,12 +31,13 @@ def artifact_identity(config, window, dataset, *, future_sector_ic=None) -> dict
         preprocess.pop("future_sector_map")
     else:
         preprocess["future_sector_ic_align"] = True
+    feature_config_identity = getattr(dataset.feature_provider, "feature_config_identity", None)
     identity = {
         "pipeline_version": 3,
         "training_information_cutoff": window.training_cutoff_date,
         "label_maturity_policy": "label_end_at_or_before_training_close",
         "model": {"class": config.model.class_path, "params": config.model.params, "search": config.model.search},
-        "features": asdict(config.features),
+        "features": feature_config_identity() if callable(feature_config_identity) else asdict(config.features),
         "feature_columns": list(dataset.feature_provider.feature_columns),
         "preprocess": preprocess,
         "label": label_identity,

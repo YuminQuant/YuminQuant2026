@@ -2,13 +2,12 @@
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, replace
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 from yq_ml_alpha.calendar import TradingCalendar
-from yq_ml_alpha.config import load_config
+from yq_ml_alpha.config import AuxiliaryLabelConfig, ModelConfig, parse_features_config
 from yq_ml_alpha.data.sampler import sample_dates
 from yq_ml_alpha.data.stores import KEY_COLUMNS
 from yq_ml_alpha.features.base import FeatureProvider
@@ -96,26 +95,35 @@ def component_window(config, source_config, calendar, student):
 
 
 def _source_config(kd_config, source):
-    # These are KD's own branch training settings, packaged with the code.
-    source_dir = Path(__file__).resolve().parents[1] / "resources" / "kd_sources"
-    config = load_config(source_dir / f"{source}.toml")
-    if config.factor_id != source or config.calendar_exchange != kd_config.calendar_exchange:
-        raise ValueError(f"incompatible KD-Ensemble source config: {source}")
-
-    def relocate(value):
-        if isinstance(value, Path):
-            return kd_config.data_root / value.relative_to(config.data_root)
-        if isinstance(value, dict):
-            return {key: relocate(item) for key, item in value.items()}
-        return value
+    data_root = kd_config.data_root
+    branch = kd_config.features.params["branches"][source]
+    features = branch["features"]
+    feature_params = dict(features.get("params", {}))
+    if "daily_root" in feature_params:
+        feature_params["daily_root"] = data_root / feature_params["daily_root"]
+    feature_config = parse_features_config(
+        {**features, "root": data_root / features["root"], "params": feature_params}, data_root,
+    )
+    model = branch["model"]
 
     return replace(
-        config,
-        data_root=kd_config.data_root,
-        label=replace(config.label, root=relocate(config.label.root)),
-        features=replace(config.features, root=relocate(config.features.root),
-                         params=relocate(config.features.params)),
-        model=replace(config.model, artifact_dir=kd_config.model.artifact_dir / "branch_diagnostics" / source),
+        kd_config,
+        run_id=source,
+        alpha_id=source,
+        factor_id=source,
+        data_version=branch.get("data_version", "unversioned"),
+        label=replace(kd_config.label, auxiliary=tuple(
+            AuxiliaryLabelConfig(**entry) for entry in branch.get("auxiliary_labels", [])
+        )),
+        features=feature_config,
+        materialize=replace(kd_config.materialize, cache_dir=data_root / "model_workspace" / source / "cache"),
+        model=ModelConfig(
+            name=source,
+            class_path=model["class"],
+            artifact_dir=kd_config.model.artifact_dir / "branch_diagnostics" / source,
+            params=dict(model["params"]),
+        ),
+        output=replace(kd_config.output, id=source),
     )
 
 
@@ -209,6 +217,9 @@ class KDComponentsProvider(FeatureProvider):
         sources = config.features.params["sources"]
         if sources != ["astgnn_week", "astgnn_msnew", "astgnn_lfq_daily"]:
             raise ValueError("KD-Ensemble requires week, msnew and LFQ component sources in order")
+        branches = config.features.params.get("branches", {})
+        if not isinstance(branches, dict) or set(branches) != set(sources):
+            raise ValueError("KD-Ensemble features.params.branches must define all three component sources")
         self.config = config
         self.calendar = TradingCalendar.for_config(config)
         self.sources = []
@@ -219,6 +230,12 @@ class KDComponentsProvider(FeatureProvider):
         self.batch_size = config.materialize.predict_batch_size
         self._training_window = False
         self._prediction_models = None
+
+    def feature_config_identity(self):
+        # The normalized branch settings are already included in dataset_identity.
+        features = asdict(self.config.features)
+        features["params"].pop("branches")
+        return features
 
     def dataset_identity(self):
         return {"kind": "staged_components_v3",

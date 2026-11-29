@@ -89,3 +89,130 @@ max_depth = 4
 learning_rate = 0.03
 subsample = 0.8
 colsample_bytree = 0.8
+
+# KD owns these branch settings. Input paths are relative to data_root.
+[features.params.branches.astgnn_week.features]
+type = "resnet_panel"
+root = "chn_stock_data/daily/pv"
+columns = ["open", "high", "low", "close", "vwap", "turnover_rate_f"]
+
+[features.params.branches.astgnn_week.features.params]
+full_cross_section = true
+dataset = "week"
+daily_root = "chn_stock_data/daily"
+
+[features.params.branches.astgnn_week.model]
+class = "yq_ml_alpha.models.astgnn_temporal_trainer.ASTGNNTemporalTrainer"
+
+[features.params.branches.astgnn_week.model.params]
+sequence_length = 150
+input_size = 6
+hidden_size = 64
+num_layers = 2
+dropout = 0.1
+epochs = 100
+batch_size = 5000
+lr = 0.001
+weight_decay = 0.0
+seed = 42
+device = "auto"
+patience = 10
+base_factors = 64
+orthogonal_lambda = 1.0
+dataset = "week"
+conv_channels = 32
+kernel_size = 3
+
+graph_chunk_size = 512
+gradient_checkpointing = true
+grad_clip = 5.0
+
+[features.params.branches.astgnn_msnew.features]
+type = "resnet_panel"
+root = "derived/stock/bar/30m"
+columns = ["open", "high", "low", "close", "amount"]
+
+[features.params.branches.astgnn_msnew.features.params]
+full_cross_section = true
+dataset = "msnew"
+daily_root = "chn_stock_data/daily"
+
+[features.params.branches.astgnn_msnew.model]
+class = "yq_ml_alpha.models.astgnn_temporal_trainer.ASTGNNTemporalTrainer"
+
+[features.params.branches.astgnn_msnew.model.params]
+sequence_length = 240
+input_size = 5
+hidden_size = 64
+num_layers = 2
+dropout = 0.1
+epochs = 100
+batch_size = 5000
+lr = 0.001
+weight_decay = 0.0
+seed = 42
+device = "auto"
+patience = 10
+base_factors = 64
+orthogonal_lambda = 1.0
+dataset = "msnew"
+conv_channels = 32
+kernel_size = 3
+
+graph_chunk_size = 512
+gradient_checkpointing = true
+grad_clip = 5.0
+
+[features.params.branches.astgnn_lfq_daily]
+data_version = "astgnn_lfq_daily_v1"
+
+[[features.params.branches.astgnn_lfq_daily.auxiliary_labels]]
+id = "future_vwap_return_1d"
+lookahead_days = 2
+
+[[features.params.branches.astgnn_lfq_daily.auxiliary_labels]]
+id = "future_vwap_return_5d"
+lookahead_days = 6
+
+[features.params.branches.astgnn_lfq_daily.features]
+type = "fundamental_lfq"
+root = "derived/stock/astgnn_lfq"
+columns = [
+    "earnings_yield", "earnings_yield_z252", "dividend_yield", "book_to_market", "sales_yield", "operating_cash_yield", "free_cash_yield", "ebit_ev",
+    "roe", "roa", "roic", "gross_profit_to_assets", "gross_margin", "operating_margin", "net_margin", "deducted_net_margin",
+    "deducted_profit_yoy", "revenue_yoy", "operating_profit_yoy", "parent_profit_yoy", "operating_cash_yoy", "assets_yoy", "gross_margin_yoy_delta", "roe_yoy_delta",
+    "operating_cash_margin", "free_cash_margin", "operating_cash_to_profit", "accruals_to_assets", "cash_collection_ratio", "capex_to_sales", "rd_to_sales", "deducted_profit_share",
+    "liabilities_to_assets", "interest_debt_to_assets", "net_debt_to_equity", "current_ratio", "quick_ratio", "interest_coverage", "cash_to_assets", "short_debt_share",
+    "assets_turnover", "fixed_assets_turnover", "receivable_days", "inventory_days", "payable_days", "cash_conversion_days", "receivables_to_sales", "inventory_to_assets",
+    "sue", "fund_holding_ratio", "analyst_coverage", "analyst_dispersion", "analyst_growth", "analyst_revision_60d", "analyst_upgrade_share_60d", "fund_holding_qoq",
+]
+
+[features.params.branches.astgnn_lfq_daily.features.params]
+history_start_date = 20100104
+normalization = "mad5_zscore"
+
+[features.params.branches.astgnn_lfq_daily.model]
+class = "yq_ml_alpha.models.astgnn_fundamental_trainer.ASTGNNFundamentalTrainer"
+
+[features.params.branches.astgnn_lfq_daily.model.params]
+input_size = 112
+sequence_length = 120
+hidden_size = 64
+num_layers = 2
+risk_size = 17
+base_factors = 64
+dropout = 0.1
+batch_size = 5000
+graph_chunk_size = 512
+gradient_checkpointing = true
+epochs = 100
+patience = 10
+lr = 0.001
+seed = 42
+device = "auto"
+grad_clip = 5.0
+ridge = 0.001
+risk_weight = 1.0
+orthogonal_weight = 1.0
+alpha_orthogonal_weight = 1.0
+horizon_decay = 0.8

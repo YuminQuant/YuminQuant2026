@@ -258,12 +258,6 @@ def load_config(path: str | Path) -> MlAlphaConfig:
         raise ValueError("minute_factor_frame uses prediction keys for coverage; omit output.base_root")
     if minute_frame:
         _required(label, "root", "label.root")
-    feature_params = dict(features.get("params", {})) if isinstance(features.get("params", {}), dict) else {}
-    feature_params.update(
-        {key: value for key, value in features.items() if key not in {"type", "root", "columns", "params"}}
-    )
-    feature_params = _normalize_feature_params(feature_params)
-
     train_scheme = TrainSchemeConfig(**{**TrainSchemeConfig().__dict__, **raw.get("train_scheme", {})})
     _validate_train_scheme(train_scheme)
 
@@ -307,12 +301,7 @@ def load_config(path: str | Path) -> MlAlphaConfig:
             ),
         ),
         postprocess=_postprocess_config(postprocess, data_root),
-        features=FeaturesConfig(
-            type=feature_type,
-            root=_feature_root(features, feature_type, data_root),
-            columns=_feature_columns(features.get("columns", [])),
-            params=feature_params,
-        ),
+        features=parse_features_config(features, data_root),
         materialize=MaterializeConfig(
             cache_dir=_project_path(materialize.get("cache_dir", data_root / "model_workspace" / run_id / "cache")),
             predict_batch_size=max(1, int(materialize.get("predict_batch_size", 20))),
@@ -486,6 +475,21 @@ def _parse_date_pair(value: Any, label: str, allow_empty: bool) -> OptionalDateR
     if start > end:
         raise ValueError(f"{label} start must be <= end")
     return start, end
+
+
+def parse_features_config(features: dict[str, Any], data_root: Path) -> FeaturesConfig:
+    feature_type = _required(features, "type", "features.type")
+    raw_params = features.get("params", {})
+    params = dict(raw_params) if isinstance(raw_params, dict) else {}
+    params.update(
+        {key: value for key, value in features.items() if key not in {"type", "root", "columns", "params"}}
+    )
+    return FeaturesConfig(
+        type=feature_type,
+        root=_feature_root(features, feature_type, data_root),
+        columns=_feature_columns(features.get("columns", [])),
+        params=_normalize_feature_params(params),
+    )
 
 
 def _feature_columns(value: Any) -> list[str] | str:

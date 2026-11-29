@@ -76,12 +76,13 @@ def _network(torch, nn, branch_count, params):
 
 def _weighted_ic(torch, score, target, half_life, eps):
     order = torch.argsort(score.detach(), descending=True, stable=True)
-    x, y = score[order], target[order]
+    # Keep the same ranks while accumulating the weighted moments in float64.
+    x, y = score[order].double(), target[order].double()
     # Average ranks ensure identical predictions receive identical weights.
     _, counts = torch.unique_consecutive(x.detach(), return_counts=True)
     average_rank = counts.cumsum(0) - (counts + 1) / 2
     rank = average_rank.repeat_interleave(counts, output_size=len(x))
-    weight = torch.exp2(-rank / (half_life * len(x)))
+    weight = torch.exp2(-rank.double() / (half_life * len(x)))
     weight = weight / weight.sum()
     x = x - (x * weight).sum()
     y = y - (y * weight).sum()
@@ -129,7 +130,7 @@ class GsmAlphaModel(DailySequenceAlphaModel):
             if std <= self.params["eps"]:
                 continue
             values = self._values(source, date, frame)
-            sections.append((torch.from_numpy(values), torch.from_numpy(observed),
+            sections.append((int(date), torch.from_numpy(values), torch.from_numpy(observed),
                              torch.from_numpy(((target - target.mean()) / std).astype(np.float32))))
         if not sections:
             raise ValueError("GSM split contains no usable neutralized cross-sections")
@@ -139,19 +140,39 @@ class GsmAlphaModel(DailySequenceAlphaModel):
         training = optimizer is not None
         self.model.train(training)
         loss_sum = torch.zeros((), device=device)
+
+        def section_loss(values, observed, target):
+            prediction = self.model(values).index_select(0, observed)
+            return -_weighted_ic(torch, prediction, target, self.params["rank_weight_half_life"],
+                                 self.params["eps"])
+
+        def backward(values, observed, target):
+            optimizer.zero_grad(set_to_none=True)
+            loss = section_loss(values, observed, target)
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.params["grad_clip"],
+                                           error_if_nonfinite=True)
+            return loss.detach()
+
         with torch.set_grad_enabled(training):
-            for values, observed, target in sections:
-                if training:
-                    optimizer.zero_grad(set_to_none=True)
-                prediction = self.model(values.to(device)).index_select(0, observed.to(device))
-                loss = -_weighted_ic(torch, prediction, target.to(device),
-                                     self.params["rank_weight_half_life"], self.params["eps"])
-                if training:
-                    loss.backward()
-                    torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.params["grad_clip"],
-                                                   error_if_nonfinite=True)
-                    optimizer.step()
-                loss_sum += loss.detach()
+            for date, values, observed, target in sections:
+                values, observed, target = values.to(device), observed.to(device), target.to(device)
+                if not training:
+                    loss_sum += section_loss(values, observed, target)
+                    continue
+                try:
+                    loss = backward(values, observed, target)
+                except RuntimeError as error:
+                    if device.type != "cuda" or "non-finite, so it cannot be clipped" not in str(error):
+                        raise
+                    from torch.nn.attention import SDPBackend, sdpa_kernel
+
+                    # Retry the same section before advancing the optimizer.
+                    print(f"gsm-alpha date={date} retry_attention=math reason=nonfinite_gradient", flush=True)
+                    with sdpa_kernel(SDPBackend.MATH):
+                        loss = backward(values, observed, target)
+                optimizer.step()
+                loss_sum += loss
         return float(loss_sum / len(sections))
 
     def fit_bundle(self, train, valid, context):

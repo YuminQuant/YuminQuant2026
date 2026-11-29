@@ -20,7 +20,7 @@ import numpy as np
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_REPORT = ROOT / "data/reports/factor_review_20160101.html"
+DEFAULT_REPORT = ROOT / "data/reports/stock_factor_review.html"
 DEFAULT_PLOTS = ROOT / "analysis_tools/plots/factor_review_2016_2026"
 sys.path.insert(0, str(ROOT / "analysis_tools"))
 from yq_analysis.io import load_backtest_result

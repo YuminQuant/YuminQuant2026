@@ -51,7 +51,7 @@ Use horizon=1 for the main IC report and the full IC table for decay plots, rath
 
 ### 股票因子总报告 / Stock factor review
 
-从项目根目录运行以下命令，增量更新现有 `data/reports/factor_review_20160101.html`。
+从项目根目录运行以下命令，增量更新现有 `data/reports/stock_factor_review.html`。
 首次执行登记已有本地文件，不用历史文件覆盖旧报告；之后新增或替换完整的五份
 Parquet 结果即可更新。删除曾登记的因子目录后，下次运行会从报告移除该因子。
 不读取因子元数据来决定增删，也不会删除回测文件。

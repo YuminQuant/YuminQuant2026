@@ -107,14 +107,12 @@ def build_hist(nn, input_size, params):
             return torch.cat(parts)
 
         def predefined_shared(self, x, incidence):
-            stocks, concepts, count, market_cap = incidence
+            stocks, concepts, count, weights = incidence
             if count == 0:
                 return torch.zeros_like(x)
             # Sparse edges, with each concept's market-cap weights summing to one.
-            weights = market_cap[stocks]
-            denominator = x.new_zeros(count).index_add(0, concepts, weights)
             initial = x.new_zeros((count, hidden)).index_add(
-                0, concepts, x[stocks] * (weights / denominator[concepts]).unsqueeze(1))
+                0, concepts, x[stocks] * weights.unsqueeze(1))
             # First softmax is over ALL stocks for each concept, not vice versa.
             corrected = self.attend(initial, x, x)
             # The second softmax is over ALL corrected concepts for each stock.

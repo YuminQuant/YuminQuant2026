@@ -116,18 +116,6 @@ def _network(torch, nn, params):
     return nn.ModuleDict({label: Expert() for label in LABELS})
 
 
-def _graph_tensors(torch, graph, device):
-    barra = torch.from_numpy(graph.barra).to(device)
-    groups = torch.as_tensor(graph.industry, dtype=torch.long, device=device) + 1
-    industry_degree = torch.bincount(groups) - 1
-    offsets, columns = (torch.from_numpy(part).to(device) for part in graph.neighbors)
-    degree = offsets.diff()
-    scale = degree.clamp_min(1).to(barra.dtype).rsqrt()
-    data = torch.repeat_interleave(scale, degree.long(), output_size=len(columns)) * scale[columns.long()]
-    similar = torch.sparse_csr_tensor(offsets, columns, data, size=(len(barra), len(barra)), device=device)
-    return barra, groups, industry_degree, similar
-
-
 def _params(raw, features):
     params = dict(raw, sequence_length=features['sequence_length'], risk_width=len(features['barra_columns']),
                   flow_width=len(FLOW_COLUMNS) if features['include_flow'] else 0)
@@ -248,7 +236,7 @@ class MambaRiskFlowModel(DailySequenceAlphaModel):
                     for label in labels:
                         optimizers[label].zero_grad(set_to_none=True)
                 alpha = self._alpha(torch, section.inputs, labels, device, axes)
-                graph = _graph_tensors(torch, section.graph, device) if training else None
+                graph = tuple(part.to(device) for part in section.graph) if training else None
                 for label, values in alpha.items():
                     targets = section.targets[label]
                     mse = self._mse(values, targets[0], device)

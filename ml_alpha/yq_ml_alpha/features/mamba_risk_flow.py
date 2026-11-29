@@ -8,6 +8,7 @@ import pandas as pd
 
 from yq_ml_alpha.data.daily_tensor_sequence import DailyTensorSequence
 from yq_ml_alpha.data.filters import TradeFilters
+from yq_ml_alpha.data.graph_inputs import normalized_csr
 from yq_ml_alpha.data.stores import read_keyed_daily
 from yq_ml_alpha.data.universe import Universe
 from yq_ml_alpha.features.daily_sequence import DailySequenceProvider
@@ -44,13 +45,6 @@ class StockInputs:
             for step, (day, rows) in enumerate(zip(self.days, self.rows)):
                 minute[:, step] = day[rows[start:stop]]
             yield minute, self.scales[start:stop], self.flow[start:stop]
-
-
-@dataclass(frozen=True)
-class RiskInputs:
-    barra: np.ndarray
-    industry: np.ndarray
-    neighbors: tuple
 
 
 def similarity_csr(close, threshold, block):
@@ -180,6 +174,8 @@ class MambaRiskFlowHistory(DailyTensorSequence):
             return read_keyed_daily(self.barra_root, date, self.barra_columns).set_index('ts_code')
 
     def risk_inputs(self, sections):
+        import torch
+
         columns = ['ts_code', 'l1_code', 'in_date', 'out_date']
         if self.industry is None:
             frame = artifact_io.read_projected_frame(self.industry_path, columns, required=columns)
@@ -192,8 +188,11 @@ class MambaRiskFlowHistory(DailyTensorSequence):
                 barra = risk.reindex(symbols).to_numpy(dtype=np.float32, na_value=np.nan)
                 industry = self.industry.indices(symbols, date).astype(np.int32)
                 close = self.close_history.aligned(date, symbols)
-                graph = similarity_csr(close, self.threshold, self.graph_block)
-                yield date, RiskInputs(zscore_observed(barra), industry, graph)
+                offsets, columns = similarity_csr(close, self.threshold, self.graph_block)
+                exposures = torch.from_numpy(zscore_observed(barra))
+                groups = torch.from_numpy(industry).long() + 1
+                graph = normalized_csr(torch.from_numpy(offsets), torch.from_numpy(columns), exposures.dtype)
+                yield date, (exposures, groups, torch.bincount(groups) - 1, graph)
 
     def close(self):
         super().close()

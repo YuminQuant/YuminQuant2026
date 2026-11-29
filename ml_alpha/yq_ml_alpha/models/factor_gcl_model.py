@@ -15,7 +15,7 @@ from yq_ml_alpha.data.hist_concepts import HistConcepts
 from yq_ml_alpha.features.transforms import _zscore_series
 from yq_ml_alpha.models.torch_support import _release_torch_memory
 from yq_ml_alpha.models.contrastive import residual_contrastive_loss
-from yq_ml_alpha.models.hypergraph import propagate_hypergraph, subset_binary_incidence
+from yq_ml_alpha.models.hypergraph import propagate_hypergraph
 from yq_ml_alpha.models.torch_support import (
     TorchAlphaModel,
     _cpu_state_dict,
@@ -145,8 +145,8 @@ class FactorGCLAlphaModel(TorchAlphaModel):
         symbols = rows.ts_code.tolist()
         if len(set(symbols)) != len(symbols) or sorted(symbols) != source.symbols(date):
             raise ValueError("FactorGCL must retain complete historical date nodes, including unlabeled stocks")
-        incidence = self.concepts.load_binary(date, symbols, device)
-        score, alpha, beta = self.model.historical(self._encode(date, symbols, source, device), incidence)
+        incidence = self.concepts.load_binary(date, symbols)
+        score, alpha, beta = self.model.historical(self._encode(date, symbols, source, device), incidence.to(device))
         return score, alpha, beta, incidence
 
     def _future_ends(self, train, valid, source):
@@ -204,6 +204,7 @@ class FactorGCLAlphaModel(TorchAlphaModel):
         days = np.asarray(sorted(grouped.groups))
         targets = {int(day): _target(grouped.get_group(day), context.label_column) for day in days}
         future_source = source.forward_view(self.params["future_look"])
+        future_pairs = {}
         torch, nn = _torch_modules()
         _set_seed(torch, self.params["seed"])
         device = _device(torch, self.params["device"])
@@ -235,21 +236,23 @@ class FactorGCLAlphaModel(TorchAlphaModel):
                                   checkpointing=self.params["gradient_checkpointing"])
                     cross = residual_contrastive_loss(projected, projected, **kwargs)
                     end = ends[date]
-                    available = set(future_source.symbols(end))
-                    symbols = rows.ts_code.tolist()
-                    pair_rows = [i for i, symbol in enumerate(symbols) if symbol in available]
-                    missing += len(symbols) - len(pair_rows)
+                    if date not in future_pairs:
+                        available = set(future_source.symbols(end))
+                        pair_rows = [i for i, symbol in enumerate(rows.ts_code) if symbol in available]
+                        codes = rows.ts_code.iloc[pair_rows].tolist()
+                        positions = torch.as_tensor(pair_rows, dtype=torch.long)
+                        future_pairs[date] = positions, codes, incidence.subset(positions)
+                    positions, codes, future_incidence = future_pairs[date]
+                    missing += len(rows) - len(codes)
                     temporal = projected.sum() * 0
-                    if len(pair_rows) >= 2:
-                        positions = torch.as_tensor(pair_rows, dtype=torch.long, device=device)
-                        codes = [symbols[i] for i in pair_rows]
+                    if len(codes) >= 2:
+                        positions = positions.to(device)
                         future_encoded = self._encode(end, codes, future_source, device, future=True)
-                        future_incidence = subset_binary_incidence(incidence, positions, len(symbols))
                         # Restrict historical beta rows; never re-estimate beta using future features.
-                        future_alpha = self.model.future_alpha(future_encoded, future_incidence, beta[positions])
+                        future_alpha = self.model.future_alpha(future_encoded, future_incidence.to(device), beta[positions])
                         temporal = residual_contrastive_loss(projected[positions], self.model.projection(future_alpha),
                                                              squared=True, **kwargs)
-                        paired += len(pair_rows)
+                        paired += len(codes)
                         del future_encoded, future_alpha
                     else:
                         unpaired_dates += 1

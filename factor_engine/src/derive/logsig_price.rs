@@ -19,6 +19,7 @@ use crate::path_logsignature::PathLogSignature;
 use crate::progress::ProgressBar;
 
 const SLOTS: usize = 240 / BAR_SIZE;
+const BLOCK_DAYS: usize = 5;
 const PATHS: [&str; 3] = ["logsig_c", "logsig_oc", "logsig_hl"];
 const VOLUME: usize = PATHS.len();
 type Prices = [f64; 4];
@@ -170,6 +171,47 @@ struct DaySignature {
     paths: [Vec<f64>; 3],
 }
 
+type PriceSection = BTreeMap<String, DaySignature>;
+
+struct SignatureScratch {
+    bridge: Vec<f64>,
+    second: Vec<f64>,
+    increments: Vec<f64>,
+}
+
+impl SignatureScratch {
+    fn new(width: usize) -> Self {
+        Self {
+            bridge: vec![0.0; width],
+            second: vec![0.0; width],
+            increments: Vec::with_capacity(4),
+        }
+    }
+
+    fn join(
+        &mut self,
+        engine: &PathLogSignature,
+        output: &mut [f64],
+        left: &DaySignature,
+        right: &DaySignature,
+        path: usize,
+    ) -> Result<()> {
+        self.increments.clear();
+        append_delta(path, left.last, right.first, &mut self.increments);
+        if !self.increments.iter().all(|value| value.is_finite()) {
+            return Err(err("invalid price Logsig cross-day increments"));
+        }
+        engine.set_segment_signature(&self.increments[..2], &mut self.bridge);
+        if path == 0 {
+            engine.set_segment_signature(&self.increments[2..], &mut self.second);
+            engine.concatenate_in_place(&mut self.bridge, &self.second);
+        }
+        engine.concatenate_in_place(output, &self.bridge);
+        engine.concatenate_in_place(output, &right.paths[path]);
+        Ok(())
+    }
+}
+
 fn day_signature(
     engine: &PathLogSignature,
     bars: &[Prices; SLOTS],
@@ -208,26 +250,94 @@ fn required_inputs(pending: &[[bool; 4]]) -> Vec<[bool; 4]> {
     active
 }
 
+fn join_sections(
+    engine: &PathLogSignature,
+    sections: &[&DaySignature],
+    path: usize,
+    scratch: &mut SignatureScratch,
+) -> Result<Vec<f64>> {
+    let mut signature = sections[0].paths[path].clone();
+    for pair in sections.windows(2) {
+        scratch.join(engine, &mut signature, pair[0], pair[1], path)?;
+    }
+    Ok(signature)
+}
+
 fn window_features(
     engine: &PathLogSignature,
-    days: &[&DaySignature],
+    sections: &[&DaySignature],
     path: usize,
+    scratch: &mut SignatureScratch,
 ) -> Result<Vec<f32>> {
-    let mut signature = days[0].paths[path].clone();
-    let mut increments = Vec::with_capacity(4);
-    for pair in days.windows(2) {
-        increments.clear();
-        append_delta(path, pair[0].last, pair[1].first, &mut increments);
-        let bridge = engine.signature(&increments)?;
-        signature = engine.concatenate(&signature, &bridge);
-        signature = engine.concatenate(&signature, &pair[1].paths[path]);
-    }
-    engine.normalize_signature(&mut signature, days[days.len() - 1].last[3]);
+    let mut signature = join_sections(engine, sections, path, scratch)?;
+    engine.normalize_signature(&mut signature, sections.last().unwrap().last[3]);
     Ok(engine
         .project(&signature)
         .into_iter()
         .map(|value| value as f32)
         .collect())
+}
+
+fn completed_block(
+    engine: &PathLogSignature,
+    history: &VecDeque<PriceSection>,
+    needed: &[bool; 3],
+) -> Result<PriceSection> {
+    let start = history.len() - BLOCK_DAYS;
+    let empty = || Ok(None);
+    history[start]
+        .par_iter()
+        .map(|(code, first)| {
+            let Some(days) = history
+                .range(start..)
+                .map(|day| day.get(code))
+                .collect::<Option<Vec<_>>>()
+            else {
+                return empty();
+            };
+            let Some(path) = first.paths.iter().find(|path| !path.is_empty()) else {
+                return empty();
+            };
+            let mut scratch = SignatureScratch::new(path.len());
+            let mut paths = std::array::from_fn(|_| Vec::new());
+            for (path, output) in paths.iter_mut().enumerate() {
+                if needed[path] && days.iter().all(|day| !day.paths[path].is_empty()) {
+                    *output = join_sections(engine, &days, path, &mut scratch)?;
+                }
+            }
+            Ok(Some((
+                code.clone(),
+                DaySignature {
+                    first: first.first,
+                    last: days.last().unwrap().last,
+                    paths,
+                },
+            )))
+        })
+        .filter_map(Result::transpose)
+        .collect()
+}
+
+fn window_sections<'a>(
+    history: &'a VecDeque<PriceSection>,
+    blocks: &'a BTreeMap<usize, PriceSection>,
+    session: usize,
+) -> Vec<&'a PriceSection> {
+    let start = session + 1 - LOOKBACK;
+    let mut offset = 0;
+    let mut sections = Vec::with_capacity(LOOKBACK);
+    while offset < LOOKBACK {
+        if offset + BLOCK_DAYS <= LOOKBACK {
+            if let Some(block) = blocks.get(&(start + offset + BLOCK_DAYS - 1)) {
+                sections.push(block);
+                offset += BLOCK_DAYS;
+                continue;
+            }
+        }
+        sections.push(&history[offset]);
+        offset += 1;
+    }
+    sections
 }
 
 pub fn derive(config: &EngineConfig, request: &PriceLogsigRequest) -> Result<()> {
@@ -245,6 +355,7 @@ pub fn derive(config: &EngineConfig, request: &PriceLogsigRequest) -> Result<()>
     };
     let dates =
         calendar.open_dates_between(calendar.warmup_start(first, LOOKBACK - 1), request.end_date);
+    let session_offset = calendar.open_dates_between(i32::MIN, dates[0] - 1).len();
     let indices = (0..dates.len()).collect::<Vec<_>>();
     let pending = crate::data::read_ahead::read_filtered_inputs(root, &indices, |&index| {
         let date = dates[index];
@@ -263,7 +374,8 @@ pub fn derive(config: &EngineConfig, request: &PriceLogsigRequest) -> Result<()>
     } else {
         None
     };
-    let mut history = VecDeque::<BTreeMap<String, DaySignature>>::new();
+    let mut history = VecDeque::<PriceSection>::new();
+    let mut blocks = BTreeMap::new();
     let mut volume = VolumeWindow::default();
     let progress = ProgressBar::new("derive-logsig-price", targets.len(), true);
     for batch in indices.chunks(request.date_batch_size) {
@@ -306,6 +418,21 @@ pub fn derive(config: &EngineConfig, request: &PriceLogsigRequest) -> Result<()>
                     BTreeMap::new()
                 };
                 history.push_back(day);
+                let session = session_offset + index;
+                blocks.retain(|&end, _| end + LOOKBACK - BLOCK_DAYS >= session);
+                if (session + 1) % BLOCK_DAYS == 0 && history.len() >= BLOCK_DAYS {
+                    // Only prepare branches with a pending window containing the entire block.
+                    let last = (index + LOOKBACK - BLOCK_DAYS).min(pending.len() - 1);
+                    let needed = std::array::from_fn(|path| {
+                        pending[index..=last].iter().any(|day| day[path])
+                    });
+                    if let Some(engine) = engine.as_ref().filter(|_| needed.contains(&true)) {
+                        blocks.insert(
+                            session,
+                            pool.install(|| completed_block(engine, &history, &needed))?,
+                        );
+                    }
+                }
                 if date < first {
                     return Ok(());
                 }
@@ -316,10 +443,15 @@ pub fn derive(config: &EngineConfig, request: &PriceLogsigRequest) -> Result<()>
                         "price Logsig needs {LOOKBACK} sessions on {date}"
                     )));
                 }
+                let sections = if price_pending {
+                    window_sections(&history, &blocks, session)
+                } else {
+                    Vec::new()
+                };
                 let codes: Vec<_> = if price_pending {
-                    history[0]
+                    sections[0]
                         .keys()
-                        .filter(|code| history.iter().all(|day| day.contains_key(*code)))
+                        .filter(|code| sections.iter().all(|day| day.contains_key(*code)))
                         .cloned()
                         .collect()
                 } else {
@@ -341,11 +473,13 @@ pub fn derive(config: &EngineConfig, request: &PriceLogsigRequest) -> Result<()>
                                 codes
                                     .par_iter()
                                     .map(|code| {
-                                        let days = history
+                                        let days = sections
                                             .iter()
                                             .map(|day| &day[code])
                                             .collect::<Vec<_>>();
-                                        window_features(engine, &days, branch)
+                                        let mut scratch =
+                                            SignatureScratch::new(days[0].paths[branch].len());
+                                        window_features(engine, &days, branch, &mut scratch)
                                     })
                                     .collect::<Result<Vec<_>>>()
                             })?;

@@ -36,10 +36,11 @@ class AnalystReportDataset:
 
     def dataset_identity(self):
         return {
-            "format": "report_rc_title_v1",
+            "format": "report_rc_title_v2",
             "availability": "strict_next_open_after_report_date",
             "label": "current_calendar_year_Q4_np_vs_previous_distinct_report_day",
             "revision_lookback_months": self.revision_months,
+            "conflicting_forecast": "earliest_create_time",
             "ambiguous_previous_day": "missing_label",
             "event_key": EVENT_KEY,
         }
@@ -55,7 +56,7 @@ class AnalystReportDataset:
         read_lower = pd.to_datetime(str(lower))
         if include_label:
             read_lower -= pd.DateOffset(months=self.revision_months)
-        columns = TEXT_COLUMNS + (["quarter", "np"] if include_label else [])
+        columns = TEXT_COLUMNS + (["quarter", "np", "create_time"] if include_label else [])
         parts = []
         rows = 0
         def read_year(year):
@@ -117,8 +118,19 @@ class AnalystReportDataset:
         forecasts.loc[~np.isfinite(forecasts["np"]), "np"] = np.nan
         keys = [*EVENT_KEY, "forecast_year"]
         conflicts = forecasts.groupby(keys)["np"].nunique()
-        if (conflicts > 1).any():
-            raise ValueError(f"conflicting forecasts for the same report: {conflicts[conflicts > 1].index[0]}")
+        conflict_keys = conflicts.index[conflicts.gt(1)]
+        if len(conflict_keys):
+            conflicting = pd.MultiIndex.from_frame(forecasts[keys]).isin(conflict_keys)
+            candidates = forecasts.loc[conflicting & forecasts.np.notna(), keys + ["np", "create_time"]].copy()
+            candidates["create_time"] = pd.to_datetime(candidates.create_time, errors="coerce", utc=True)
+            earliest = candidates.groupby(keys)["create_time"].transform("min")
+            candidates = candidates.loc[candidates.create_time.eq(earliest)]
+            # If no timestamp is usable or the earliest rows still disagree, that forecast is unknown.
+            agreed = candidates.groupby(keys)["np"].transform("nunique").eq(1)
+            forecasts.loc[conflicting, "np"] = np.nan
+            forecasts.loc[candidates.index[agreed], "np"] = candidates.loc[agreed, "np"]
+            print(f"ml-alpha reports conflicting_forecasts={len(conflict_keys)} "
+                  f"resolved_earliest={len(candidates.loc[agreed, keys].drop_duplicates())}", flush=True)
         forecasts = forecasts.sort_values("np", na_position="last").drop_duplicates(keys)
         group = ["ts_code", "org_name", "forecast_year"]
         day_key = [*group, "report_date"]

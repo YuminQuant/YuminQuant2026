@@ -1,7 +1,7 @@
 factor_id = "report_rptf_title"
 tags = ["DFZQ", "analyst", "text", "rptf", "title_only", "monthly_update"]
 data_root = "data"
-data_version = "report_rc_title_v1"
+data_version = "report_rc_title_v2"
 
 [output]
 kind = "factor"

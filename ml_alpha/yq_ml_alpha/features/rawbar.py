@@ -19,11 +19,11 @@ class RawBarProvider(BarPanelProvider):
             raise ValueError("rawbar requires open, high, low, close, vwap, volume in that order")
         self.adj_root = Path(params.get("adj_root", self.root.parent / "adj_factor"))
 
-    def _read_daily_session(self, trade_date):
+    def _read_daily_session(self, trade_date, source_frame=None):
         cached = self._cache_get(trade_date)
         if cached is not None:
             return cached
-        session = super()._read_daily_session(trade_date).copy()
+        session = super()._read_daily_session(trade_date, source_frame=source_frame).copy()
         if not session.empty:
             adjustment = read_daily(self.adj_root, trade_date, ["adj_factor"])
             if adjustment.empty:

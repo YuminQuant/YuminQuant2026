@@ -1,12 +1,19 @@
-run_id = "mdl_000025"
-alpha_id = "mdl_000025"
+factor_id = "hist_daily"
+tags = ["DFZQ", "hist", "price_volume", "concept_graph", "gru"]
 data_root = "data"
-output_root = "data/models"
-data_version = "hist_mainbz_i_v1"
+data_version = "hist_daily_price_volume_v1"
+
+[output]
+kind = "factor"
+id = "hist_daily"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
 
 [dates]
-train = [20160101, 20260331]
-predict = [20210101, 20260424]
+train = [20110101, 20251231]
+predict = [20160101, 20260424]
 
 [sample]
 train_frequency = "5"
@@ -14,7 +21,7 @@ predict_frequency = "daily"
 
 [train_scheme]
 type = "rolling"
-refit_frequency = "quarterly_end"
+refit_frequency = "yearly_end"
 train_lookback = "60m"
 validation_lookback = "3m"
 min_train_days = 500
@@ -36,13 +43,18 @@ cross_section_transform = "none"
 feature_fill_value = 0.0
 
 [features]
-type = "hist_factor_frame"
-root = "data/factors/stock/daily"
-columns = "__all__"
+type = "hist_daily_price_volume"
+root = "data/chn_stock_data/daily/pv"
+columns = [
+    "adjusted_open", "adjusted_high", "adjusted_low", "adjusted_close", "adjusted_pre_close",
+    "adjusted_vwap", "volume", "amount", "turnover_rate_f", "log_return", "log_open_return",
+    "log_high_return", "log_low_return", "log_vwap_return", "log_open_to_close", "relative_range",
+    "relative_true_range", "daily_amihud", "squared_return",
+]
 
 [features.params]
-include_model_generated = true
 sequence_length = 60
+history_start_date = 20110104
 
 [materialize]
 predict_batch_size = 20
@@ -57,18 +69,16 @@ write_window_summary = true
 [model]
 name = "dfq_hist"
 class = "yq_ml_alpha.models.hist_model.HISTAlphaModel"
-artifact_dir = "data/model_workspace/mdl_000025/rolling60m_5d_vwap10d/artifacts"
+artifact_dir = "data/model_workspace/hist_daily/artifacts"
 
 [model.params]
-concept_root = "data/derived/stock/hist_concepts"
-basic_root = "data/chn_stock_data/daily/basic"
 sequence_length = 60
 hidden_size = 128
 num_layers = 2
 top_k = 20
 dropout = 0.1
 epochs = 100
-patience = 20
+patience = 10
 average_epochs = 5
 batch_size = 5000
 grad_clip = 5.0

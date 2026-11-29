@@ -4,6 +4,7 @@ from yq_ml_alpha.config import _project_path
 from yq_ml_alpha.data.hist_concepts import HistConcepts
 from yq_ml_alpha.data.stores import daily_path
 from yq_ml_alpha.features.graph_factor_frame import FactorSequenceProvider
+from yq_ml_alpha.features.diversify_sequence import DiversifyHistory, DiversifySequenceProvider
 
 
 class ConceptFactorSequenceProvider(FactorSequenceProvider):
@@ -44,3 +45,35 @@ class HistFactorFrameProvider(FactorSequenceProvider):
         if not frame.empty and not data_io.exists(daily_path(self.concepts.root, trade_date)):
             raise FileNotFoundError(f"missing HIST concepts on {trade_date}; run derive-hist-concepts")
         return frame
+
+
+class HistDailyPriceVolumeHistory(DiversifyHistory):
+    def __init__(self, config):
+        super().__init__(config)
+        self.concepts = HistConcepts(
+            config.data_root / "derived" / "stock" / "hist_concepts",
+            self.daily_root / "basic",
+        )
+        self._eligible = {}
+
+    def symbols(self, date):
+        symbols = super().symbols(date)
+        if symbols and date not in self._eligible:
+            self._eligible[date] = self.concepts.valid_market_cap_symbols(date, symbols)
+        return self._eligible.get(date, [])
+
+    def close(self):
+        super().close()
+        self._eligible.clear()
+        self.concepts = HistConcepts(self.concepts.root, self.concepts.basic_root)
+
+
+class HistDailyPriceVolumeProvider(DiversifySequenceProvider):
+    """Daily price/volume with the same point-in-time graph as HIST."""
+
+    def __init__(self, config):
+        super().__init__(config, history=HistDailyPriceVolumeHistory(config))
+
+    def dataset_identity(self):
+        return {**super().dataset_identity(), "concepts": self.sequence.concepts.identity(),
+                "market_cap": "daily_basic_positive_total_mv"}

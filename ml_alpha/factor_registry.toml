@@ -1,4 +1,34 @@
 [[factors]]
+factor_id = "factor_vae_daily"
+config = "factors/factor_vae_daily.toml"
+status = "active"
+display_name = "DFZQ FactorVAE daily price-volume alpha"
+model_class = "yq_ml_alpha.models.factor_vae_model.FactorVAEAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_vwap_return_10d"
+tags = ["e2e", "DFZQ", "vae", "price_volume", "gru", "probabilistic_factor_model"]
+
+[[factors]]
+factor_id = "factor_vae_pro_daily"
+config = "factors/factor_vae_pro_daily.toml"
+status = "active"
+display_name = "DFZQ FactorVAE-pro daily price-volume alpha"
+model_class = "yq_ml_alpha.models.factor_vae_pro_model.FactorVAEProAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_vwap_return_10d"
+tags = ["e2e", "DFZQ", "vae", "price_volume", "gru", "probabilistic_factor_model"]
+
+[[factors]]
+factor_id = "hist_daily"
+config = "factors/hist_daily.toml"
+status = "active"
+display_name = "DFZQ HIST daily price-volume and business concept alpha"
+model_class = "yq_ml_alpha.models.hist_model.HISTAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_vwap_return_10d"
+tags = ["e2e", "DFZQ", "hist", "price_volume", "concept_graph", "gru"]
+
+[[factors]]
 factor_id = "diversify_daily"
 config = "factors/diversify_daily.toml"
 status = "active"

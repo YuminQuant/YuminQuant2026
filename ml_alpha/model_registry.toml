@@ -391,38 +391,6 @@ components = ["CI L1", "fund top10 coholdings", "analyst 6m coverage", "3-layer 
 tags = ["DFZQ", "gnn", "gru", "factor_combination", "optuna", "xgboost"]
 
 [[models]]
-model_id = "mdl_000025"
-alpha_id = "mdl_000025"
-run_id = "mdl_000025"
-config = "models/mdl_000025.toml"
-status = "active"
-display_name = "DFZQ-HIST local factor sequence and dynamic industry-business concepts"
-description = "60 daily factor snapshots; corrected market-cap-weighted mainbz I concepts, top20 hidden concepts and double residual learning; single 10-day VWAP target and seed42."
-model_class = "yq_ml_alpha.models.hist_model.HISTAlphaModel"
-model_family = "hist"
-label = "future_vwap_return_10d"
-preprocess = "provider_mad5_zscore_label_rank_pct_zscore"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "hist_factor_frame: data/factors/stock/daily, columns=__all__"
-tags = ["DFZQ", "hist", "gru", "concept_graph", "factor_combination"]
-
-[[models]]
-model_id = "mdl_000026"
-alpha_id = "mdl_000026"
-run_id = "mdl_000026"
-config = "models/mdl_000026.toml"
-status = "active"
-display_name = "DFZQ FactorVAE local factor sequence alpha"
-description = "30-day formal factor histories; single GRU, 100 virtual portfolios, 48 Gaussian factors, full-date positive-cosine attention and probabilistic decoder; deterministic prior-mean score."
-model_class = "yq_ml_alpha.models.factor_vae_model.FactorVAEAlphaModel"
-model_family = "factor_vae"
-label = "future_vwap_return_10d"
-preprocess = "provider_mad5_zscore_label_mad5_zscore"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_sequence: data/factors/stock/daily, columns=__all__"
-tags = ["DFZQ", "vae", "gru", "probabilistic_factor_model", "factor_combination"]
-
-[[models]]
 model_id = "mdl_000027"
 alpha_id = "mdl_000027"
 run_id = "mdl_000027"
@@ -645,22 +613,6 @@ preprocess = "rank_gauss"
 train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_20d_sample"
 features = "factor_frame: metadata fundamental tag, excluding price_volume/analyst/event/model_generated tags"
 tags = ["optuna", "gpu", "rolling", "factor_frame", "fundamental"]
-
-[[models]]
-model_id = "mdl_000042"
-alpha_id = "mdl_000042"
-run_id = "mdl_000042"
-config = "models/mdl_000042.toml"
-status = "active"
-display_name = "DFZQ FactorVAE-pro local factor sequence alpha"
-description = "Dynamic hard feature mask with input reconstruction, a date-conditioned training branch, a shared return decoder and KL alignment of the two factor priors."
-model_class = "yq_ml_alpha.models.factor_vae_pro_model.FactorVAEProAlphaModel"
-model_family = "factor_vae_pro"
-label = "future_vwap_return_10d"
-preprocess = "provider_mad5_zscore_label_mad5_zscore"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_sequence: data/factors/stock/daily, columns=__all__, length=30"
-tags = ["DFZQ", "vae", "gru", "feature_selection", "probabilistic_factor_model", "factor_combination"]
 
 [[models]]
 model_id = "mdl_100000"

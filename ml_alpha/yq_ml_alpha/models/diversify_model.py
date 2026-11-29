@@ -9,7 +9,6 @@ from time import perf_counter
 import numpy as np
 import pandas as pd
 
-from yq_ml_alpha.features.diversify_sequence import DiversifySequenceProvider
 from yq_ml_alpha.features.transforms import zscore_observed
 from yq_ml_alpha.models.daily_sequence_model import DailySequenceAlphaModel
 from yq_ml_alpha.models.torch_support import _cpu_state_dict, _device, _diagnostics, _set_seed, _torch_modules
@@ -108,12 +107,6 @@ def _sections(frame, label):
 
 
 class DiversifyAlphaModel(DailySequenceAlphaModel):
-    @staticmethod
-    def make_feature_provider(config):
-        if config.features.type != "diversify_sequence":
-            raise ValueError("Diversify requires diversify_sequence")
-        return DiversifySequenceProvider(config)
-
     def _scores(self, torch, bundle, date, frame, device, *, training):
         values = torch.from_numpy(self._inputs(bundle, date, frame)).to(device)
         return self.model(self.model.encode(values))

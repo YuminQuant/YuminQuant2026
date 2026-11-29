@@ -1,18 +1,15 @@
-# DFQ-FactorVAE / mdl_000026
+# DFQ-FactorVAE 日线端到端因子
 
 参考东方证券 2024-05-14《因子选股系列之一〇三：DFQ-FactorVAE：融合变分自编码器
 和概率动态因子模型的 alpha 预测方案》，架构依据第 7–11 页图 2、5、8、11，
-参数参考第 13 页。这里实现用户确认的本地因子输入版本，归入模型层，
-不创建正式端到端因子，不需要新增 Rust 派生数据。
+参数参考第 13 页。当前版本以日线量价为输入，注册为端到端因子。旧合成配置 `mdl_000026` 和 `mdl_000042` 已停用。
 
 ## 输入与本地口径
 
-- `models/mdl_000026.toml`，输入为 `data/factors/stock/daily` 的有效正式因子。
-  自动发现复用公共层规则：排除 metadata 标记为 `model_generated`、`deprecated`
-  的列及自身输出列；metadata 应与本地因子库保持同步。
+- `factors/factor_vae_daily.toml` 复用 [DFQ-Diversify 的 19 项日线量价特征](DIVERSIFY_DAILY.md)。
 - 每个样本使用包含当日在内的 **30 个连续交易日**，目标截面每 5 个交易日采样。
-  不是只读取 30 个五日采样点。历史窗口内持续满足股票池及过滤条件的股票才进入截面。
-- 输入截面按公共 `FactorHistory` 做 median ± 5 MAD 缩尾、zscore、缺失填 0；
+  历史窗口内持续满足股票池及过滤条件的股票才进入截面。
+- 输入截面按公共日线量价序列 做 median ± 5 MAD 缩尾、zscore、缺失填 0；
   整日文件缺失报错，历史长度不足的日期不产生样本。
 - 股票池 `mkt_all`，剔除 ST、BJ，不剔除涨跌停。
 - 标签 `future_vwap_return_10d`，即复权 VWAP(t+11) / VWAP(t+1) - 1。
@@ -64,8 +61,8 @@ var_y[i] = sigma_alpha[i]^2 + sum_k beta[i,k]^2 * sigma_z[k]^2
 
 ## 训练窗口、资源和产物
 
-- 每季度末重训，回看 60 个月，前 57 个月训练、后 3 个月验证，每 5 个交易日固定采样。
-  配置训练边界为 2016-01-01～2026-03-31，预测范围 2021-01-01～2026-04-24。
+- 每年末重训，回看 60 个月，前 57 个月训练、后 3 个月验证，每 5 个交易日固定采样。
+  配置训练边界为 2011-01-01～2025-12-31，预测范围 2016-01-01～2026-04-24。
   公共 calendar/runtime 决定实际交易日和窗口，不在模型里复制日期规则。
 - 公共标签到期规则和训练/验证隔离继续生效：训练日 T 的最后可用标签截面不晚于 T-11；
   采样可能让实际最后日期更早，缺少 30 日历史的起始样本也会跳过。
@@ -81,10 +78,10 @@ var_y[i] = sigma_alpha[i]^2 + sum_k beta[i,k]^2 * sigma_z[k]^2
 - 复用公共惰性序列读取和 RAM 缓存，默认跨 epoch 和训练、验证切换保留日度预处理结果。
   每轮打印耗时、缓存加载和淘汰增量，以及进程级 Parquet 打开次数增量。
   RAM 缓存按 Dataset 生命周期释放，不设置预算上限。
-- 权重：`data/model_workspace/mdl_000026/rolling60m_5d_vwap10d/artifacts/<window_id>/model.pkl`，
+- 权重：`data/model_workspace/factor_vae_daily/artifacts/annual_YYYY/model.pkl`，
   实际使用 torch checkpoint；同目录有 `model.manifest.json`、
   `loss_history.parquet`、`model_info.json`。checkpoint 保存列顺序、参数及结构版本。
-- 分数：`data/models/<year>/<YYYYMMDD>.parquet` 中的 `mdl_000026` 列，沿用公共日度宽表
+- 分数：`data/factors/stock/daily/YYYY/YYYYMMDD_ml.parquet` 中的 `factor_vae_daily` 列，沿用公共日度宽表
   与 `trade_date`、`ts_code` 键，其他模型列保留。
 
 ## CLI
@@ -95,24 +92,24 @@ var_y[i] = sigma_alpha[i]^2 + sum_k beta[i,k]^2 * sigma_z[k]^2
 $py = 'D:\Users\Devin\anaconda383\python.exe'
 $env:PATH = 'D:\Users\Devin\anaconda383;D:\Users\Devin\anaconda383\Library\bin;D:\Users\Devin\anaconda383\Scripts;' + $env:PATH
 
-& $py -B -u -m yq_ml_alpha model-train --config ml_alpha\models\mdl_000026.toml
-& $py -B -u -m yq_ml_alpha model-predict --config ml_alpha\models\mdl_000026.toml
+& $py -B -u -m yq_ml_alpha factor-train --config ml_alpha\factors\factor_vae_daily.toml
+& $py -B -u -m yq_ml_alpha factor-predict --config ml_alpha\factors\factor_vae_daily.toml
 
 # 或一次完成训练和预测；不要在上面两条之后重复执行。
-& $py -B -u -m yq_ml_alpha model-run --config ml_alpha\models\mdl_000026.toml
+& $py -B -u -m yq_ml_alpha factor-run --config ml_alpha\factors\factor_vae_daily.toml
 ```
 
-## FactorVAE-pro / mdl_000042
+## FactorVAE-pro / factor_vae_pro_daily
 
-东方证券第 111 篇研报的 FactorVAE 扩展独立注册为 `mdl_000042`。沿用基础版的 30 个交易日因子序列、股票池、10 日 VWAP 标签和到期隔离。季度滚动窗口为 57 个月训练加 3 个月验证，每 5 个交易日取一次截面。每轮使用全部有效训练截面，以主分支的验证日均 Pearson IC 选权重。
+东方证券第 111 篇研报的 FactorVAE 扩展独立注册为 `factor_vae_pro_daily`。沿用基础版的 30 个交易日日线量价序列、股票池、10 日 VWAP 标签和到期隔离。年度滚动窗口为 57 个月训练加 3 个月验证，每 5 个交易日取一次截面。每轮使用全部有效训练截面，以主分支的验证日均 Pearson IC 选权重。
 
 - 掩码 GRU 给每只股票的每个历史时间步和每项因子生成保留／置零决策。预测和训练前向均用硬掩码，训练反向用直通估计。重构器从筛选后的输入重建完整因子序列。
 - 两路 VAE 共享 Alpha/Beta 收益解码器，各自拥有特征提取器、后验因子编码器和先验预测器。EnvVAE 在训练时额外接收样本日的年份、月份独热编码，样本日编码在该样本的所有历史时间步使用同一值。日期直接从样本取得。
 - 联合优化两路收益重构及后验到先验 KL、输入特征重构 MSE、`KL(EnvVAE 先验 || 主 VAE 先验)`。先验对齐向两路反传，新增两项的权重由 TOML 提供。与基础版一样，仅对有效收益标签做监督。
-- 股票编码按 `batch_size` 分块，同一分块的因子张量供掩码、重构及两路编码复用。隐因子注意力与虚拟组合按完整日期截面计算。日度预处理和 HDFS 预读复用公共因子序列数据源。
-- 窗口权重含完整训练模型，验证和预测调用特征掩码、主分支先验和共享解码器，写出一列确定性收益均值。权重位于 `data/model_workspace/mdl_000042/rolling60m_5d_vwap10d/artifacts/<window_id>/model.pkl`，预测列为 `data/models/<year>/<YYYYMMDD>.parquet` 中的 `mdl_000042`。
+- 股票编码按 `batch_size` 分块，同一分块的因子张量供掩码、重构及两路编码复用。隐因子注意力与虚拟组合按完整日期截面计算。日度预处理和 HDFS 预读复用公共日线量价序列数据源。
+- 窗口权重含完整训练模型，验证和预测调用特征掩码、主分支先验和共享解码器，写出一列确定性收益均值。权重位于 `data/model_workspace/factor_vae_pro_daily/artifacts/annual_YYYY/model.pkl`，预测列为 `data/factors/stock/daily/YYYY/YYYYMMDD_ml.parquet` 中的 `factor_vae_pro_daily`。
 
 ```powershell
-& $py -B -u -m yq_ml_alpha model-train --config ml_alpha\models\mdl_000042.toml
-& $py -B -u -m yq_ml_alpha model-predict --config ml_alpha\models\mdl_000042.toml
+& $py -B -u -m yq_ml_alpha factor-train --config ml_alpha\factors\factor_vae_pro_daily.toml
+& $py -B -u -m yq_ml_alpha factor-predict --config ml_alpha\factors\factor_vae_pro_daily.toml
 ```

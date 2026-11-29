@@ -111,8 +111,8 @@ sqrt(F) 适配本地特征数；AdaBoost 100 棵深度 3 树、lr=0.05；GBDT 30
 | `mdl_000009` | `mdl_000022` | XGBoost fixed 600 trees |
 | `mdl_000010` | `mdl_000023` | Single-gate adaptive MLP |
 | `mdl_000011` | `mdl_000024` | GNN + GRU + two XGBoost rankers |
-| `mdl_000012` | `mdl_000025` | HIST |
-| `mdl_000013` | `mdl_000026` | FactorVAE |
+| `mdl_000012` | `mdl_000025` | HIST（旧合成配置已停用，迁移至 `hist_daily`） |
+| `mdl_000013` | `mdl_000026` | FactorVAE（旧合成配置已停用，迁移至 `factor_vae_daily`） |
 
 The migrated models keep their existing hyperparameters and training schemes.
 Model IDs, artifact directories, registry entries, production strategy signal

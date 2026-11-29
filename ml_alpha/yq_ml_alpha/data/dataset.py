@@ -31,7 +31,8 @@ from yq_ml_alpha.features.graph_factor_frame import FactorSequenceProvider, Grap
 from yq_ml_alpha.features.analyst_factor_frame import AnalystFactorFrameProvider
 from yq_ml_alpha.features.derived_analyst_gat import DerivedAnalystGATProvider
 from yq_ml_alpha.features.stock_events import StockEventsProvider
-from yq_ml_alpha.features.hist_factor_frame import HistFactorFrameProvider, ConceptFactorSequenceProvider
+from yq_ml_alpha.features.hist_factor_frame import HistDailyPriceVolumeProvider, HistFactorFrameProvider, ConceptFactorSequenceProvider
+from yq_ml_alpha.features.diversify_sequence import DiversifySequenceProvider
 from yq_ml_alpha.features.raw_panel import RawPanelProvider
 from yq_ml_alpha.features.rawbar import RawBarProvider
 from yq_ml_alpha.features.resnet_panel import ResNetPanelProvider
@@ -675,6 +676,10 @@ def make_feature_provider(config: MlAlphaConfig) -> FeatureProvider:
         return RawBarSequenceProvider(config)
     if config.features.type == "market_style_sequence":
         return MarketStyleSequenceProvider(config)
+    if config.features.type == "diversify_sequence":
+        return DiversifySequenceProvider(config)
+    if config.features.type == "hist_daily_price_volume":
+        return HistDailyPriceVolumeProvider(config)
     if config.features.type == "stock_events":
         return StockEventsProvider(config)
     if config.features.type == "analyst_raw40_sequence":

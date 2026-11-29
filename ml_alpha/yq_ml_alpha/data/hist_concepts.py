@@ -19,6 +19,7 @@ class HistConcepts:
         self.manifest = None
         self._memberships = {}
         self._caps = {}
+        self._raw_caps = {}
 
     def identity(self):
         if self.manifest is None:
@@ -65,19 +66,30 @@ class HistConcepts:
         return (torch.as_tensor(stocks, dtype=torch.long, device=device),
                 torch.as_tensor(concepts, dtype=torch.long, device=device), count)
 
-    def _market_caps(self, date, symbols):
-        keys = tuple(symbols)
-        cached = self._caps.get(date)
-        if cached is not None and cached[0] == keys:
-            return cached[1]
+    def _read_market_caps(self, date):
         if self.basic_root is None:
             raise ValueError("HIST market-cap weighting requires basic_root")
         with transient_parquet_tables():
             basic = data_io.read_parquet(daily_path(self.basic_root, date), columns=["ts_code", "total_mv"])
         if basic.ts_code.duplicated().any():
             raise ValueError(f"duplicate market capitalization rows on {date}")
-        caps = pd.to_numeric(basic.set_index("ts_code").total_mv.reindex(symbols),
-                             errors="coerce").to_numpy(dtype=np.float64)
+        return pd.to_numeric(basic.set_index("ts_code").total_mv, errors="coerce")
+
+    def valid_market_cap_symbols(self, date, symbols):
+        if date not in self._raw_caps:
+            self._raw_caps[date] = self._read_market_caps(date)
+        caps = self._raw_caps[date].reindex(symbols).to_numpy(dtype=np.float64, na_value=np.nan)
+        return np.asarray(symbols)[np.isfinite(caps) & (caps > 0)].tolist()
+
+    def _market_caps(self, date, symbols):
+        keys = tuple(symbols)
+        cached = self._caps.get(date)
+        if cached is not None and cached[0] == keys:
+            return cached[1]
+        raw = self._raw_caps.get(date)
+        if raw is None:
+            raw = self._read_market_caps(date)
+        caps = raw.reindex(symbols).to_numpy(dtype=np.float64, na_value=np.nan)
         if not (np.isfinite(caps) & (caps > 0)).all():
             raise ValueError(f"missing/nonpositive total_mv for HIST nodes on {date}")
         # Dividing by a common scale preserves relative market-cap weights.

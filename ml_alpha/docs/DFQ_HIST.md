@@ -1,4 +1,4 @@
-# DFQ-HIST / mdl_000025
+# DFQ-HIST / hist_daily
 
 参考东方证券 2024-02-07《DFQ-HIST：添加图信息的选股因子挖掘系统》，
 重点为第 6–9、13、16–17 页。结构图和公式优先于原版
@@ -7,22 +7,18 @@
 
 ## 本地版本范围
 
-这是 **因子合成模型**，管理在 `models/mdl_000025.toml`、
-`model_registry.toml`，不占用正式端到端因子的语义 ID。
-用户确认的首版范围：
+当前端到端版本配置为 `factors/hist_daily.toml`，旧合成配置 `mdl_000025` 已停用。
 
-- 本地全部有效正式因子的历史序列；自动发现时排除 `model_generated`、
-  `deprecated` 和自身模型列。没有研报私有的 60 基础特征及 300 GP/RL 因子清单，
-  不宣称已复现这两组数据，也不加入量价独立分支。
+- 复用 [DFQ-Diversify 的 19 项日线量价特征](DIVERSIFY_DAILY.md)和逐日 MAD5、z-score 预处理。
 - 单个 `future_vwap_return_10d` 标签；不做三标签或多种子集成。
-- 年度重训，近 36 个月前 33 个月训练、后 3 个月验证，目标截面每 5 个交易日采样，
+- 年度重训，近 60 个月前 57 个月训练、后 3 个月验证，目标截面每 5 个交易日采样，
   每个目标截面使用过去 **60 个连续交易日**历史，包含当日。
 - 单种子 42；中证全市场口径 `mkt_all`，剔除 ST、BJ，不剔除涨跌停。
 - 预定义概念只用主营业务 **I 分类**，不使用 P 产品分类、D 地区分类，
   不使用当前静态行业字段回填历史。
 
-默认首个预测年度 2019，首窗口为 2016-01～2018-09 训练、
-2018-10～2018-12 验证；正式预测到 2026-04-24。
+首个窗口回看 2011–2015 年，首个预测年度为 2016，预测到 2026-04-24。
+样本日须有有限且为正的 `total_mv`，概念关系和市值按当日股票键对齐。
 日期边界、标签成熟和训练/验证隔离均由公共 `build_windows` 完成。
 10 日 VWAP 的标签终点是 t+11，训练日 T 最后可用样本不晚于 T-11，
 训练/验证交界也隔离相应标签。60 日输入不足、股票历史不连续时不建立该样本；
@@ -76,7 +72,7 @@ Python 校验数据版本、重复关系及可用日期，不会静默改用其�
 ## 模型结构
 
 ```text
-N只股票 × 60交易日 × F个正式因子
+N只股票 × 60交易日 × 19项日线量价特征
                   ↓
         2层GRU，隐藏维128
                   ↓ X0
@@ -126,28 +122,24 @@ GRU 的 2 层和 128 维由研报明确披露。模型输出是连续选股分�
   只在损失及验证指标处屏蔽缺失标签，避免预测期与训练期构图语义变化。
 - 标签在每个训练／验证截面做平均秩百分位，再 z-score，MSE 拟合。
   常数标签或不足两只有效股票的日期不用于损失或验证指标。
-- 每轮从已经按 5 日采样的训练日期中无放回选最多 100 个日期，
-  用单种子控制日期选择；选中后按日期顺序遍历。不会每轮仅选固定前100天。
+- 每轮按日期顺序遍历 5 日采样得到的全部有效训练截面。
 - Adam、lr=0.001、weight_decay=1e-5，梯度范数裁剪为5；
-  上限100轮，验证集日均 Pearson IC 连续20轮无提升早停。
+  上限100轮，验证集日均 Pearson IC 连续10轮无提升早停。
 - 每轮结束暂时用最近最多5轮参数平均值计算验证IC，然后恢复该轮真实参数；
   优化器状态持续保留。最终模型保存验证IC最优的**平均参数**。
   这是参数平均，不是五种子预测集成。
 
 ## 内存、显存和存储
 
-- 不缓存整个训练期的时序三维矩阵，不落盘预处理表。
-  日度因子标准化结果使用现有有界内存 LRU，预算512 MiB。
-  该预算只约束 LRU，不代表进程总内存。
-- 每个日期按最多3000只股票读取并编码序列。CPU输入结合 GRU 梯度检查点，
+- 日线标准化截面在 Dataset 生命周期内复用内存缓存，并按需组装时序输入。
+- 每个日期按最多5000只股票读取并编码序列。CPU输入结合 GRU 梯度检查点，
   在反向传播时重算该编码块，降低显存占用；这会增加计算时间。
-  **3000不是图节点上限**。同日全部股票编码完成后统一建立概念交互。
+  同日全部股票编码完成后统一建立概念交互。
 - 注意力以512个查询为块，但每个块仍访问全部 key，softmax 分母完整。
   注意力梯度检查点避免持有全部股票×概念激活。
 - 隐藏概念 TopK 相似度按查询块计算，稀疏入边聚合，不持久化 N×N 关系矩阵。
   计算复杂度仍包含股票两两比较，不能视为与普通GRU同等开销。
-- 原始因子序列的一日 CPU 输入体积约 `N × 60 × F × 4 bytes`。
-  例如5000只股票、400因子约458 MiB；此项之外还需 LRU、模型、标签及工作内存。
+- 日线量价序列的一日 CPU 输入体积约 `N × 60 × 19 × 4 bytes`，5000 只股票约 22 MiB。另需每日截面 RAM 缓存、模型和工作内存。
 - Rust产物仅稀疏概念边及可用日期，不保存市值、不保存稠密图；
   `--date-batch-size` 表示一次派生／写出的**目标交易日数**，不是预读天数。
   批内暂存这些日期的边表，默认20；设120会提高这部分峰值内存。
@@ -162,27 +154,24 @@ GRU 的 2 层和 128 维由研报明确披露。模型输出是连续选股分�
 Set-Location D:\yuminwu_workspace\Internship\YuminQuant
 
 cargo run --release --manifest-path factor_engine\Cargo.toml -- derive-hist-concepts `
-  --asset stock --start-date 20160101 --end-date 20260424 `
+  --asset stock --start-date 20110101 --end-date 20260424 `
   --date-batch-size 120
 
 $py = "D:\Users\Devin\anaconda383\python.exe"
 $env:PYTHONPATH = "$PWD\ml_alpha"
 $env:PATH = "D:\Users\Devin\anaconda383;D:\Users\Devin\anaconda383\Library\bin;D:\Users\Devin\anaconda383\Scripts;" + $env:PATH
 
-& $py -B -u -m yq_ml_alpha model-train --config ml_alpha\models\mdl_000025.toml
-& $py -B -u -m yq_ml_alpha model-predict --config ml_alpha\models\mdl_000025.toml
+& $py -B -u -m yq_ml_alpha factor-train --config ml_alpha\factors\hist_daily.toml
+& $py -B -u -m yq_ml_alpha factor-predict --config ml_alpha\factors\hist_daily.toml
 # 或训练与预测一起执行：
-& $py -B -u -m yq_ml_alpha model-run --config ml_alpha\models\mdl_000025.toml
+& $py -B -u -m yq_ml_alpha factor-run --config ml_alpha\factors\hist_daily.toml
 ```
 
 概念只需覆盖目标样本日期，不必为60日输入额外扩展概念派生起点；
 因子历史本身仍需足够的前序交易日。10日VWAP标签已有对应库字段，
 其训练日期覆盖是否完整由正式运行加载时核对，不自动生成缺失标签。
 
-模型保存到 `data/model_workspace/mdl_000025/artifacts/annual_<year>/model.pkl`
+模型保存到 `data/model_workspace/hist_daily/artifacts/annual_YYYY/model.pkl`
 （Torch checkpoint，保存平均权重和精确因子顺序），以及公共 manifest、
-loss history 和 model info。预测列 `mdl_000025` 写入
-`data/models/<year>/<date>.parquet`，随后可由既有模型回测流程读取。
-
-这轮仅新增代码与文档、检查源数据格式；没有执行概念生成、训练、预测、
-回测或测试，也未提交／推送。
+loss history 和 model info。预测列 `hist_daily` 写入
+`data/factors/stock/daily/YYYY/YYYYMMDD_ml.parquet`。

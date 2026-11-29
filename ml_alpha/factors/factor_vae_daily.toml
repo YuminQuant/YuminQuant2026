@@ -1,12 +1,19 @@
-run_id = "mdl_000042"
-alpha_id = "mdl_000042"
+factor_id = "factor_vae_daily"
+tags = ["DFZQ", "vae", "price_volume", "gru", "probabilistic_factor_model"]
 data_root = "data"
-output_root = "data/models"
-data_version = "factorvae_pro_local_factors_v1"
+data_version = "diversify_daily_price_volume_v1"
+
+[output]
+kind = "factor"
+id = "factor_vae_daily"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
 
 [dates]
-train = [20160101, 20260331]
-predict = [20210101, 20260424]
+train = [20110101, 20251231]
+predict = [20160101, 20260424]
 
 [sample]
 train_frequency = "5"
@@ -14,7 +21,7 @@ predict_frequency = "daily"
 
 [train_scheme]
 type = "rolling"
-refit_frequency = "quarterly_end"
+refit_frequency = "yearly_end"
 train_lookback = "60m"
 validation_lookback = "3m"
 min_train_days = 500
@@ -36,14 +43,18 @@ cross_section_transform = "none"
 feature_fill_value = 0.0
 
 [features]
-type = "factor_sequence"
-root = "data/factors/stock/daily"
-columns = "__all__"
+type = "diversify_sequence"
+root = "data/chn_stock_data/daily/pv"
+columns = [
+    "adjusted_open", "adjusted_high", "adjusted_low", "adjusted_close", "adjusted_pre_close",
+    "adjusted_vwap", "volume", "amount", "turnover_rate_f", "log_return", "log_open_return",
+    "log_high_return", "log_low_return", "log_vwap_return", "log_open_to_close", "relative_range",
+    "relative_true_range", "daily_amihud", "squared_return",
+]
 
 [features.params]
-include_model_generated = true
 sequence_length = 30
-# Per-window RAM cache; normalized days survive train/valid and epoch changes.
+history_start_date = 20110104
 
 [materialize]
 predict_batch_size = 20
@@ -56,9 +67,9 @@ write_model_info = true
 write_window_summary = true
 
 [model]
-name = "dfq_factor_vae_pro"
-class = "yq_ml_alpha.models.factor_vae_pro_model.FactorVAEProAlphaModel"
-artifact_dir = "data/model_workspace/mdl_000042/rolling60m_5d_vwap10d/artifacts"
+name = "dfq_factor_vae"
+class = "yq_ml_alpha.models.factor_vae_model.FactorVAEAlphaModel"
+artifact_dir = "data/model_workspace/factor_vae_daily/artifacts"
 
 [model.params]
 sequence_length = 30
@@ -76,8 +87,6 @@ gradient_checkpointing = true
 lr = 0.0003
 weight_decay = 0.0
 kl_weight = 1.0
-feature_reconstruction_weight = 1.0
-prior_alignment_weight = 1.0
 min_delta = 0.00000001
 min_std = 0.000001
 seed = 42

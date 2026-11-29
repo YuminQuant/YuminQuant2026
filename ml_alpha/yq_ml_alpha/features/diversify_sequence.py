@@ -92,8 +92,8 @@ class DiversifyHistory(DailyTensorSequence):
 
 
 class DiversifySequenceProvider(DailySequenceProvider):
-    def __init__(self, config):
-        super().__init__(DiversifyHistory(config))
+    def __init__(self, config, *, history=None):
+        super().__init__(history if history is not None else DiversifyHistory(config))
 
     def dataset_identity(self):
         return {"diversify_inputs": "daily_adjusted_price_volume_v1", "daily_columns": DAILY_COLUMNS,

@@ -180,6 +180,9 @@ def _rank_target(rows, label):
 
 
 class HISTAlphaModel(TorchAlphaModel):
+    prediction_replay_safe = True
+    prediction_inputs_readonly = True
+
     def __init__(self):
         super().__init__()
         self.feature_columns = []
@@ -196,6 +199,14 @@ class HISTAlphaModel(TorchAlphaModel):
                 or source.length != self.params["sequence_length"]):
             raise ValueError("HIST requires matching daily factor sequence columns and length")
         return source
+
+    def _concept_source(self, source):
+        # The raw-panel provider resolves paths against the current deployment.
+        concepts = getattr(source, "concepts", None)
+        if concepts is not None:
+            return concepts
+        return HistConcepts(_project_path(self.params["concept_root"]),
+                            _project_path(self.params["basic_root"]))
 
     def _score(self, date, rows, source, device):
         torch, _ = _torch_modules()
@@ -240,8 +251,7 @@ class HISTAlphaModel(TorchAlphaModel):
             raise ValueError("HIST requires nonempty separate train and validation data")
         if train.frame.trade_date.max() >= valid.frame.trade_date.min():
             raise ValueError("HIST train/validation dates must be chronological and disjoint")
-        self.concepts = HistConcepts(_project_path(self.params["concept_root"]),
-                                     _project_path(self.params["basic_root"]))
+        self.concepts = self._concept_source(source)
         self.concepts.identity()
         _set_seed(torch, self.params["seed"])
         device = _device(torch, self.params["device"])
@@ -321,17 +331,20 @@ class HISTAlphaModel(TorchAlphaModel):
         source = self._source(bundle)
         device = _device(torch, self.params["device"])
         self.model.to(device).eval()
-        self.concepts = HistConcepts(_project_path(self.params["concept_root"]),
-                                     _project_path(self.params["basic_root"]))
+        self.concepts = self._concept_source(source)
         frame = bundle.frame.reset_index(drop=True)
         result = np.empty(len(frame), dtype=np.float32)
-        with torch.no_grad():
-            for date, rows in frame.groupby("trade_date", sort=True):
-                scores = self._score(int(date), rows, source, device).cpu().numpy()
-                if not np.isfinite(scores).all():
-                    raise ValueError(f"nonfinite HIST predictions on {date}")
-                result[rows.index.to_numpy()] = scores
-        return pd.Series(result, index=bundle.frame.index)
+        try:
+            with torch.no_grad():
+                for date, rows in frame.groupby("trade_date", sort=True):
+                    scores = self._score(int(date), rows, source, device).cpu().numpy()
+                    if not np.isfinite(scores).all():
+                        raise ValueError(f"nonfinite HIST predictions on {date}")
+                    result[rows.index.to_numpy()] = scores
+            return pd.Series(result, index=bundle.frame.index)
+        finally:
+            if not getattr(self, "_prediction_active", False):
+                self.model.to("cpu")
 
     def save(self, path):
         torch, _ = _torch_modules()

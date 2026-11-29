@@ -51,6 +51,6 @@ class AnalystFactorFrameProvider(FactorSequenceProvider):
     def load(self, trade_date):
         self.coverage.identity()
         require_date = getattr(self.sequence.provider, "require_date", None)
-        if callable(require_date):
+        if callable(require_date) and trade_date < self.sequence.first_date:
             require_date(trade_date)
         return super().load(trade_date)

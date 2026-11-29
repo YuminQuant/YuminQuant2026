@@ -219,6 +219,79 @@ fn bar_table(date: i32, stocks: &BTreeMap<String, Vec<AmountBar>>) -> Result<Tab
     Table::new(output)
 }
 
+fn read_bars(path: &Path, date: i32) -> Result<BTreeMap<String, Vec<AmountBar>>> {
+    let columns = [
+        "trade_date",
+        "ts_code",
+        "bar_count",
+        "bar_index",
+        "end_minute_index",
+        "definition_version",
+    ]
+    .into_iter()
+    .chain(FIELDS)
+    .map(str::to_owned)
+    .collect::<Vec<_>>();
+    let table = read_parquet(path, Some(&columns))?;
+    let dates = table.required_i32_date_cast("trade_date")?;
+    let codes = table.required_utf8("ts_code")?;
+    let counts = table.required_i32_date_cast("bar_count")?;
+    let indices = table.required_i32_date_cast("bar_index")?;
+    let ends = table.required_i32_date_cast("end_minute_index")?;
+    let versions = table.required_i32_date_cast("definition_version")?;
+    let fields = FIELDS
+        .into_iter()
+        .map(|field| table.required_f64_cast(field))
+        .collect::<Result<Vec<_>>>()?;
+    let mut stocks = BTreeMap::new();
+    for i in 0..table.len {
+        let invalid = || {
+            err(format!(
+                "invalid saved amount bar on {date}, row {i}: {}",
+                path.display()
+            ))
+        };
+        let code = codes[i]
+            .as_deref()
+            .filter(|code| !code.is_empty())
+            .ok_or_else(invalid)?;
+        let bars = stocks
+            .entry(code.to_owned())
+            .or_insert_with(|| Vec::<AmountBar>::with_capacity(BAR_COUNT));
+        let end_minute = ends[i]
+            .and_then(|minute| usize::try_from(minute).ok())
+            .filter(|&minute| {
+                minute < MINUTES && bars.last().is_none_or(|last| last.end_minute < minute)
+            })
+            .ok_or_else(invalid)?;
+        if dates[i] != Some(date)
+            || versions[i] != Some(BAR_VERSION)
+            || counts[i] != Some(BAR_COUNT as i32)
+            || indices[i] != Some(bars.len() as i32)
+            || bars.len() >= BAR_COUNT
+        {
+            return Err(invalid());
+        }
+        let values: Point = std::array::from_fn(|axis| fields[axis][i].unwrap_or(f64::NAN));
+        if values[..4].iter().any(|x| !x.is_finite() || *x <= 0.0)
+            || values[4..].iter().any(|x| !x.is_finite() || *x < 0.0)
+        {
+            return Err(invalid());
+        }
+        bars.push(AmountBar { end_minute, values });
+    }
+    if stocks
+        .values()
+        .any(|bars| bars.len() != BAR_COUNT || bars[BAR_COUNT - 1].end_minute != MINUTES - 1)
+    {
+        return Err(err(format!(
+            "incomplete saved amount bar sessions: {}",
+            path.display()
+        )));
+    }
+    Ok(stocks)
+}
+
 #[derive(Clone, Default)]
 struct Moments {
     n: usize,
@@ -477,15 +550,16 @@ pub fn derive(config: &EngineConfig, request: &AmountBarRequest) -> Result<()> {
     let dates = calendar.open_dates_between(start, request.end_date);
     let history_offset = calendar.open_dates_between(i32::MIN, start - 1).len();
     let pending = read_filtered_inputs(root, &dates, |&date| {
-        let bar = date >= first
-            && (request.overwrite || !daily_path(root, BAR_ROOT, date).storage_exists());
+        let bars_exist = (date < first || !request.overwrite)
+            && daily_path(root, BAR_ROOT, date).storage_exists();
+        let bar = date >= first && (request.overwrite || !bars_exist);
         let feature = date >= first
             && !request.bars_only
             && (request.overwrite || !daily_path(root, FEATURE_ROOT, date).storage_exists());
-        Ok((bar, feature))
+        Ok((bar, feature, bars_exist))
     })?;
     let mut needed = vec![false; dates.len()];
-    for (i, &(_, feature)) in pending.iter().enumerate() {
+    for (i, &(_, feature, _)) in pending.iter().enumerate() {
         if feature {
             if i + 1 < HISTORY {
                 return Err(err(format!(
@@ -511,7 +585,10 @@ pub fn derive(config: &EngineConfig, request: &AmountBarRequest) -> Result<()> {
             batch,
             |&i| {
                 let date = dates[i];
-                let raw = if pending[i].0 || needed[i] {
+                let (write_bars, _, bars_exist) = pending[i];
+                let raw = if needed[i] && bars_exist && !write_bars {
+                    read_bars(&daily_path(root, BAR_ROOT, date), date)?
+                } else if write_bars || needed[i] {
                     read_minutes(&catalog, date)?
                 } else {
                     BTreeMap::new()
@@ -525,7 +602,7 @@ pub fn derive(config: &EngineConfig, request: &AmountBarRequest) -> Result<()> {
             },
             |(i, raw, adj)| {
                 let date = dates[i];
-                let (write_bars, write_features) = pending[i];
+                let (write_bars, write_features, _) = pending[i];
                 let session = history_offset + i;
                 if !request.bars_only {
                     let daily = pool.install(|| {

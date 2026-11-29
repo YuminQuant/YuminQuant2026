@@ -92,9 +92,16 @@ class AdjustedCloseHistory(DailyTensorSequence):
         days = self.window_dates(date)
         if len(days) != self.length:
             raise ValueError(f'Mamba risk graph lacks adjusted price warm-up on {date}')
-        result = np.empty((len(symbols), len(days)), dtype=np.float32)
-        for index, (_, frame) in enumerate(self._days(days)):
-            result[:, index] = frame.close.reindex(symbols).to_numpy(dtype=np.float32)
+        for _ in self._days(days):
+            pass
+        ids = np.fromiter((self._symbol_ids.get(code, -1) for code in symbols), dtype=np.intp, count=len(symbols))
+        result = np.full((len(symbols), len(days)), np.nan, dtype=np.float32)
+        for index, day in enumerate(days):
+            rows = self._daily_rows[day]
+            requested = np.flatnonzero((ids >= 0) & (ids < len(rows)))
+            positions = rows[ids[requested]]
+            valid = positions >= 0
+            result[requested[valid], index] = self._arrays[day][positions[valid], 0]
         return result
 
 

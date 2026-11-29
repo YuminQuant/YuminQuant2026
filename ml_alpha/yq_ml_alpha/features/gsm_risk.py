@@ -2,6 +2,7 @@
 import numpy as np
 import pandas as pd
 
+from yq_ml_alpha.data.daily_tensor_sequence import shared_prediction_day
 from yq_ml_alpha.data.stores import read_keyed_daily
 from yq_ml_alpha.features.daily_sequence import DailySequenceProvider
 from yq_ml_alpha.features.gsm_alpha import DEFINITION_VERSION, GsmHistory
@@ -20,10 +21,14 @@ class GsmRiskHistory(GsmHistory):
         self.barra_root = config.data_root / 'barra' / 'stock' / 'daily' / 'CNE6'
 
     def _load_day(self, date):
+        key = ('gsm_risk_section', self.market_key, self.barra_root, tuple(self.risk_columns), date)
+        return shared_prediction_day(key, lambda: self._load_risk_section(date))
+
+    def _load_risk_section(self, date):
+        gsm = super()._load_day(date)
+        if gsm.empty:
+            return gsm.reindex(columns=self.columns).astype(np.float32)
         with transient_parquet_tables():
-            gsm = super()._load_day(date)
-            if gsm.empty:
-                return gsm.reindex(columns=self.columns).astype(np.float32)
             barra = read_keyed_daily(self.barra_root, date, self.risk_columns).set_index('ts_code')
         risk = barra.reindex(gsm.index)[self.risk_columns].to_numpy(dtype=np.float64, na_value=np.nan)
         values = np.empty((len(gsm), len(self.columns)), dtype=np.float32)

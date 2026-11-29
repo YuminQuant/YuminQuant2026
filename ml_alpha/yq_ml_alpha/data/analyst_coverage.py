@@ -1,4 +1,4 @@
-"""Quarterly analyst/stock memberships and chunked binary attention masks."""
+"""Quarterly analyst/stock memberships and binary attention graphs."""
 from __future__ import annotations
 
 from bisect import bisect_right
@@ -11,6 +11,7 @@ import pandas as pd
 
 from yq_ml_alpha.data.stores import daily_path
 from yq_ml_alpha.output import artifact_io as data_io
+from yq_ml_alpha.output.parquet_reader import transient_parquet_tables
 
 
 VERSION = "analyst_coverage_v1"
@@ -31,9 +32,8 @@ class AnalystCoverage:
         self.manifest = None
         self.dates = []
         self.snapshot_dates = []
+        self._snapshots = {}
         self._cached_snapshot = None
-        self._cached_memberships = None
-        self._cached_symbols = None
         self._neighbor_groups = None
         self._neighbor_count = None
         self._neighbor_cache = {}
@@ -64,8 +64,6 @@ class AnalystCoverage:
         self.snapshot_dates = [left for left, right in zip(dates, dates[1:])
                                if _quarter(left) != _quarter(right)]
         self._cached_snapshot = None
-        self._cached_memberships = None
-        self._cached_symbols = None
         self._neighbor_groups = None
         self._neighbor_count = None
         self._neighbor_cache.clear()
@@ -79,17 +77,19 @@ class AnalystCoverage:
             raise ValueError(f"no completed quarterly analyst snapshot before {date}; extend calendar history")
         return self.snapshot_dates[index]
 
-    def _memberships(self, date):
-        self.identity()
+    def _snapshot(self, date):
         snapshot = self.snapshot_date(date)
-        if self._cached_snapshot != snapshot:
+        if snapshot not in self._snapshots:
+            self.identity()
             path = daily_path(self.root, snapshot)
-            if not data_io.exists(path):
+            try:
+                with transient_parquet_tables():
+                    frame = data_io.read_parquet(path, columns=["trade_date", "relation", "group_id", "ts_code"])
+            except FileNotFoundError as error:
                 raise FileNotFoundError(
                     f"missing analyst coverage snapshot {snapshot} for {date}: {path}; "
                     "run derive-analyst-coverage including the preceding quarter"
-                )
-            frame = data_io.read_parquet(path, columns=["trade_date", "relation", "group_id", "ts_code"])
+                ) from error
             if (frame.isna().any().any() or not frame.trade_date.eq(snapshot).all()
                     or not frame.relation.eq("analyst").all()
                     or frame.duplicated(["group_id", "ts_code"]).any()):
@@ -97,27 +97,16 @@ class AnalystCoverage:
             for column in ("group_id", "ts_code"):
                 if not frame[column].map(lambda value: isinstance(value, str) and bool(value.strip())).all():
                     raise ValueError(f"invalid analyst coverage {column}: {path}")
-            self._cached_snapshot = snapshot
-            self._cached_memberships = frame
-            self._cached_symbols = frozenset(frame.ts_code)
-            self._neighbor_groups = None
-            self._neighbor_count = None
-            self._neighbor_cache.clear()
-        return self._cached_memberships
+            self._snapshots[snapshot] = CoverageSnapshot(frame)
+        return snapshot, self._snapshots[snapshot]
 
     def covered_symbols(self, date):
-        self._memberships(date)
-        return set(self._cached_symbols)
+        return self._snapshot(date)[1].symbols
 
     def graph(self, date, symbols):
-        frame = self._memberships(date)
-        symbols = list(symbols)
-        if len(set(symbols)) != len(symbols):
-            raise ValueError("duplicate analyst coverage graph nodes")
-        missing = set(symbols).difference(self._cached_symbols)
-        if missing:
-            raise ValueError(f"analyst graph contains uncovered stocks on {date}: {sorted(missing)[:5]}")
-        return BinaryCoverageGraph(frame, symbols)
+        _, snapshot = self._snapshot(date)
+        graph = snapshot.graph()
+        return graph, graph.rows(symbols)
 
     def top_neighbors(self, date, symbols, top_k=3):
         """Rank the full snapshot by shared analyst count, excluding self.
@@ -129,10 +118,15 @@ class AnalystCoverage:
         if isinstance(top_k, bool) or int(top_k) != top_k or top_k < 1:
             raise ValueError("top_k must be a positive integer")
         top_k = int(top_k)
-        frame = self._memberships(date)
+        snapshot_date, snapshot = self._snapshot(date)
+        if self._cached_snapshot != snapshot_date:
+            self._cached_snapshot = snapshot_date
+            self._neighbor_groups = None
+            self._neighbor_count = None
+            self._neighbor_cache.clear()
         if self._neighbor_groups is None:
             groups = {}
-            for _, rows in frame.groupby("group_id", sort=False):
+            for _, rows in snapshot.memberships.groupby("group_id", sort=False):
                 members = tuple(rows.ts_code)
                 for stock in members:
                     groups.setdefault(stock, []).append(members)
@@ -142,7 +136,7 @@ class AnalystCoverage:
             self._neighbor_cache.clear()
         result = {}
         for stock in symbols:
-            if stock not in self._cached_symbols:
+            if stock not in snapshot.symbols:
                 result[stock] = []
                 continue
             if stock not in self._neighbor_cache:
@@ -156,34 +150,35 @@ class AnalystCoverage:
         return result
 
 
+class CoverageSnapshot:
+    def __init__(self, memberships):
+        self.memberships = memberships
+        self.symbols = frozenset(memberships.ts_code)
+        self._graph = None
+
+    def graph(self):
+        if self._graph is None:
+            self._graph = BinaryCoverageGraph(self.memberships, sorted(self.symbols))
+        return self._graph
+
+
 class BinaryCoverageGraph:
-    """Union shared-analyst neighbors without storing stock-pair edges."""
+    """Quarterly binary stock adjacency, restricted to eligible nodes at use time."""
 
     def __init__(self, memberships, symbols):
-        self.symbols = list(symbols)
-        self.node_count = len(self.symbols)
-        if len(set(self.symbols)) != self.node_count:
-            raise ValueError("duplicate analyst coverage graph nodes")
-        positions = {symbol: index for index, symbol in enumerate(self.symbols)}
-        selected = memberships.loc[memberships.ts_code.isin(positions)]
-        members_by_group = []
-        groups_by_node = [[] for _ in self.symbols]
-        for _, rows in selected.groupby("group_id", sort=True):
-            members = rows.ts_code.map(positions).to_numpy(dtype="int64")
-            group = len(members_by_group)
-            members_by_group.append(members)
-            for node in members:
-                groups_by_node[node].append(group)
-        self._members_by_group = tuple(members_by_group)
-        self._groups_by_node = tuple(tuple(groups) for groups in groups_by_node)
+        self.symbols = pd.Index(symbols)
+        self.adjacency = np.eye(len(symbols), dtype=np.bool_)
+        # Map the membership rows once, including the same stock in different groups.
+        nodes = self.symbols.get_indexer(memberships.ts_code)
+        for members in memberships.groupby("group_id", sort=False).indices.values():
+            rows = nodes[members]
+            self.adjacency[np.ix_(rows, rows)] = True
 
-    def mask(self, start, stop):
-        if not 0 <= start <= stop <= self.node_count:
-            raise ValueError("invalid analyst attention query range")
-        mask = np.zeros((stop - start, self.node_count), dtype=np.bool_)
-        for row, node in enumerate(range(start, stop)):
-            for group in self._groups_by_node[node]:
-                mask[row, self._members_by_group[group]] = True
-            # Covered nodes remain valid even if all their other stocks were filtered.
-            mask[row, node] = True
-        return mask
+    def rows(self, symbols):
+        index = pd.Index(symbols)
+        if not index.is_unique:
+            raise ValueError("duplicate analyst coverage graph nodes")
+        rows = self.symbols.get_indexer(index)
+        if (rows < 0).any():
+            raise ValueError(f"analyst graph contains uncovered stocks: {index[rows < 0][:5].tolist()}")
+        return rows

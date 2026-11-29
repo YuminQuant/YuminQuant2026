@@ -1,14 +1,51 @@
 """Read-only daily tensor sequences; no temporary files or disk cache."""
 from yq_ml_alpha.output import artifact_io as data_io
 from collections import OrderedDict
+from concurrent.futures import Future
 from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from pathlib import Path
+from threading import Lock
 
 import numpy as np
 import pandas as pd
 
 from yq_ml_alpha.data.stores import daily_path
 from yq_ml_alpha.output.parquet_reader import transient_parquet_tables
+
+
+_prediction_days = ContextVar('shared_prediction_days', default=None)
+
+
+@contextmanager
+def prediction_day_scope():
+    """Share immutable daily inputs until the current joint prediction batch ends."""
+    token = _prediction_days.set((Lock(), {}))
+    try:
+        yield
+    finally:
+        _prediction_days.reset(token)
+
+
+def shared_prediction_day(key, load):
+    scope = _prediction_days.get()
+    if scope is None:
+        return load()
+    lock, values = scope
+    with lock:
+        cached = values.get(key)
+        owner = cached is None
+        if owner:
+            cached = values[key] = Future()
+    if not owner:
+        return cached.result()
+    try:
+        value = load()
+    except BaseException as error:
+        cached.set_exception(error)
+        raise
+    cached.set_result(value)
+    return value
 
 
 class DailyTensorSequence:

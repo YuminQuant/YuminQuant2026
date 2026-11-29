@@ -60,12 +60,17 @@ class DatasetBundle:
     information_cutoff: int | None = None
     supervision_lookahead_days: int = 0
     training_start_date: int | None = None
+    release_tensor_source: bool = False
 
     def close(self) -> None:
         if self.storage is not None:
             self.storage.close()
             self.storage = None
             self.tensors = None
+        if self.release_tensor_source:
+            self.tensor_source.close()
+            self.tensor_source = None
+            self.release_tensor_source = False
 
 
 class DatasetBuilder:
@@ -267,8 +272,9 @@ class DatasetBuilder:
                 f"total_rows={len(output)} elapsed_s={perf_counter() - started:.2f}",
                 flush=True,
             )
-        return DatasetBundle(output, self.feature_provider.feature_columns, self.config.label.id,
-                             tensor_source=self.feature_provider.sequence if lazy_tensor else None)
+        source = self.feature_provider.sequence if lazy_tensor else None
+        return DatasetBundle(output, self.feature_provider.feature_columns, self.config.label.id, tensor_source=source,
+                             release_tensor_source=not include_label and getattr(source, 'prediction_day_only', False))
 
     @parquet_input_snapshot()
     def load_sequence(

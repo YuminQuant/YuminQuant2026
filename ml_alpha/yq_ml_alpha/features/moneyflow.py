@@ -2,7 +2,7 @@
 import numpy as np
 import pandas as pd
 
-from yq_ml_alpha.data.daily_tensor_sequence import DailyTensorSequence
+from yq_ml_alpha.data.daily_tensor_sequence import DailyTensorSequence, shared_prediction_day
 from yq_ml_alpha.data.stores import read_keyed_daily
 from yq_ml_alpha.output.parquet_reader import transient_parquet_tables
 
@@ -26,6 +26,9 @@ class MoneyFlowHistory(DailyTensorSequence):
         super().__init__(root, FLOW_COLUMNS, (len(FLOW_COLUMNS),), length=length)
 
     def _load_day(self, date):
+        return shared_prediction_day(('moneyflow', self.root, date), lambda: self._read_day(date))
+
+    def _read_day(self, date):
         with transient_parquet_tables():
             frame = read_keyed_daily(self.root, date, FLOW_FIELDS).set_index('ts_code')
         amounts = frame[FLOW_FIELDS].to_numpy(dtype=np.float64, na_value=np.nan)

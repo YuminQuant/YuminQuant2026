@@ -33,6 +33,8 @@ def _matrix(column, path):
 
 
 class AmountBarHistory(DailyTensorSequence):
+    prediction_day_only = True
+
     def __init__(self, config):
         super().__init__(config.features.root, COLUMNS, (len(COLUMNS),), length=1)
         self.filters = TradeFilters(config.filters, config.data_root)

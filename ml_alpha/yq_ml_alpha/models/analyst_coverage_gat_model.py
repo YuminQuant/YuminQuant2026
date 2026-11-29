@@ -70,35 +70,31 @@ def build_analyst_gat(nn, input_size, params):
             nn.init.xavier_uniform_(self.attention_source.view(1, -1))
             nn.init.xavier_uniform_(self.attention_target.view(1, -1))
 
-        def _messages(self, encoded, start, graph):
+        def _messages(self, encoded, source, target, start, adjacency, nodes):
             stop = min(start + params["graph_chunk_size"], len(encoded))
-            source = encoded[start:stop] @ self.attention_source
-            target = encoded @ self.attention_target
-            logits = functional.leaky_relu(source[:, None] + target[None, :], params["negative_slope"])
-            # Rebuild this block on backward as well: no retained N x N mask.
-            mask = graph.mask(start, stop)
-            if mask.shape != (stop - start, len(encoded)):
-                raise ValueError("analyst coverage graph block shape differs from model nodes")
-            mask = torch.from_numpy(mask).to(encoded.device)
+            logits = functional.leaky_relu(source[start:stop, None] + target[None, :], params["negative_slope"])
+            mask = adjacency[nodes[start:stop, None], nodes[None, :]]
             attention = torch.softmax(logits.masked_fill(~mask, -torch.inf), dim=1)
             return attention @ encoded
 
-        def forward(self, host_values, graph, device):
-            if host_values.ndim != 2 or host_values.shape[1] != input_size or len(host_values) != graph.node_count:
+        def forward(self, host_values, adjacency, nodes):
+            if host_values.ndim != 2 or host_values.shape[1] != input_size or len(host_values) != len(nodes):
                 raise ValueError("analyst GAT expects a complete [stocks, factors] snapshot matching graph nodes")
             projections, skips = [], []
             for start in range(0, len(host_values), params["batch_size"]):
-                values = host_values[start:start + params["batch_size"]].to(device)
+                values = host_values[start:start + params["batch_size"]].to(adjacency.device)
                 projections.append(self.projection(values))
                 skips.append(self.skip(values))
             encoded, residual = torch.cat(projections), torch.cat(skips)
+            source = encoded @ self.attention_source
+            target = encoded @ self.attention_target
             messages = []
             for start in range(0, len(encoded), params["graph_chunk_size"]):
-                # The explicit start argument avoids late-bound loop closures.
                 if self.training and params["gradient_checkpointing"]:
-                    messages.append(checkpoint(self._messages, encoded, start, graph))
+                    messages.append(checkpoint(self._messages, encoded, source, target, start, adjacency, nodes,
+                                               use_reentrant=True))
                 else:
-                    messages.append(self._messages(encoded, start, graph))
+                    messages.append(self._messages(encoded, source, target, start, adjacency, nodes))
             hidden = residual + functional.leaky_relu(torch.cat(messages), params["negative_slope"])
             return self.head(hidden).squeeze(-1)
 
@@ -108,6 +104,30 @@ def build_analyst_gat(nn, input_size, params):
 def _target(rows, label):
     raw = pd.to_numeric(rows[label], errors="coerce").replace([np.inf, -np.inf], np.nan)
     return _zscore_series(raw).to_numpy(dtype="float32")
+
+
+class _DailyGraphInputs:
+    def __init__(self, torch, device):
+        self.torch = torch
+        self.device = device
+        self.sections = {}
+        self.quarter = None
+        self.adjacency = None
+
+    def get(self, date, rows, source):
+        if date not in self.sections:
+            symbols = rows.ts_code.tolist()
+            expected = source.symbols(date)
+            if len(symbols) != len(set(symbols)) or len(symbols) != len(expected) or set(symbols) != set(expected):
+                raise ValueError(f"analyst GAT requires the complete eligible covered-stock cross-section on {date}")
+            graph, nodes = source.coverage.graph(date, symbols)
+            values = np.ascontiguousarray(source.get(date, symbols)[:, 0])
+            self.sections[date] = graph, self.torch.from_numpy(nodes), self.torch.from_numpy(values)
+        graph, nodes, values = self.sections[date]
+        if self.quarter is not graph:
+            self.quarter = graph
+            self.adjacency = self.torch.from_numpy(graph.adjacency).to(self.device)
+        return values, self.adjacency, nodes.to(self.device)
 
 
 class AnalystCoverageGATAlphaModel(TorchAlphaModel):
@@ -132,34 +152,28 @@ class AnalystCoverageGATAlphaModel(TorchAlphaModel):
             raise ValueError("analyst GAT requires matching single-date covered-stock factor snapshots")
         return source
 
-    def _forward_date(self, date, rows, source, device):
+    def _evaluate(self, groups, source, inputs):
         torch, _ = _torch_modules()
-        symbols = rows.ts_code.tolist()
-        expected = source.symbols(int(date))
-        if len(symbols) != len(set(symbols)) or len(symbols) != len(expected) or set(symbols) != set(expected):
-            raise ValueError(f"analyst GAT requires the complete eligible covered-stock cross-section on {date}")
-        graph = source.coverage.graph(int(date), symbols)
-        host_values = torch.from_numpy(np.ascontiguousarray(source.get(int(date), symbols)[:, 0]))
-        return self.model(host_values, graph, device)
-
-    def _evaluate(self, bundle, context, device):
-        torch, _ = _torch_modules()
-        source = self._source(bundle)
         self.model.eval()
         losses = []
         with torch.no_grad():
-            for date, rows in bundle.frame.groupby("trade_date", sort=True):
-                y = _target(rows, context.label_column)
-                keep = np.isfinite(y)
-                if keep.sum() < 2 or y[keep].std() <= 1e-8:
-                    continue
-                prediction = self._forward_date(date, rows, source, device).cpu().numpy()
+            for date, rows, y, keep in groups:
+                prediction = self.model(*inputs.get(date, rows, source)).cpu().numpy()
                 if not np.isfinite(prediction).all():
                     raise ValueError(f"nonfinite analyst GAT validation score on {date}")
                 losses.append(float(np.mean((prediction[keep] - y[keep]) ** 2)))
         if not losses:
             raise ValueError("analyst GAT validation has no usable labeled cross-sections")
         return float(np.mean(losses))
+
+    def _labeled_dates(self, bundle, label):
+        groups = []
+        for date, rows in bundle.frame.groupby("trade_date", sort=True):
+            y = _target(rows, label)
+            keep = np.isfinite(y)
+            if keep.sum() >= 2 and y[keep].std() > 1e-8:
+                groups.append((int(date), rows, y, keep))
+        return groups
 
     def fit_bundle(self, train, valid, context):
         if context.model_search:
@@ -170,19 +184,15 @@ class AnalystCoverageGATAlphaModel(TorchAlphaModel):
         self.feature_columns = list(context.feature_columns)
         self.input_dim = len(self.feature_columns)
         source = self._source(train)
-        self._source(valid)
+        valid_source = self._source(valid)
         if not self.input_dim or train.frame.empty or valid.frame.empty:
             raise ValueError("analyst GAT needs factors and nonempty train/validation partitions")
         if train.label_column != context.label_column or valid.label_column != context.label_column:
             raise ValueError("analyst GAT label columns must match context")
         if train.frame.trade_date.max() >= valid.frame.trade_date.min():
             raise ValueError("analyst GAT validation dates must follow all training dates")
-        groups = []
-        for date, rows in train.frame.groupby("trade_date", sort=True):
-            y = _target(rows, context.label_column)
-            keep = np.isfinite(y)
-            if keep.sum() >= 2 and y[keep].std() > 1e-8:
-                groups.append((int(date), rows, y, keep))
+        groups = self._labeled_dates(train, context.label_column)
+        valid_groups = self._labeled_dates(valid, context.label_column)
         if not groups:
             raise ValueError("analyst GAT training has no usable labeled cross-sections")
         quarter_groups = {}
@@ -192,6 +202,7 @@ class AnalystCoverageGATAlphaModel(TorchAlphaModel):
         torch, nn = _torch_modules()
         _set_seed(torch, self.params["seed"])
         device = _device(torch, self.params["device"])
+        inputs = _DailyGraphInputs(torch, device)
         self.model = build_analyst_gat(nn, self.input_dim, self.params).to(device)
         optimizer = torch.optim.Adam(self.model.parameters(), lr=self.params["lr"],
                                      weight_decay=self.params["weight_decay"])
@@ -201,6 +212,8 @@ class AnalystCoverageGATAlphaModel(TorchAlphaModel):
         self.loss_history = []
         try:
             for epoch in range(1, self.params["epochs"] + 1):
+                epoch_started = perf_counter()
+                input_seconds = 0.0
                 self.model.train()
                 losses = []
                 # Reuse each quarterly membership snapshot across adjacent dates.
@@ -209,7 +222,10 @@ class AnalystCoverageGATAlphaModel(TorchAlphaModel):
                 for index in order:
                     date, rows, y, keep = groups[index]
                     optimizer.zero_grad(set_to_none=True)
-                    prediction = self._forward_date(date, rows, source, device)
+                    fetching = perf_counter()
+                    args = inputs.get(date, rows, source)
+                    input_seconds += perf_counter() - fetching
+                    prediction = self.model(*args)
                     if not bool(torch.isfinite(prediction).all().item()):
                         raise ValueError(f"nonfinite analyst GAT training score on {date}")
                     mask = torch.from_numpy(keep).to(device)
@@ -224,7 +240,10 @@ class AnalystCoverageGATAlphaModel(TorchAlphaModel):
                     optimizer.step()
                     losses.append(loss.item())
                     del prediction, target, mask, loss
-                valid_loss = self._evaluate(valid, context, device)
+                training_seconds = perf_counter() - epoch_started - input_seconds
+                validating = perf_counter()
+                valid_loss = self._evaluate(valid_groups, valid_source, inputs)
+                validation_seconds = perf_counter() - validating
                 improved = valid_loss < best_loss - self.params["min_delta"]
                 if improved:
                     best_loss, best_state, best_epoch, stale = valid_loss, _cpu_state_dict(self.model), epoch, 0
@@ -232,11 +251,15 @@ class AnalystCoverageGATAlphaModel(TorchAlphaModel):
                     stale += 1
                 row = dict(window_id=context.artifact_dir.name, epoch=epoch, train_loss=float(np.mean(losses)),
                            valid_loss=valid_loss, best_loss=best_loss, is_best=improved, stale_epochs=stale,
+                           input_seconds=input_seconds, training_seconds=training_seconds,
+                           validation_seconds=validation_seconds,
                            elapsed_seconds=perf_counter() - started)
                 self.loss_history.append(row)
                 if diagnostics["print_epoch"]:
                     print(f"analyst-gat window={context.artifact_dir.name} epoch={epoch} "
                           f"mse={row['train_loss']:.6g} valid_mse={valid_loss:.6g} "
+                          f"input_s={input_seconds:.2f} train_s={training_seconds:.2f} "
+                          f"valid_s={validation_seconds:.2f} "
                           f"stale={stale}/{self.params['patience']}", flush=True)
                 if stale >= self.params["patience"]:
                     break
@@ -266,12 +289,13 @@ class AnalystCoverageGATAlphaModel(TorchAlphaModel):
         torch, _ = _torch_modules()
         device = _device(torch, self.params["device"])
         self.model.to(device).eval()
+        inputs = _DailyGraphInputs(torch, device)
         frame = bundle.frame.reset_index(drop=True)
         scores = np.empty(len(frame), dtype="float32")
         try:
             with torch.no_grad():
                 for date, rows in frame.groupby("trade_date", sort=True):
-                    prediction = self._forward_date(date, rows, source, device).cpu().numpy()
+                    prediction = self.model(*inputs.get(int(date), rows, source)).cpu().numpy()
                     if not np.isfinite(prediction).all():
                         raise ValueError(f"nonfinite analyst GAT prediction on {date}")
                     scores[rows.index.to_numpy()] = prediction

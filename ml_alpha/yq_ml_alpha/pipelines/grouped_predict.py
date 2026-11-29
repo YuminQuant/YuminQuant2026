@@ -15,6 +15,7 @@ import pandas as pd
 from yq_ml_alpha.calendar import TradingCalendar
 from yq_ml_alpha.data.dataset import DatasetBuilder
 from yq_ml_alpha.data.column_catalog import column_discovery_scope
+from yq_ml_alpha.data.daily_tensor_sequence import prediction_day_scope
 from yq_ml_alpha.output import artifact_io
 from yq_ml_alpha.output.artifacts import validate_manifest, window_artifact_path
 from yq_ml_alpha.output.factor_metadata import write_factor_metadata_many
@@ -110,8 +111,9 @@ class _Models:
 
 class _Datasets:
     """Keep reviewed read-only providers alive across prediction batches."""
-    def __init__(self, configs):
+    def __init__(self, configs, calendar):
         self.configs = configs
+        self.calendar = calendar
         self.entries = {}
 
     def get(self, index):
@@ -119,7 +121,7 @@ class _Datasets:
             config = self.configs[index]
             started = perf_counter()
             print(f"grouped-predict dataset=start model={config.output.id}", flush=True)
-            self.entries[index] = DatasetBuilder(config)
+            self.entries[index] = DatasetBuilder(config, calendar=self.calendar)
             print(f"grouped-predict dataset=ready model={config.output.id} "
                   f"columns={len(self.entries[index].feature_provider.feature_columns)} "
                   f"elapsed_s={perf_counter() - started:.2f}", flush=True)
@@ -215,7 +217,7 @@ def _predict_group(configs, options, target_dates):
     writer = factor_writer(first) if first.output.kind == 'factor' else signal_writer(first).writer
     writer._known_columns.update(c.output.id for c in configs)
     models = _Models(configs, options)
-    datasets = _Datasets(configs)
+    datasets = _Datasets(configs, calendar)
     written = []
     peak = 0
     shared = 0
@@ -265,7 +267,7 @@ def _predict_group(configs, options, target_dates):
             by_input = defaultdict(list)
             for unit in wave:
                 by_input[_input_key(configs[unit[0]], unit[2], unit[0])].append(unit)
-            with parquet_input_snapshot(), projected_inputs(requests):
+            with parquet_input_snapshot(), projected_inputs(requests), prediction_day_scope():
                 for compatible in by_input.values():
                     index, window, dates = compatible[0]
                     if index in prepare:

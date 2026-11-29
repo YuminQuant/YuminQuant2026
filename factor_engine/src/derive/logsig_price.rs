@@ -1,6 +1,6 @@
-//! Three price Logsig paths from the same complete, adjusted five-minute bars.
+//! Selected price and volume Logsig paths on one trading-date schedule.
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
 
@@ -10,7 +10,9 @@ use crate::config::EngineConfig;
 use crate::core::DatasetId;
 use crate::data::parquet_io::read_parquet;
 use crate::data::{DataCatalog, MarketDataLoader};
-use crate::derive::logsig::{feature_table, BAR_SIZE, LOOKBACK, ORDER};
+use crate::derive::logsig::{
+    derived_logsig_path, feature_table, load_volume_day, VolumeWindow, BAR_SIZE, LOOKBACK, ORDER,
+};
 use crate::derive::storage::{derived_stock_bar_path, write_derived_parquet};
 use crate::error::{err, Result};
 use crate::path_logsignature::PathLogSignature;
@@ -18,7 +20,32 @@ use crate::progress::ProgressBar;
 
 const SLOTS: usize = 240 / BAR_SIZE;
 const PATHS: [&str; 3] = ["logsig_c", "logsig_oc", "logsig_hl"];
+const VOLUME: usize = PATHS.len();
 type Prices = [f64; 4];
+
+#[derive(Clone, Copy)]
+pub enum LogsigVariant {
+    Close = 0,
+    OpenClose = 1,
+    HighLow = 2,
+    Volume = 3,
+    All,
+}
+
+impl std::str::FromStr for LogsigVariant {
+    type Err = Box<dyn std::error::Error + Send + Sync>;
+
+    fn from_str(value: &str) -> Result<Self> {
+        match value {
+            "all" => Ok(Self::All),
+            "v" => Ok(Self::Volume),
+            "c" => Ok(Self::Close),
+            "oc" => Ok(Self::OpenClose),
+            "hl" => Ok(Self::HighLow),
+            _ => Err(err("--variant must be one of all, v, c, oc, hl")),
+        }
+    }
+}
 
 pub struct PriceLogsigRequest {
     pub start_date: i32,
@@ -26,6 +53,17 @@ pub struct PriceLogsigRequest {
     pub date_batch_size: usize,
     pub threads: usize,
     pub overwrite: bool,
+    pub variant: LogsigVariant,
+}
+
+fn branch_path(root: &Path, date: i32, branch: usize) -> PathBuf {
+    if branch == VOLUME {
+        return derived_logsig_path(root, date);
+    }
+    root.join("derived/stock")
+        .join(PATHS[branch])
+        .join((date / 10000).to_string())
+        .join(format!("{date}.parquet"))
 }
 
 fn read_day(
@@ -132,10 +170,17 @@ struct DaySignature {
     paths: [Vec<f64>; 3],
 }
 
-fn day_signature(engine: &PathLogSignature, bars: &[Prices; SLOTS]) -> Result<DaySignature> {
+fn day_signature(
+    engine: &PathLogSignature,
+    bars: &[Prices; SLOTS],
+    active: &[bool],
+) -> Result<DaySignature> {
     let mut paths = std::array::from_fn(|_| Vec::new());
     let mut increments = Vec::with_capacity(SLOTS * 4);
     for (path, signature) in paths.iter_mut().enumerate() {
+        if !active[path] {
+            continue;
+        }
         increments.clear();
         for pair in bars.windows(2) {
             append_delta(path, pair[0], pair[1], &mut increments);
@@ -147,6 +192,20 @@ fn day_signature(engine: &PathLogSignature, bars: &[Prices; SLOTS]) -> Result<Da
         last: bars[SLOTS - 1],
         paths,
     })
+}
+
+fn required_inputs(pending: &[[bool; 4]]) -> Vec<[bool; 4]> {
+    let mut active = vec![[false; 4]; pending.len()];
+    for (index, outputs) in pending.iter().enumerate() {
+        for (branch, needed) in outputs.iter().copied().enumerate() {
+            if needed {
+                for date in &mut active[(index + 1).saturating_sub(LOOKBACK)..=index] {
+                    date[branch] = true;
+                }
+            }
+        }
+    }
+    active
 }
 
 fn window_features(
@@ -186,69 +245,121 @@ pub fn derive(config: &EngineConfig, request: &PriceLogsigRequest) -> Result<()>
     };
     let dates =
         calendar.open_dates_between(calendar.warmup_start(first, LOOKBACK - 1), request.end_date);
+    let indices = (0..dates.len()).collect::<Vec<_>>();
+    let pending = crate::data::read_ahead::read_filtered_inputs(root, &indices, |&index| {
+        let date = dates[index];
+        Ok(std::array::from_fn(|branch| {
+            date >= first
+                && (matches!(request.variant, LogsigVariant::All)
+                    || request.variant as usize == branch)
+                && (request.overwrite || !branch_path(root, date, branch).storage_exists())
+        }))
+    })?;
+    let inputs = required_inputs(&pending);
     let loader = MarketDataLoader::new(DataCatalog::new(root.clone()));
     let pool = crate::resources::thread_pool(Some(request.threads))?;
-    let engine = PathLogSignature::new(2, ORDER)?;
+    let engine = if inputs.iter().any(|active| active[..VOLUME].contains(&true)) {
+        Some(PathLogSignature::new(2, ORDER)?)
+    } else {
+        None
+    };
     let mut history = VecDeque::<BTreeMap<String, DaySignature>>::new();
+    let mut volume = VolumeWindow::default();
     let progress = ProgressBar::new("derive-logsig-price", targets.len(), true);
-    for batch in dates.chunks(request.date_batch_size) {
+    for batch in indices.chunks(request.date_batch_size) {
         crate::data::read_ahead::visit_filtered_inputs(
             root,
             batch,
-            |&date| Ok((date, read_day(root, &loader, date)?)),
-            |(date, bars)| {
+            |&index| {
+                let date = dates[index];
+                let active = inputs[index];
+                let prices = if active[..VOLUME].contains(&true) {
+                    read_day(root, &loader, date)?
+                } else {
+                    BTreeMap::new()
+                };
+                let volumes = if active[VOLUME] {
+                    load_volume_day(&loader, date)?
+                } else {
+                    None
+                };
+                Ok((index, prices, volumes))
+            },
+            |(index, bars, volumes)| {
+                let date = dates[index];
+                if inputs[index][VOLUME] && volumes.is_none() {
+                    eprintln!("derive-logsig-price variant=v missing raw minute date={date}");
+                }
+                volume.push(volumes.unwrap_or_default());
                 if history.len() == LOOKBACK {
                     history.pop_front();
                 }
-                let day = pool.install(|| {
-                    bars.into_par_iter()
-                        .map(|(code, prices)| Ok((code, day_signature(&engine, &prices)?)))
-                        .collect::<Result<BTreeMap<_, _>>>()
-                })?;
+                let day = if let Some(engine) = engine.as_ref().filter(|_| !bars.is_empty()) {
+                    pool.install(|| {
+                        bars.into_par_iter()
+                            .map(|(code, prices)| {
+                                Ok((code, day_signature(engine, &prices, &inputs[index])?))
+                            })
+                            .collect::<Result<BTreeMap<_, _>>>()
+                    })?
+                } else {
+                    BTreeMap::new()
+                };
                 history.push_back(day);
                 if date < first {
                     return Ok(());
                 }
-                if history.len() != LOOKBACK {
+                let outputs = pending[index];
+                let price_pending = outputs[..VOLUME].contains(&true);
+                if price_pending && history.len() != LOOKBACK {
                     return Err(err(format!(
                         "price Logsig needs {LOOKBACK} sessions on {date}"
                     )));
                 }
-                let codes: Vec<_> = history[0]
-                    .keys()
-                    .filter(|code| history.iter().all(|day| day.contains_key(*code)))
-                    .cloned()
-                    .collect();
-                let pending: Vec<_> = PATHS
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(branch, name)| {
-                        let path = root
-                            .join("derived/stock")
-                            .join(name)
-                            .join((date / 10000).to_string())
-                            .join(format!("{date}.parquet"));
-                        (request.overwrite || !path.storage_exists()).then_some((branch, path))
-                    })
-                    .collect();
-                for (branch, path) in pending {
-                    let rows = pool.install(|| {
-                        codes
-                            .par_iter()
-                            .map(|code| {
-                                let days = history.iter().map(|day| &day[code]).collect::<Vec<_>>();
-                                window_features(&engine, &days, branch)
-                            })
-                            .collect::<Result<Vec<_>>>()
-                    })?;
-                    let table =
-                        feature_table(date, codes.clone(), rows.into_iter().flatten().collect())?;
+                let codes: Vec<_> = if price_pending {
+                    history[0]
+                        .keys()
+                        .filter(|code| history.iter().all(|day| day.contains_key(*code)))
+                        .cloned()
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                let mut written = 0;
+                for (branch, needed) in outputs.into_iter().enumerate() {
+                    if !needed {
+                        continue;
+                    }
+                    let path = branch_path(root, date, branch);
                     let _guard = crate::artifact_io::lock(&path)?;
                     if request.overwrite || !path.storage_exists() {
+                        let table = if branch == VOLUME {
+                            volume.features(date, &pool)?
+                        } else {
+                            let engine = engine.as_ref().expect("selected price Logsig branch");
+                            let rows = pool.install(|| {
+                                codes
+                                    .par_iter()
+                                    .map(|code| {
+                                        let days = history
+                                            .iter()
+                                            .map(|day| &day[code])
+                                            .collect::<Vec<_>>();
+                                        window_features(engine, &days, branch)
+                                    })
+                                    .collect::<Result<Vec<_>>>()
+                            })?;
+                            feature_table(
+                                date,
+                                codes.clone(),
+                                rows.into_iter().flatten().collect(),
+                            )?
+                        };
                         write_derived_parquet(&path, &table)?;
+                        written += 1;
                     }
                 }
-                progress.tick(format!("date={date} rows={}", codes.len()));
+                progress.tick(format!("date={date} files_written={written}"));
                 Ok(())
             },
         )?;

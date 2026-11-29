@@ -19,7 +19,7 @@ pub const BAR_SIZE: usize = 5;
 pub const ORDER: usize = 10;
 pub const WIDTH: usize = 226;
 const SLOTS: usize = 240 / BAR_SIZE;
-type DayVolume = BTreeMap<String, Vec<f32>>;
+pub(super) type DayVolume = BTreeMap<String, Vec<f32>>;
 
 #[derive(Clone, Debug, Default)]
 pub struct DeriveLogsigReport {
@@ -90,12 +90,12 @@ fn volume_day(table: &Table) -> Result<DayVolume> {
 }
 
 #[derive(Default)]
-struct VolumeWindow {
+pub(super) struct VolumeWindow {
     days: VecDeque<DayVolume>,
 }
 
 impl VolumeWindow {
-    fn push(&mut self, day: DayVolume) {
+    pub(super) fn push(&mut self, day: DayVolume) {
         if self.days.len() == LOOKBACK {
             self.days.pop_front();
         }
@@ -119,6 +119,19 @@ impl VolumeWindow {
         }
         (codes, values)
     }
+
+    pub(super) fn features(&self, date: i32, pool: &rayon::ThreadPool) -> Result<Table> {
+        let (codes, volumes) = self.matrix();
+        let features =
+            logsig_signature_batch_in_pool(&volumes, codes.len(), LOOKBACK * SLOTS, ORDER, pool)?;
+        feature_table(date, codes, features)
+    }
+}
+
+pub(super) fn load_volume_day(loader: &MarketDataLoader, date: i32) -> Result<Option<DayVolume>> {
+    let columns = ["ts_code", "trade_time", "vol"].map(str::to_owned);
+    let mut tables = loader.load_minute_by_date(DatasetId::StockMinute1m, &columns, &[date])?;
+    tables.remove(&date).as_ref().map(volume_day).transpose()
 }
 
 pub(super) fn feature_table(date: i32, codes: Vec<String>, features: Vec<f32>) -> Result<Table> {
@@ -174,14 +187,12 @@ pub fn derive_logsig(
         request.end_date,
     );
     let loader = MarketDataLoader::new(DataCatalog::new(config.data_root.clone()));
-    let columns = ["ts_code", "trade_time", "vol"].map(str::to_owned).to_vec();
     let pool = crate::resources::thread_pool(Some(request.threads))?;
     let mut window = VolumeWindow::default();
     let progress = ProgressBar::new("derive-logsig", targets.len(), true);
     for date in dates {
-        let mut tables = loader.load_minute_by_date(DatasetId::StockMinute1m, &columns, &[date])?;
-        let day = match tables.remove(&date) {
-            Some(table) => volume_day(&table)?,
+        let day = match load_volume_day(&loader, date)? {
+            Some(day) => day,
             None => {
                 report.missing_input_dates.push(date);
                 DayVolume::new()
@@ -192,28 +203,15 @@ pub fn derive_logsig(
             continue;
         }
         let path = derived_logsig_path(&config.data_root, date);
+        let _guard = crate::artifact_io::lock(&path)?;
         if !request.overwrite && path.storage_exists() {
             report.skipped_existing_dates.push(date);
             progress.tick(format!("date={date} skipped existing"));
             continue;
         }
-        let (codes, volumes) = window.matrix();
-        let count = codes.len();
-        let features =
-            logsig_signature_batch_in_pool(&volumes, count, LOOKBACK * SLOTS, ORDER, &pool)?;
-        drop(volumes);
-        let table = feature_table(date, codes, features)?;
-        // Replace a completed date atomically; a failed write must not truncate existing data.
-        let temp = path.with_extension(format!("{}.tmp", std::process::id()));
-        let result: Result<()> = (|| {
-            write_derived_parquet(&temp, &table)?;
-            crate::artifact_io::rename(&temp, &path)?;
-            Ok(())
-        })();
-        if result.is_err() {
-            let _ = crate::artifact_io::remove_file(&temp);
-        }
-        result?;
+        let table = window.features(date, &pool)?;
+        let count = table.len;
+        write_derived_parquet(&path, &table)?;
         report.processed_dates += 1;
         report.total_rows += count;
         progress.tick(format!("date={date} rows={count}"));

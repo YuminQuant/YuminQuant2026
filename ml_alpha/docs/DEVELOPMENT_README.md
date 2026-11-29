@@ -284,7 +284,7 @@ Current `derive-logsig` specifics / 当前实现：
 - Default overwrite is true; false skips existing files without freshness checks / 默认覆盖；跳过模式不校验源数据修订。
 - After source revisions, regenerate affected windows and review `data_version` / 源数据修订后重算受影响窗口，评估模型数据版本。
 - `derived_logsig` provider reads files only, fails on missing files/columns / 模型端只读，缺文件或列报错。
-- Rust `derive-logsig` is the only production entrypoint; Python only reads its output / 统一由 Rust 生产，Python 只读产物。
+- Rust `derive-logsig` produces volume only. The unified Rust entrypoint `derive-logsig-price` defaults to all four branches and accepts `--variant v` for volume only / 统一由 Rust 生产，Python 只读产物。
 
 The Rust kernel caches fixed order-10 structures and reuses numerical buffers.
 Descending-degree in-place updates preserve arithmetic order at a fixed precision.

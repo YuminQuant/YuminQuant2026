@@ -2,9 +2,14 @@
 
 参考东北证券《强化学习与基于 RRL 的因子合成方法》第 3 章。
 
-## 三个价格因子
+## 四路 Logsig 派生
 
-`derive-logsig-price` 读取已有 5 分钟 OHLC 和日频复权因子。同一交易日的 OHLC
+`derive-logsig-price` 默认输出 `v`、`c`、`oc` 和 `hl` 四路，可用
+`--variant v|c|oc|hl` 只生产指定分支。默认跳过已存在文件，只读取待写出
+日期所需的输入和预热数据。旧 `derive-logsig` 命令仍可单独生产 `v`。
+
+`v` 沿用原始 1 分钟成交量聚合和 10 阶 Logsig 计算，写入
+`data/derived/stock/logsig_v`。三路价格从已有 5 分钟 OHLC 和日频复权因子读取。同一交易日的 OHLC
 只读一次，完整股票日要求 48 根五分钟 Bar，每根包含 5 条分钟记录。
 三个分支共用过去 20 个交易日及跨日增量。所有价格乘当日复权因子，再除以
 窗口末日最后一根 Bar 的复权收盘价。对两个坐标统一缩放，等价于在投影前按阶缩放
@@ -12,6 +17,7 @@
 
 | 因子 | 二维路径 | 派生目录 |
 | --- | --- | --- |
+| `logsig_alpha_v` | 对数成交量 lead–lag | `data/derived/stock/logsig_v` |
 | `logsig_alpha_c` | 收盘价 lead–lag，先推进 lead | `data/derived/stock/logsig_c` |
 | `logsig_alpha_oc` | 开盘价、收盘价 | `data/derived/stock/logsig_oc` |
 | `logsig_alpha_hl` | 最高价、最低价 | `data/derived/stock/logsig_hl` |
@@ -24,6 +30,7 @@
 
 ```powershell
 cargo run --release --manifest-path factor_engine/Cargo.toml -- derive-logsig-price --asset stock --start-date 20110101 --end-date 20260424 --date-batch-size 120
+cargo run --release --manifest-path factor_engine/Cargo.toml -- derive-logsig-price --asset stock --start-date 20110101 --end-date 20260424 --date-batch-size 120 --variant v
 python -B -u -m yq_ml_alpha factor-train --config ml_alpha/factors/logsig_alpha_c.toml
 python -B -u -m yq_ml_alpha factor-predict --config ml_alpha/factors/logsig_alpha_c.toml --config ml_alpha/factors/logsig_alpha_oc.toml --config ml_alpha/factors/logsig_alpha_hl.toml
 ```

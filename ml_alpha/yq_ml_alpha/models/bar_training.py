@@ -47,7 +47,7 @@ class DatewiseICBarAlphaModel(BarPanelAlphaModel):
 def fit_bar_panel(
     alpha, train_data, valid_data, context, *,
     train_tensor, valid_tensor, validation_loss, loss_name, train_loss_log_key,
-    missing_loss_error,
+    missing_loss_error, validation_forward=None, train_full_date=False, require_valid_loss=False,
 ):
     torch, nn = _torch_modules()
     alpha.params = alpha._normalize_params(context.model_params)
@@ -89,7 +89,8 @@ def fit_bar_panel(
             rows = train_groups[trade_date]
             if len(rows) < 2:
                 continue
-            for batch_rows in _date_batches(rows, int(alpha.params["batch_size"]), rng):
+            batches = (rows,) if train_full_date else _date_batches(rows, int(alpha.params["batch_size"]), rng)
+            for batch_rows in batches:
                 if len(batch_rows) < 2:
                     continue
                 x_tensor = y_tensor = loss = None
@@ -120,7 +121,10 @@ def fit_bar_panel(
             device,
             tensor=valid_tensor,
             loss_fn=validation_loss,
+            forward=validation_forward,
         )
+        if require_valid_loss and valid_loss is None:
+            raise ValueError(missing_loss_error)
         score_loss = valid_loss if valid_loss is not None else train_loss
         if score_loss is None:
             raise ValueError(missing_loss_error)
@@ -191,11 +195,13 @@ def fit_bar_panel(
 
 
 def evaluate_bar_panel(
-    torch, model, frame, groups, context, params, device, tensor: np.ndarray | None = None, *, loss_fn,
+    torch, model, frame, groups, context, params, device, tensor: np.ndarray | None = None, *, loss_fn, forward=None,
 ) -> float | None:
+    predict = model if forward is None else forward(model)
+
     def predict_rows(rows):
         x_np = _bar_tensor_batch(frame, context.feature_columns, rows, params, tensor)
-        return model(torch.from_numpy(x_np).to(device))
+        return predict(torch.from_numpy(x_np).to(device))
 
     return evaluate_date_batches(torch, model, frame, groups, context, params, predict_rows, loss_fn=loss_fn)
 

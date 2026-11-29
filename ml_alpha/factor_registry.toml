@@ -129,6 +129,16 @@ label = "future_vwap_return_10d"
 tags = ["e2e", "DFZQ", "rawbar", "restcn", "tcn", "ic_loss"]
 
 [[factors]]
+factor_id = "rawbar_tcn"
+config = "factors/rawbar_tcn.toml"
+status = "active"
+display_name = "Changjiang 64-component daily bar TCN"
+model_class = "yq_ml_alpha.models.rawbar_tcn_model.RawBarTCNAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_vwap_return_10d"
+tags = ["e2e", "CJZQ", "rawbar", "tcn", "ic_loss"]
+
+[[factors]]
 factor_id = "rawbar_transformer"
 config = "factors/rawbar_transformer.toml"
 status = "active"

@@ -50,6 +50,7 @@ def shared_prediction_day(key, load):
 
 class DailyTensorSequence:
     time_major_batch = False
+    cache_window_alignment = True
 
     def __init__(self, root, columns, shape, length=30):
         self.root = Path(root)
@@ -231,7 +232,8 @@ class DailyTensorSequence:
         dates = self.window_dates(date)
         if not dates:
             return []
-        if date not in self._window_symbols:
+        alignment = self._window_symbols.get(date)
+        if alignment is None:
             for _ in self._days(dates):
                 pass
             rows = [self._daily_rows[day] for day in dates]
@@ -245,8 +247,10 @@ class DailyTensorSequence:
             order = symbols.argsort()
             ordered_ids = ids[order]
             positions = {day: self._daily_rows[day][ordered_ids] for day in dates}
-            self._window_symbols[date] = symbols.take(order), positions
-        self._symbols, self._positions_by_day = self._window_symbols[date]
+            alignment = symbols.take(order), positions
+            if self.cache_window_alignment:
+                self._window_symbols[date] = alignment
+        self._symbols, self._positions_by_day = alignment
         return self._symbols.tolist()
 
     def get(self, date, symbols):

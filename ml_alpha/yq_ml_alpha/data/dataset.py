@@ -381,7 +381,8 @@ class DatasetBuilder:
     @contextmanager
     def _prefetch_bar_panel(self, dates, include_label, calendar):
         provider = self.feature_provider
-        if (not dates or not isinstance(provider, ResNetPanelProvider)
+        prefetch = getattr(provider, "prefetch_sessions", None)
+        if (not dates or not callable(prefetch)
                 or not data_io.remote_enabled() or dates != sorted(dates)):
             yield
             return
@@ -398,7 +399,7 @@ class DatasetBuilder:
             if len(history) == provider.lookback_sessions and history[-1] == date
             for source in history
         })
-        with provider.prefetch_sessions(source_dates):
+        with prefetch(source_dates):
             yield
 
     def _load_bar_panel(
@@ -408,7 +409,7 @@ class DatasetBuilder:
         calendar: TradingCalendar,
         preloaded_labels,
     ) -> DatasetBundle:
-        if not isinstance(self.feature_provider, (BarPanelProvider, MultiBarPanelProvider, ResNetPanelProvider)):
+        if not callable(getattr(self.feature_provider, "load_window_tensor", None)):
             raise TypeError("load_bar_panel requires a bar tensor feature provider")
         frames = []
         tensor_chunks: list[dict[str, np.ndarray]] = []

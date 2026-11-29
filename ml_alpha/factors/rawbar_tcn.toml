@@ -1,0 +1,85 @@
+factor_id = "rawbar_tcn"
+tags = ["CJZQ", "rawbar", "tcn", "ic_loss"]
+data_root = "data"
+
+[output]
+kind = "factor"
+id = "rawbar_tcn"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
+
+[dates]
+train = [20110101, 20251231]
+predict = [20160101, 20260424]
+
+[sample]
+train_frequency = "5"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "yearly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_vwap_return_10d"
+lookahead_days = 11
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "none"
+feature_fill_value = 0.0
+
+[features]
+type = "bar_panel"
+root = "data/chn_stock_data/daily/pv"
+columns = ["open", "high", "low", "close", "vwap", "volume", "amount"]
+
+[features.params]
+lookback_sessions = 63
+
+[materialize]
+tensor_storage = "memory"
+predict_batch_size = 20
+
+[diagnostics]
+enabled = true
+print_epoch = true
+write_loss_history = true
+write_model_info = true
+write_window_summary = true
+
+[model]
+name = "rawbar_tcn"
+class = "yq_ml_alpha.models.rawbar_tcn_model.RawBarTCNAlphaModel"
+artifact_dir = "data/model_workspace/rawbar_tcn/artifacts"
+
+[model.params]
+sequence_length = 63
+input_size = 7
+hidden_size = 64
+num_layers = 5
+kernel_size = 2
+dilation_base = 2
+factor_count = 64
+dropout = 0.1
+ensemble_ic_weight = 0.5
+correlation_weight = 1.0
+epochs = 100
+batch_size = 5000
+lr = 0.001
+weight_decay = 0.0
+seed = 42
+device = "auto"
+patience = 10

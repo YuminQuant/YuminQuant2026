@@ -120,8 +120,11 @@ def fit_bar_panel(
 
     train_groups = _date_groups(train_data)
     valid_groups = _date_groups(valid_data) if not valid_data.empty else {}
-    train_labels = train_data[context.label_column].astype("float32")
-    valid_labels = {date: valid_data.loc[rows, context.label_column].astype("float32").to_numpy()
+    train_index = train_data.index
+    positional_index = np.array_equal(train_index, np.arange(len(train_index)))
+    train_labels = train_data[context.label_column].to_numpy(dtype="float32", na_value=np.nan, copy=True)
+    valid_labels = {date: valid_data.loc[rows, context.label_column].to_numpy(
+                        dtype="float32", na_value=np.nan, copy=True)
                     for date, rows in valid_groups.items()}
     epochs = int(alpha.params["epochs"])
     patience = int(alpha.params["patience"])
@@ -164,7 +167,8 @@ def fit_bar_panel(
                 try:
                     with measure("assembly_s"):
                         x_np = _bar_tensor_batch(train_data, context.feature_columns, batch_rows, alpha.params, train_tensor)
-                        y_np = train_labels.loc[batch_rows].to_numpy()
+                        label_rows = batch_rows if positional_index else train_index.get_indexer_for(batch_rows)
+                        y_np = train_labels[label_rows]
                     with measure("transfer_s"):
                         x_tensor = torch.from_numpy(x_np).to(device)
                         y_tensor = torch.from_numpy(y_np).to(device)

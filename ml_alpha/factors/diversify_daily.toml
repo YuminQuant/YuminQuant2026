@@ -1,0 +1,91 @@
+factor_id = "diversify_daily"
+tags = ["DFZQ", "diversify", "price_volume", "gru", "domain_adversarial"]
+data_root = "data"
+data_version = "diversify_daily_price_volume_v1"
+
+[output]
+kind = "factor"
+id = "diversify_daily"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
+
+[dates]
+train = [20110101, 20251231]
+predict = [20160101, 20260424]
+
+[sample]
+train_frequency = "5"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "yearly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_vwap_return_10d"
+lookahead_days = 11
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "none"
+feature_fill_value = 0.0
+
+[features]
+type = "diversify_sequence"
+root = "data/chn_stock_data/daily/pv"
+columns = [
+    "adjusted_open", "adjusted_high", "adjusted_low", "adjusted_close", "adjusted_pre_close",
+    "adjusted_vwap", "volume", "amount", "turnover_rate_f", "log_return", "log_open_return",
+    "log_high_return", "log_low_return", "log_vwap_return", "log_open_to_close", "relative_range",
+    "relative_true_range", "daily_amihud", "squared_return",
+]
+
+[features.params]
+sequence_length = 30
+history_start_date = 20110104
+
+[materialize]
+predict_batch_size = 20
+
+[diagnostics]
+enabled = true
+print_epoch = true
+write_loss_history = true
+write_model_info = true
+write_window_summary = true
+
+[model]
+name = "diversify_daily"
+class = "yq_ml_alpha.models.diversify_model.DiversifyAlphaModel"
+artifact_dir = "data/model_workspace/diversify_daily/artifacts"
+
+[model.params]
+input_size = 19
+sequence_length = 30
+hidden_size = 32
+gru_layers = 1
+bottleneck_size = 64
+domain_count = 2
+gradient_reversal = 0.1
+lr = 0.0003
+grad_clip = 3.0
+eps = 0.00000001
+gradient_checkpointing = true
+batch_size = 5000
+epochs = 100
+patience = 10
+average_epochs = 5
+seed = 42
+device = "auto"

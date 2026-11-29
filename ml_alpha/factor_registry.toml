@@ -1,4 +1,14 @@
 [[factors]]
+factor_id = "diversify_daily"
+config = "factors/diversify_daily.toml"
+status = "active"
+display_name = "DFZQ Diversify daily domain-adversarial alpha"
+model_class = "yq_ml_alpha.models.diversify_model.DiversifyAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_vwap_return_10d"
+tags = ["e2e", "DFZQ", "diversify", "price_volume", "gru", "domain_adversarial"]
+
+[[factors]]
 factor_id = "abcm1_daily"
 config = "factors/abcm1_daily.toml"
 status = "active"

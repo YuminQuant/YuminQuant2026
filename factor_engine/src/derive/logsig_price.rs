@@ -227,7 +227,7 @@ fn day_signature(
         for pair in bars.windows(2) {
             append_delta(path, pair[0], pair[1], &mut increments);
         }
-        *signature = engine.signature(&increments)?;
+        *signature = engine.signature_2d(&increments)?;
     }
     Ok(DaySignature {
         first: bars[0],

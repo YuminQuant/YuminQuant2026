@@ -114,6 +114,79 @@ impl PathLogSignature {
         Ok(signature)
     }
 
+    /// Two-dimensional signature with contiguous dense products and sparse axis steps.
+    pub(crate) fn signature_2d(&self, increments: &[f64]) -> Result<Vec<f64>> {
+        if self.dimension != 2
+            || increments.len() % 2 != 0
+            || !increments.iter().all(|value| value.is_finite())
+        {
+            return Err(err("invalid two-dimensional path increments"));
+        }
+        let mut signature = vec![0.0; self.width];
+        let mut exponential = vec![0.0; self.width];
+        let mut accumulator = vec![0.0; self.powers[self.order]];
+        let mut axis_terms = vec![0.0; self.order + 1];
+        for delta in increments.chunks_exact(2) {
+            let axis = match (delta[0] == 0.0, delta[1] == 0.0) {
+                (true, true) => continue,
+                (false, true) => Some(0),
+                (true, false) => Some(1),
+                (false, false) => None,
+            };
+            if let Some(axis) = axis {
+                axis_terms[1] = delta[axis];
+                for degree in 2..=self.order {
+                    axis_terms[degree] = axis_terms[degree - 1] * delta[axis] / degree as f64;
+                }
+            } else {
+                self.set_segment_signature(delta, &mut exponential);
+            }
+            // Descending degree leaves all prefix terms unchanged during this update.
+            for degree in (1..=self.order).rev() {
+                let offset = self.offsets[degree];
+                let width = self.powers[degree];
+                let output = &mut accumulator[..width];
+                if let Some(axis) = axis {
+                    output.fill(0.0);
+                    output[axis * (width - 1)] = axis_terms[degree];
+                    for split in 1..degree {
+                        let suffix = degree - split;
+                        let stride = self.powers[suffix];
+                        let suffix_index = axis * (stride - 1);
+                        let prefixes = &signature
+                            [self.offsets[split]..self.offsets[split] + self.powers[split]];
+                        for (value, &prefix) in output[suffix_index..]
+                            .iter_mut()
+                            .step_by(stride)
+                            .zip(prefixes)
+                        {
+                            *value += prefix * axis_terms[suffix];
+                        }
+                    }
+                } else {
+                    output.copy_from_slice(&exponential[offset..offset + width]);
+                    for split in 1..degree {
+                        let suffix = degree - split;
+                        let stride = self.powers[suffix];
+                        let prefixes = &signature
+                            [self.offsets[split]..self.offsets[split] + self.powers[split]];
+                        let suffixes =
+                            &exponential[self.offsets[suffix]..self.offsets[suffix] + stride];
+                        for (block, &prefix) in output.chunks_exact_mut(stride).zip(prefixes) {
+                            for (value, &suffix) in block.iter_mut().zip(suffixes) {
+                                *value += prefix * suffix;
+                            }
+                        }
+                    }
+                }
+                for (value, change) in signature[offset..offset + width].iter_mut().zip(output) {
+                    *value += *change;
+                }
+            }
+        }
+        Ok(signature)
+    }
+
     /// Chen product for consecutive path segments, scalar terms both equal 1.
     pub fn concatenate(&self, left: &[f64], right: &[f64]) -> Vec<f64> {
         self.product(left, right, true)

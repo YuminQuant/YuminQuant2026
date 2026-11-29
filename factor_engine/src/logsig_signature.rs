@@ -21,7 +21,6 @@ struct SignatureKernel {
     width: usize,
     offsets: Vec<usize>,
     projection: Vec<(usize, Vec<(usize, f32)>)>,
-    suffixes: [Vec<usize>; 2],
 }
 
 impl SignatureKernel {
@@ -43,21 +42,11 @@ impl SignatureKernel {
                 )
             })
             .collect();
-        let mut suffixes = [vec![0; width], vec![0; width]];
-        for axis in 0..2 {
-            for level in 1..=order {
-                for word in 0..1usize << level {
-                    suffixes[axis][offsets[level] + word] =
-                        repeated_axis_suffix_len(word, level, axis);
-                }
-            }
-        }
         Ok(Self {
             order,
             width,
             offsets,
             projection,
-            suffixes,
         })
     }
 }
@@ -85,7 +74,7 @@ impl SignatureWorkspace {
     fn new(kernel: &SignatureKernel) -> Self {
         Self {
             signature: vec![0.; kernel.width],
-            scaled: vec![0.; kernel.order + 1],
+            scaled: vec![1.; kernel.order + 1],
             powers: vec![vec![0.; kernel.width]; kernel.order + 1],
             residual: vec![0.; kernel.width],
         }
@@ -101,8 +90,11 @@ impl SignatureWorkspace {
             if delta.abs() <= 1e-15 {
                 continue;
             }
-            append_axis_in_place(&mut self.signature, &mut self.scaled, kernel, 0, delta);
-            append_axis_in_place(&mut self.signature, &mut self.scaled, kernel, 1, delta);
+            for level in 1..=kernel.order {
+                self.scaled[level] = self.scaled[level - 1] * delta / level as f32;
+            }
+            append_axis_in_place(&mut self.signature, &self.scaled, kernel, 0);
+            append_axis_in_place(&mut self.signature, &self.scaled, kernel, 1);
         }
         self.project(kernel, out);
         Ok(())
@@ -150,30 +142,30 @@ impl SignatureWorkspace {
 
 fn append_axis_in_place(
     signature: &mut [f32],
-    scaled: &mut [f32],
+    scaled: &[f32],
     kernel: &SignatureKernel,
     axis: usize,
-    delta: f32,
 ) {
-    scaled[0] = 1.;
-    for level in 1..=kernel.order {
-        scaled[level] = scaled[level - 1] * delta / level as f32;
-    }
     // Descending degree preserves all lower-degree prefixes until they have been consumed.
     for level in (1..=kernel.order).rev() {
-        let offset = kernel.offsets[level];
-        for word in (axis..1usize << level).step_by(2) {
-            let mut value = signature[offset + word];
-            for repeat in 1..=kernel.suffixes[axis][offset + word] {
-                let prefix = if repeat == level {
-                    1.
-                } else {
-                    signature[kernel.offsets[level - repeat] + (word >> repeat)]
-                };
-                value += prefix * scaled[repeat];
+        let (lower, upper) = signature.split_at_mut(kernel.offsets[level]);
+        let output = &mut upper[..1usize << level];
+        // Enumerate only words ending in the current axis, in the original
+        // accumulation order for each output coefficient.
+        for (repeat, &coefficient) in scaled.iter().enumerate().take(level).skip(1) {
+            let stride = 1usize << repeat;
+            let suffix = axis * (stride - 1);
+            let prefix_count = 1usize << (level - repeat);
+            let start = kernel.offsets[level - repeat];
+            for (value, &prefix) in output[suffix..]
+                .iter_mut()
+                .step_by(stride)
+                .zip(&lower[start..start + prefix_count])
+            {
+                *value += prefix * coefficient;
             }
-            signature[offset + word] = value;
         }
+        output[axis * ((1usize << level) - 1)] += scaled[level];
     }
 }
 
@@ -316,19 +308,6 @@ fn clipped_log(value: f32) -> Result<f32> {
         return Err(err("logsig signature volume contains non-finite value"));
     }
     Ok(value.max(1.0).ln())
-}
-
-
-fn repeated_axis_suffix_len(word: usize, level: usize, axis: usize) -> usize {
-    let mut count = 0usize;
-    for bit in 0..level {
-        if ((word >> bit) & 1) == axis {
-            count += 1;
-        } else {
-            break;
-        }
-    }
-    count
 }
 
 

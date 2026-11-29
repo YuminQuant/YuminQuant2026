@@ -20,6 +20,9 @@ from yq_ml_alpha.models.torch_support import (
 class DatewiseICBarAlphaModel(BarPanelAlphaModel):
     """Bar panel estimator trained and selected by negative date-wise Pearson IC."""
 
+    require_valid_loss = False
+    chronological_training = False
+
     def _normalize_params(self, raw: dict[str, Any]) -> dict[str, Any]:
         return normalize_bar_params(raw)
 
@@ -41,6 +44,9 @@ class DatewiseICBarAlphaModel(BarPanelAlphaModel):
             validation_loss=_negative_ic_loss, loss_name="negative_datewise_pearson_ic",
             train_loss_log_key="bar_gru_train_loss",
             missing_loss_error="Bar panel model could not compute any finite train or validation IC loss",
+            require_valid_loss=self.require_valid_loss,
+            min_delta=float(context.model_params.get("min_delta", 1e-12)),
+            chronological_training=self.chronological_training,
         )
 
 
@@ -48,6 +54,7 @@ def fit_bar_panel(
     alpha, train_data, valid_data, context, *,
     train_tensor, valid_tensor, validation_loss, loss_name, train_loss_log_key,
     missing_loss_error, validation_forward=None, train_full_date=False, require_valid_loss=False,
+    min_delta=1e-12, chronological_training=False,
 ):
     torch, nn = _torch_modules()
     alpha.params = alpha._normalize_params(context.model_params)
@@ -76,12 +83,14 @@ def fit_bar_panel(
     stale_epochs = 0
     alpha.loss_history = []
     started_at = time.perf_counter()
+    chronological_rng = np.random.default_rng(int(alpha.params["seed"])) if chronological_training else None
 
     for epoch in range(1, epochs + 1):
         alpha.model.train()
         date_order = list(train_groups)
         rng = np.random.default_rng(int(alpha.params["seed"]) + epoch)
-        rng.shuffle(date_order)
+        if not chronological_training:
+            rng.shuffle(date_order)
         train_loss_sum = 0.0
         train_count = 0
 
@@ -89,7 +98,14 @@ def fit_bar_panel(
             rows = train_groups[trade_date]
             if len(rows) < 2:
                 continue
-            batches = (rows,) if train_full_date else _date_batches(rows, int(alpha.params["batch_size"]), rng)
+            batch_size = int(alpha.params["batch_size"])
+            if train_full_date:
+                batches = (rows,)
+            elif chronological_rng is not None:
+                shuffled = chronological_rng.permutation(rows)
+                batches = (shuffled[start:start + batch_size] for start in range(0, len(shuffled), batch_size))
+            else:
+                batches = _date_batches(rows, batch_size, rng)
             for batch_rows in batches:
                 if len(batch_rows) < 2:
                     continue
@@ -129,7 +145,7 @@ def fit_bar_panel(
         if score_loss is None:
             raise ValueError(missing_loss_error)
 
-        is_best = score_loss + 1e-12 < best_loss
+        is_best = score_loss + min_delta < best_loss
         if is_best:
             best_loss = float(score_loss)
             best_epoch = epoch

@@ -1,7 +1,7 @@
 factor_id = "rawbar_elstm"
-tags = ["DBZQ", "rawbar", "elstm", "exponential_gate", "mse_loss"]
+tags = ["DBZQ", "rawbar", "elstm", "exponential_gate", "ic_loss"]
 data_root = "data"
-data_version = "rawbar_elstm_temporal_zscore60_v1"
+data_version = "rawbar_elstm_panel60_ic_v2"
 
 [output]
 kind = "factor"
@@ -43,12 +43,16 @@ cross_section_transform = "none"
 feature_fill_value = 0.0
 
 [features]
-type = "rawbar_sequence"
+type = "rawbar"
 root = "data/chn_stock_data/daily/pv"
 columns = ["open", "high", "low", "close", "vwap", "volume"]
 
 [features.params]
-sequence_length = 60
+source_frequency = "daily"
+bar_size = 1
+lookback_sessions = 60
+time_series_scale = "none"
+strict = true
 
 [materialize]
 predict_batch_size = 20
@@ -67,13 +71,14 @@ artifact_dir = "data/model_workspace/rawbar_elstm/artifacts"
 
 [model.params]
 sequence_length = 60
+panel_clip_sigma = 5.0
 input_size = 6
 hidden_size = 64
 num_layers = 1
 dropout = 0.3
 norm_eps = 0.00001
 eps = 0.00000001
-lr = 0.0001
+lr = 0.001
 weight_decay = 0.0
 min_delta = 0.00000001
 epochs = 100

@@ -52,8 +52,8 @@ Formal factor filenames, IDs and output columns use matching semantic names. Mod
 `multi_bar_gru_daily_15m` 和 `residual_multi_bar_gru`；输入、网络、统一训练口径
 及命令见 [研报对齐说明 / Report alignment](docs/BAR_GRU_REPORT_ALIGNMENT.md)。
 
-`rawbar_elstm` 为东北证券指数门控eLSTM量价端到端因子：60日六维OHLCV按股票做时序z-score，
-单层64维eLSTM、LayerNorm及MSE回归，详见 [eLSTM](docs/RAWBAR_ELSTM.md)。
+`rawbar_elstm` 为东北证券指数门控 eLSTM 量价端到端因子，使用 60 日日线量价和公共 rawbar 预处理，
+以逐日 Pearson IC 训练单层 64 维 eLSTM，详见 [eLSTM](docs/RAWBAR_ELSTM.md)。
 
 `logsigrnn_week` 为东北证券多变量Logsig-RNN：21日5分钟量价路径分段提取4阶log-signature，
 双层LSTM输出单个分数。需先用Rust `derive-logsigrnn` 派生日特征，详见 [Logsig-RNN](docs/LOGSIGRNN_WEEK.md)。

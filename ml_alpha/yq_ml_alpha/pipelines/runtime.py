@@ -310,6 +310,13 @@ def _fit_model(model: AlphaModel, train_bundle, valid_bundle, context: ModelCont
 
 def _load_train_valid(config, dataset, calendar, window, progress):
     """Shared row/date split for both model and factor training entry points."""
+    select = getattr(dataset.feature_provider, "select_training_dates", None)
+    if select is not None:
+        train, valid = select(window)
+        if (train != sorted(set(train)) or not set(train).issubset(window.train_dates)
+                or valid != sorted(set(valid)) or not set(valid).issubset(window.valid_dates)):
+            raise ValueError(f"{window.window_id}: date selection must preserve the settled splits")
+        window = replace(window, train_dates=train, valid_dates=valid)
     prepare = getattr(dataset.feature_provider, "training_window", None)
     with prepare(window) if prepare is not None else nullcontext():
         return _load_window_splits(config, dataset, calendar, window, progress)

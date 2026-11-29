@@ -1,0 +1,90 @@
+factor_id = "adaptive_gsm_alpha"
+tags = ["DBZQ", "gsm", "logsig", "price_volume", "stock_attention", "market_regime", "risk_attention", "neutralized"]
+data_root = "data"
+data_version = "dbzq_adaptive_gsm_v1"
+
+[output]
+kind = "factor"
+id = "adaptive_gsm_alpha"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
+
+[dates]
+train = [20110101, 20251231]
+predict = [20160101, 20260424]
+
+[sample]
+train_frequency = "daily"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "yearly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_vwap_return_20d"
+lookahead_days = 21
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "none"
+
+[features]
+type = "adaptive_gsm"
+root = "data/derived/stock/gsm_alpha_5m"
+columns = "__all__"
+
+[features.params]
+branches = ["5m", "daily"]
+market_index = "000985.CSI"
+market_lookback = 60
+trend_threshold = 0.05
+volatility_threshold = 0.01
+barra_columns = ["DIVIDEND_YIELD", "GROWTH", "LIQUIDITY", "MOMENTUM", "QUALITY", "SENTIMENT", "SIZE", "VALUE", "VOLATILITY"]
+
+[materialize]
+predict_batch_size = 20
+
+[diagnostics]
+enabled = true
+print_epoch = true
+write_loss_history = true
+write_model_info = true
+write_window_summary = true
+
+[model]
+name = "adaptive_gsm_alpha"
+class = "yq_ml_alpha.models.adaptive_gsm_model.AdaptiveGsmModel"
+artifact_dir = "data/model_workspace/adaptive_gsm_alpha/artifacts"
+
+[model.params]
+projection_width = 128
+attention_heads = 4
+batch_size = 5000
+query_block_size = 512
+gradient_checkpointing = false
+sample_stride = 5
+min_state_train_dates = 8
+min_state_valid_dates = 3
+allow_validation_backfill = true
+label_neutralize = "barra:SIZE+sector"
+output_neutralize = "barra:SIZE+sector"
+lr = 0.001
+grad_clip = 3.0
+eps = 1e-8
+epochs = 100
+patience = 10
+seed = 42
+device = "auto"

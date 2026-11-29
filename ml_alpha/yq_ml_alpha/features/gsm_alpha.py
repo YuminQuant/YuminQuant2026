@@ -14,11 +14,12 @@ DEFINITION_VERSION = 1
 
 
 class GsmHistory(DailyTensorSequence):
-    def __init__(self, config):
+    def __init__(self, config, extra_columns=()):
         self.branches = config.features.params["branches"]
         if self.branches not in (["5m"], ["5m", "daily"]):
             raise ValueError("GSM branches must be ['5m'] or ['5m', 'daily']")
-        columns = [f"{branch}_{name}" for branch in self.branches for name in GSM_COLUMNS]
+        self.gsm_columns = [f"{branch}_{name}" for branch in self.branches for name in GSM_COLUMNS]
+        columns = [*self.gsm_columns, *extra_columns]
         super().__init__(config.features.root, columns, (len(columns),), length=1)
         self.branch_roots = {"5m": self.root, "daily": config.data_root / "derived/stock/gsm_alpha_daily"}
         self.universe = Universe(config.universe.id, config.data_root)
@@ -39,7 +40,7 @@ class GsmHistory(DailyTensorSequence):
         frame = parts[0] if len(parts) == 1 else pd.concat(parts, axis=1, join="inner", sort=False)
         frame = frame.reset_index().assign(trade_date=date)
         frame = self.filters.apply(self.universe.filter(frame, date), date)
-        return frame.set_index("ts_code")[self.columns].sort_index()
+        return frame.set_index("ts_code")[self.gsm_columns].sort_index()
 
 
 class GsmAlphaProvider(DailySequenceProvider):

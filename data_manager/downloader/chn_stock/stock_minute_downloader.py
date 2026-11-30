@@ -7,6 +7,7 @@ import pandas as pd
 from datetime import datetime, timezone, timedelta
 from data_manager.core import BaseDownloader, ConfigManager
 from data_manager.core.daily_storage import daily_file_path
+from data_manager.core.stock_minute_prices import minute_price_repairs
 
 class StockMinuteDownloader(BaseDownloader):
     """股票分钟线下载器 (按天横截面 Batch 并发极限提取)"""
@@ -166,6 +167,15 @@ class StockMinuteDownloader(BaseDownloader):
         if day_chunks:
             df_day = pd.concat(day_chunks, ignore_index=True)
             # df_day['trade_date'] = int(date)
+            prices = (df_day[col].to_numpy(dtype=np.float64, na_value=np.nan)
+                      for col in ("open", "high", "low", "close"))
+            (high_rows, high), (low_rows, low) = minute_price_repairs(*prices)
+            if high_rows.any():
+                df_day.loc[high_rows, "high"] = high
+            if low_rows.any():
+                df_day.loc[low_rows, "low"] = low
+            if high_rows.any() or low_rows.any():
+                self.logger.warning(f"[{date}] 分钟行情异常价修复 high={high_rows.sum()} low={low_rows.sum()}")
             
             # 强转 float32，给内存和硬盘减负
             float_cols = ['open', 'high', 'low', 'close', 'vol', 'amount']

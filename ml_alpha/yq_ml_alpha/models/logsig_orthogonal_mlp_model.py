@@ -110,8 +110,8 @@ class LogsigOrthogonalMLPAlphaModel(AlphaModel):
                 float(self.params["orthogonal_lambda"]),
             )
             score_loss = valid_loss if valid_loss is not None else train_loss
-            if score_loss is None:
-                raise ValueError("could not compute a finite Logsig orthogonal MLP loss")
+            if score_loss is None or not np.isfinite(score_loss):
+                raise ValueError(f"{window_id} epoch={epoch}: could not compute a finite Logsig orthogonal MLP loss")
             is_best = score_loss + 1e-12 < best_loss
             if is_best:
                 best_loss = float(score_loss)
@@ -146,8 +146,9 @@ class LogsigOrthogonalMLPAlphaModel(AlphaModel):
             if valid_groups and patience > 0 and stale_epochs >= patience:
                 break
 
-        if best_state is not None:
-            self.model.load_state_dict(best_state)
+        if best_state is None:
+            raise ValueError(f"{window_id}: Logsig orthogonal MLP selected no valid weights")
+        self.model.load_state_dict(best_state)
         self.model.to("cpu")
         self.model_info = {
             "window_id": window_id,

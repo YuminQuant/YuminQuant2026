@@ -40,6 +40,22 @@ PAYLOAD = re.compile(r'<script type="application/json" id="report-data">([\s\S]*
 ID = re.compile(r"[A-Za-z0-9_-]+")
 
 
+def order_review_sections(html):
+    def move_after(pattern, anchor_pattern, text):
+        block = re.search(pattern, text)
+        anchor = re.search(anchor_pattern, text)
+        if block is None or anchor is None or block.start() > anchor.start():
+            return text
+        return (text[:block.start()] + text[block.end():anchor.end()] +
+                "\n" + block[0] + text[anchor.end():])
+
+    section = r'<section\b[^>]*\bid="{}"[^>]*>.*?</section>'
+    html = move_after("(?s)" + section.format("categories"),
+                      "(?s)" + section.format("factor-detail"), html)
+    link = r'<a\b[^>]*\bhref="#{}"[^>]*>.*?</a>'
+    return move_after(link.format("categories"), link.format("factor-detail"), html)
+
+
 def fingerprint(folder):
     files = {}
     for name in FILES:
@@ -429,7 +445,8 @@ def main():
     current_state = dict(root=str(root), files={id:current[id] if id in complete else prev[id]
                          for id in (complete | (prev.keys() & folders.keys())) if id not in excluded},
                          excluded=sorted(excluded))
-    if not (changed or removed or categories) and state==current_state:
+    ordered_text = order_review_sections(text)
+    if not (changed or removed or categories) and state==current_state and ordered_text==text:
         print("No changes.")
         return
     data["local_refresh"] = current_state
@@ -474,6 +491,7 @@ def main():
             data["source"] = data["source"].split(" | 本地增量",1)[0].split(" | HDFS增量",1)[0] + (" | HDFS增量：直接读取HDFS回测产物，未重新回测" if args.hdfs_config else " | 本地增量：使用本地回测产物，未重新回测")
         payload = json.dumps(data,ensure_ascii=False,separators=(",",":"),allow_nan=False).replace("<","\\u003c")
         out = text[:match.start(1)]+payload+text[match.end(1):]
+        out = order_review_sections(out)
         if substantive:
             chart = r'(src="data:image/png;base64,)[^"]+(" alt="全库因子覆盖率与多空年化收益散点图，以及多空年化收益分布直方图")'
             out, count = re.subn(chart,lambda m:m[1]+overview(data)+m[2],out)

@@ -1,9 +1,9 @@
-# Huatai report 15: factor-time CNN; see docs/HUATAI_CNN.md.
-# Report dropout is the DROP probability (80%), not keep probability.
+# HTZQ AI 60: single NN, sample-weighted 10-class logistic ordinal loss.
+# No model ensemble. See docs/ORDINAL_REGRESSION.md.
 run_id = "mdl_000027"
 alpha_id = "mdl_000027"
 data_root = "data"
-output_root = "data/models"
+output_root = "data/models/stock_v2"
 
 [dates]
 train = [20160101, 20260331]
@@ -33,7 +33,7 @@ exclude_st = true
 exclude_bj = true
 
 [preprocess]
-cross_section_transform = "mad5_zscore_features"
+cross_section_transform = "mad5_zscore_rank_label"
 feature_fill_value = 0.0
 
 [features]
@@ -45,7 +45,7 @@ columns = "__all__"
 include_model_generated = true
 
 [materialize]
-cache_dir = "data/model_workspace/mdl_000027/cache"
+cache_dir = "data/model_workspace/mdl_000029/cache"
 predict_batch_size = 20
 
 [diagnostics]
@@ -56,25 +56,20 @@ write_model_info = true
 write_window_summary = true
 
 [model]
-name = "huatai_factor_time_cnn"
-class = "yq_ml_alpha.models.cnn_model.CNNAlphaModel"
-artifact_dir = "data/model_workspace/mdl_000027/rolling60m_5d_vwap10d/artifacts"
+name = "ordinal_nn_sw"
+class = "yq_ml_alpha.models.ordinal_model.OrdinalAlphaModel"
+artifact_dir = "data/model_workspace/mdl_000029/rolling60m_5d_vwap10d/artifacts"
 
 [model.params]
-sequence_length = 5
-sequence_frequency = "daily"
-conv_channels = 10
-factor_kernel_size = 5
-time_kernel_size = 5
-hidden_layers = [100, 70, 40]
-activation = "relu"
-dropout = 0.8
-dense_init_std = 0.1
-optimizer = "rmsprop"
-epochs = 100
-batch_size = 5000
-lr = 0.001
+hidden_size = 64
+n_classes = 10
+rank_weight_half_life = 0.5
+negative_slope = 0.01
+lr = 0.0001
 weight_decay = 0.0
+epochs = 100
+patience = 20
+# Training uses a complete date per step; this is validation/inference chunk size.
+predict_batch_size = 3000
 seed = 42
-device = "auto"
-patience = 10
+device = "cuda"

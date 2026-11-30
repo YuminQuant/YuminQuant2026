@@ -1,9 +1,9 @@
-# HTZQ AI 67 hard-sharing MLP, DWA. See docs/HUATAI_MULTITASK.md.
+# HTZQ AI61 event XGBoost. Data contract: docs/ANALYST_EVENTS.md.
 run_id = "mdl_000034"
 alpha_id = "mdl_000034"
 data_root = "data"
-output_root = "data/models"
-data_version = "huatai_multitask_local_factors_v1"
+output_root = "data/models/stock_v2"
+data_version = "htzq61_events_v1"
 
 [dates]
 train = [20160101, 20260331]
@@ -24,10 +24,6 @@ min_train_days = 500
 id = "future_vwap_return_10d"
 lookahead_days = 11
 
-[[label.auxiliary]]
-id = "future_vwap_return_20d"
-lookahead_days = 21
-
 [universe]
 id = "mkt_all"
 
@@ -37,19 +33,20 @@ exclude_st = true
 exclude_bj = true
 
 [preprocess]
-cross_section_transform = "mad5_zscore_features"
+# Counts are nonnegative; missing source categories must never be imputed.
+cross_section_transform = "none"
 feature_fill_value = 0.0
 
 [features]
-type = "factor_frame"
-root = "data/factors/stock/daily"
+type = "stock_events"
+root = "data/derived/stock/stock_events"
 columns = "__all__"
 
 [features.params]
-include_model_generated = true
+include_related = false
+active_scope = "own"
 
 [materialize]
-cache_dir = "data/model_workspace/mdl_000034/cache"
 predict_batch_size = 20
 
 [diagnostics]
@@ -60,22 +57,20 @@ write_model_info = true
 write_window_summary = true
 
 [model]
-name = "multi_task_dwa"
-class = "yq_ml_alpha.models.multi_task_model.MultiTaskAlphaModel"
-artifact_dir = "data/model_workspace/mdl_000034/rolling60m_5d_vwap10d/artifacts"
+name = "event_xgboost"
+class = "yq_ml_alpha.models.event_xgb_model.EventXGBoostAlphaModel"
+artifact_dir = "data/model_workspace/mdl_000036/rolling60m_5d_vwap10d/artifacts"
 
 [model.params]
-hidden_size = 256
-weighting = "dwa"
-negative_slope = 0.01
-rank_weight_half_life = 0.5
-dwa_temperature = 2.0
-lr = 0.0001
-weight_decay = 0.0
-epochs = 200
-patience = 20
-# Stock chunks; accumulate a complete date before each optimizer step.
-batch_size = 5000
-min_delta = 0.000000000001
+# Multiclass XGBoost: 600 boosting rounds, three individual trees per round.
+n_estimators = 600
+max_depth = 3
+learning_rate = 0.03
+min_child_weight = 1.0
+subsample = 0.8
+colsample_bytree = 0.8
+reg_lambda = 1.0
+n_jobs = 4
+prediction_batch_size = 10000
 seed = 42
 device = "cuda"

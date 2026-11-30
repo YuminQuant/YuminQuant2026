@@ -1,12 +1,12 @@
 # Huatai AI69 / 股票间Transformer
 
 依据2023-08-22《Attention is indeed all you need》第7–10页，尤其图表4及图表7。
-本次按用户选择只实现股票间Transformer，编号`mdl_000038`，tag为`HTZQ`。
+本次按用户选择只实现股票间Transformer，编号`mdl_000036`，tag为`HTZQ`。
 输入为正式因子截面，归入因子合成alpha模型。
 
 ## Comparison / 与现有Transformer的区别
 
-| 项目 | 现有`rawbar_transformer` | 新`mdl_000038` |
+| 项目 | 现有`rawbar_transformer` | 新`mdl_000036` |
 |---|---|---|
 | 每个token | 一只股票历史中的一个交易日 | 当天的一只股票 |
 | 输入 | 每股30日、6个量价通道 | 当天完整合格股票截面、全部有效正式因子 |
@@ -17,7 +17,7 @@
 
 注意力轴从时间变成股票，属于结构上的增量，而非更换历史窗口或学习率。
 原DFZQ量价Transformer不替换；研报普通时序Transformer未重复添加。
-研报的任务间注意力也未添加，现有`mdl_000033/34`保持原网络与checkpoint格式。
+研报的任务间注意力也未添加，现有`mdl_000031 / mdl_000032`保持原网络与checkpoint格式。
 
 ## Network / 网络结构
 
@@ -93,21 +93,21 @@ DWA、收益权重半衰期、单种子、本地VWAP及年度33/3方案为用户
 $py = 'D:\Users\Devin\anaconda383\python.exe'
 $env:PYTHONPATH = (Join-Path (Get-Location) 'ml_alpha')
 
-& $py -B -u -m yq_ml_alpha model-train --config ml_alpha\models\mdl_000038.toml
-& $py -B -u -m yq_ml_alpha model-predict --config ml_alpha\models\mdl_000038.toml
-# Combined: model-run --config ml_alpha\models\mdl_000038.toml
+& $py -B -u -m yq_ml_alpha model-train --config ml_alpha\models\mdl_000036.toml
+& $py -B -u -m yq_ml_alpha model-predict --config ml_alpha\models\mdl_000036.toml
+# Combined: model-run --config ml_alpha\models\mdl_000036.toml
 ```
 
 xz336使用相同配置及已有CUDA PyTorch环境：
 
 ```bash
 cd /home/wym/YuminQuant/YuminQuant2026
-python -B -u -m yq_ml_alpha model-run --config ml_alpha/models/mdl_000038.toml
+python -B -u -m yq_ml_alpha model-run --config ml_alpha/models/mdl_000036.toml
 ```
 
-- `data/model_workspace/mdl_000038/artifacts/<window_id>/model.pkl`：独立类型的PyTorch checkpoint。
+- `data/model_workspace/mdl_000038/rolling60m_5d_vwap10d/artifacts/<window_id>/model.pkl`：独立类型的PyTorch checkpoint。
 - 同目录manifest、model_info.json、loss_history.parquet：配置／输入身份、因子维度及补零数、
   每轮任务损失、DWA系数、最佳轮次和耗时。
-- `data/models/<year>/<date>.parquet`：公共写入器合并`mdl_000038`分数列。
+- `data/models/stock_v2/<year>/<date>.parquet`：公共写入器合并`mdl_000036`分数列。
 
 本轮仅实现代码、配置与静态检查，不运行测试、数据生成、训练或预测。

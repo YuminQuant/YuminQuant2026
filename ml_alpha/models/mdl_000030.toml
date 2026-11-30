@@ -1,9 +1,9 @@
-# DFQ-TimesNet, local formal-factor inputs. See docs/DFQ_TIMESNET.md.
+# DFQ-Neural ODE, local formal-factor inputs. See docs/DFQ_NEURAL_ODE.md.
 run_id = "mdl_000030"
 alpha_id = "mdl_000030"
 data_root = "data"
-output_root = "data/models"
-data_version = "timesnet_local_factors_v1"
+output_root = "data/models/stock_v2"
+data_version = "neural_ode_local_factors_v1"
 
 [dates]
 train = [20160101, 20260331]
@@ -44,7 +44,7 @@ columns = "__all__"
 
 [features.params]
 include_model_generated = true
-sequence_length = 60
+sequence_length = 30
 history_transform = "zscore_clip3"
 
 [materialize]
@@ -58,23 +58,27 @@ write_model_info = true
 write_window_summary = true
 
 [model]
-name = "dfq_timesnet"
-class = "yq_ml_alpha.models.timesnet_model.TimesNetAlphaModel"
-artifact_dir = "data/model_workspace/mdl_000030/rolling60m_5d_vwap10d/artifacts"
+name = "dfq_neural_ode"
+class = "yq_ml_alpha.models.neural_ode_model.NeuralODEAlphaModel"
+artifact_dir = "data/model_workspace/mdl_000032/rolling60m_5d_vwap10d/artifacts"
 
 [model.params]
-sequence_length = 60
+sequence_length = 30
 hidden_size = 128
-feedforward_size = 128
-num_blocks = 1
-periods = [5, 60]
-num_kernels = 3
+num_layers = 2
+latent_size = 64
+dynamics_size = 128
+# RK4 steps between adjacent observations, on the normalized interval [0, 1].
+ode_substeps = 1
+checkpoint_ode = true
+reconstruction_weight = 1.0
+kl_weight = 0.001
 epochs = 100
 patience = 10
 average_epochs = 5
 # Stock chunks; one optimizer update per complete date.
 batch_size = 5000
-lr = 0.00009
+lr = 0.0001
 weight_decay = 0.0
 min_delta = 0.00000001
 seed = 42

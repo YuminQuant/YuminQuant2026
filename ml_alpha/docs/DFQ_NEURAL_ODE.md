@@ -1,6 +1,6 @@
 # DFQ Neural ODE / 本地因子序列版
 
-`mdl_000032` 参考东方证券 2025-05-27《因子选股系列之一一六：Neural ODE，
+`mdl_000030` 参考东方证券 2025-05-27《因子选股系列之一一六：Neural ODE，
 时序动力系统重构下深度学习因子挖掘模型》第 6–9 页，归入 alpha 因子合成模型，
 券商 tag 为 `DFZQ`。用户确认首版采用 Neural ODE 和普通 MLP 收益头；
 不包括扩散项、泊松跳跃项、ABCM 风险/alpha 双头及与基准模型的分数合成。
@@ -97,12 +97,12 @@ GRU 具体结构、隐变量维度、时间网格、RK4、观测映射、Tanh、
 
 ## Artifacts and CLI / 产物与命令
 
-- `data/model_workspace/mdl_000032/artifacts/<window_id>/model.pkl`：PyTorch checkpoint，
+- `data/model_workspace/mdl_000032/rolling60m_5d_vwap10d/artifacts/<window_id>/model.pkl`：PyTorch checkpoint，
   包含参数、特征顺序、最佳权重及诊断记录。
 - 同目录 `model.manifest.json`、`model_info.json`、`loss_history.parquet`：公共指纹，
   结构与求解器口径，每轮总损失、收益 MSE、重构 NLL、KL、验证 IC 和早停记录。
-- `data/models/<YYYY>/<YYYYMMDD>.parquet`：公共写入器按日期、股票键合并
-  `mdl_000032` 分数列。无需新增 Rust 派生数据。
+- `data/models/stock_v2/<YYYY>/<YYYYMMDD>.parquet`：公共写入器按日期、股票键合并
+  `mdl_000030` 分数列。无需新增 Rust 派生数据。
 
 仓库根目录运行（本次未执行训练或预测）：
 
@@ -110,9 +110,9 @@ GRU 具体结构、隐变量维度、时间网格、RK4、观测映射、Tanh、
 $py = 'D:\Users\Devin\anaconda383\python.exe'
 $env:PATH = 'D:\Users\Devin\anaconda383;D:\Users\Devin\anaconda383\Library\bin;D:\Users\Devin\anaconda383\Scripts;' + $env:PATH
 $env:PYTHONPATH = (Join-Path (Get-Location) 'ml_alpha')
-& $py -B -u -m yq_ml_alpha model-train --config ml_alpha\models\mdl_000032.toml
-& $py -B -u -m yq_ml_alpha model-predict --config ml_alpha\models\mdl_000032.toml
-# Combined: model-run --config ml_alpha\models\mdl_000032.toml
+& $py -B -u -m yq_ml_alpha model-train --config ml_alpha\models\mdl_000030.toml
+& $py -B -u -m yq_ml_alpha model-predict --config ml_alpha\models\mdl_000030.toml
+# Combined: model-run --config ml_alpha\models\mdl_000030.toml
 ```
 
 xz336 准备好数据与 PyTorch CUDA 环境后：
@@ -120,7 +120,7 @@ xz336 准备好数据与 PyTorch CUDA 环境后：
 ```bash
 cd /home/wym/YuminQuant2026
 export PYTHONPATH="$PWD/ml_alpha${PYTHONPATH:+:$PYTHONPATH}"
-python -B -u -m yq_ml_alpha model-run --config ml_alpha/models/mdl_000032.toml
+python -B -u -m yq_ml_alpha model-run --config ml_alpha/models/mdl_000030.toml
 ```
 
 本次仅静态检查，不运行测试、训练、预测或派生数据生成。

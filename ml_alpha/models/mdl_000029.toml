@@ -1,9 +1,9 @@
-# HTZQ AI 60: single NN, sample-weighted 10-class logistic ordinal loss.
-# No model ensemble. See docs/ORDINAL_REGRESSION.md.
+# DFQ-FactorGCL: local factors, binary main-business I concepts and training-only TRCL.
 run_id = "mdl_000029"
 alpha_id = "mdl_000029"
 data_root = "data"
-output_root = "data/models"
+output_root = "data/models/stock_v2"
+data_version = "factorgcl_local_factors_v1"
 
 [dates]
 train = [20160101, 20260331]
@@ -33,19 +33,22 @@ exclude_st = true
 exclude_bj = true
 
 [preprocess]
-cross_section_transform = "mad5_zscore_rank_label"
+cross_section_transform = "none"
 feature_fill_value = 0.0
 
 [features]
-type = "factor_frame"
+type = "concept_factor_sequence"
 root = "data/factors/stock/daily"
 columns = "__all__"
 
 [features.params]
 include_model_generated = true
+sequence_length = 30
+history_transform = "zscore_clip3"
+# Auxiliary future features are supervision; shared windows enforce max(11, 10).
+supervision_lookahead_days = 10
 
 [materialize]
-cache_dir = "data/model_workspace/mdl_000029/cache"
 predict_batch_size = 20
 
 [diagnostics]
@@ -56,20 +59,29 @@ write_model_info = true
 write_window_summary = true
 
 [model]
-name = "ordinal_nn_sw"
-class = "yq_ml_alpha.models.ordinal_model.OrdinalAlphaModel"
-artifact_dir = "data/model_workspace/mdl_000029/rolling60m_5d_vwap10d/artifacts"
+name = "dfq_factor_gcl"
+class = "yq_ml_alpha.models.factor_gcl_model.FactorGCLAlphaModel"
+artifact_dir = "data/model_workspace/mdl_000031/rolling60m_5d_vwap10d/artifacts"
 
 [model.params]
-hidden_size = 64
-n_classes = 10
-rank_weight_half_life = 0.5
+concept_root = "data/derived/stock/hist_concepts"
+sequence_length = 30
+future_look = 10
+hidden_size = 128
+num_layers = 2
+num_factor = 48
+gamma = 1.0
+tau = 0.25
 negative_slope = 0.01
-lr = 0.0001
-weight_decay = 0.0
-epochs = 100
+epochs = 200
 patience = 20
-# Training uses a complete date per step; this is validation/inference chunk size.
-predict_batch_size = 3000
+average_epochs = 5
+# GRU stock chunks; hypergraphs and contrastive negative pools remain whole-date.
+batch_size = 5000
+contrastive_chunk_size = 512
+gradient_checkpointing = true
+lr = 0.00009
+weight_decay = 0.0
+min_delta = 0.00000001
 seed = 42
 device = "cuda"

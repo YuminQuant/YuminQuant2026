@@ -1,9 +1,9 @@
-# HTZQ AI 67 hard-sharing MLP, UW. See docs/HUATAI_MULTITASK.md.
+# HTZQ analyst-coverage GAT, local formal-factor inputs. See docs/ANALYST_COVERAGE_GAT.md.
 run_id = "mdl_000033"
 alpha_id = "mdl_000033"
 data_root = "data"
-output_root = "data/models"
-data_version = "huatai_multitask_local_factors_v1"
+output_root = "data/models/stock_v2"
+data_version = "analyst_coverage_gat_local_factors_v1"
 
 [dates]
 train = [20160101, 20260331]
@@ -24,10 +24,6 @@ min_train_days = 500
 id = "future_vwap_return_10d"
 lookahead_days = 11
 
-[[label.auxiliary]]
-id = "future_vwap_return_20d"
-lookahead_days = 21
-
 [universe]
 id = "mkt_all"
 
@@ -37,19 +33,23 @@ exclude_st = true
 exclude_bj = true
 
 [preprocess]
-cross_section_transform = "mad5_zscore_features"
+# History normalization is owned by the sequence provider; labels by the model.
+cross_section_transform = "none"
 feature_fill_value = 0.0
 
 [features]
-type = "factor_frame"
+type = "analyst_factor_sequence"
 root = "data/factors/stock/daily"
 columns = "__all__"
 
 [features.params]
 include_model_generated = true
+sequence_length = 1
+history_transform = "mad5_zscore_rank_label"
+coverage_root = "data/derived/stock/analyst_coverage"
+coverage_window_months = 6
 
 [materialize]
-cache_dir = "data/model_workspace/mdl_000033/cache"
 predict_batch_size = 20
 
 [diagnostics]
@@ -60,22 +60,22 @@ write_model_info = true
 write_window_summary = true
 
 [model]
-name = "multi_task_uw"
-class = "yq_ml_alpha.models.multi_task_model.MultiTaskAlphaModel"
-artifact_dir = "data/model_workspace/mdl_000033/rolling60m_5d_vwap10d/artifacts"
+name = "analyst_coverage_gat"
+class = "yq_ml_alpha.models.analyst_coverage_gat_model.AnalystCoverageGATAlphaModel"
+artifact_dir = "data/model_workspace/mdl_000035/rolling60m_5d_vwap10d/artifacts"
 
 [model.params]
-hidden_size = 256
-weighting = "uw"
-negative_slope = 0.01
-rank_weight_half_life = 0.5
-dwa_temperature = 2.0
-lr = 0.0001
+sequence_length = 1
+hidden_size = 5
+negative_slope = 0.2
+epochs = 100
+patience = 10
+lr = 0.0005
 weight_decay = 0.0
-epochs = 200
-patience = 20
-# Stock chunks; accumulate a complete date before each optimizer step.
+# Project stock inputs in chunks; every attention query still sees ALL neighbors.
 batch_size = 5000
+graph_chunk_size = 512
+gradient_checkpointing = true
 min_delta = 0.000000000001
 seed = 42
 device = "cuda"

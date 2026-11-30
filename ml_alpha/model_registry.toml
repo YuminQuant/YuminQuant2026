@@ -391,10 +391,10 @@ components = ["CI L1", "fund top10 coholdings", "analyst 6m coverage", "3-layer 
 tags = ["DFZQ", "gnn", "gru", "factor_combination", "optuna", "xgboost"]
 
 [[models]]
-model_id = "mdl_000027"
-alpha_id = "mdl_000027"
-run_id = "mdl_000027"
-config = "models/mdl_000027.toml"
+model_id = "mdl_000025"
+alpha_id = "mdl_000025"
+run_id = "mdl_000025"
+config = "models/mdl_000025.toml"
 status = "active"
 display_name = "HTZQ factor-time convolutional return regression"
 description = "5 daily formal-factor snapshots; one 10-channel 5x5 valid convolution, no pooling, 100/70/40 dense layers and scalar MSE head; report dropout probability 0.8."
@@ -407,10 +407,10 @@ features = "factor_frame: data/factors/stock/daily, columns=__all__, daily seque
 tags = ["HTZQ", "cnn", "regression", "factor_combination", "daily_sequence"]
 
 [[models]]
-model_id = "mdl_000028"
-alpha_id = "mdl_000028"
-run_id = "mdl_000028"
-config = "models/mdl_000028.toml"
+model_id = "mdl_000026"
+alpha_id = "mdl_000026"
+run_id = "mdl_000026"
+config = "models/mdl_000026.toml"
 status = "active"
 display_name = "HTZQ investor recognition and disagreement ensemble"
 description = "50 fixed-parameter LightGBM GPU regressors, each using a seeded half-factor subset; equal-weight daily zscores of mean prediction and negative population standard deviation."
@@ -423,10 +423,10 @@ features = "factor_frame: data/factors/stock/daily, columns=__all__"
 tags = ["HTZQ", "lightgbm", "gpu", "ensemble", "disagreement", "factor_combination"]
 
 [[models]]
-model_id = "mdl_000029"
-alpha_id = "mdl_000029"
-run_id = "mdl_000029"
-config = "models/mdl_000029.toml"
+model_id = "mdl_000027"
+alpha_id = "mdl_000027"
+run_id = "mdl_000027"
+config = "models/mdl_000027.toml"
 status = "active"
 display_name = "HTZQ sample-weighted ordinal neural network"
 description = "One 64-unit NN with per-date 10-class logistic ordinal loss and return-rank half-life sample weights; scalar score, single seed42, no ensemble."
@@ -439,10 +439,10 @@ features = "factor_frame: data/factors/stock/daily, columns=__all__"
 tags = ["HTZQ", "nn", "ordinal_regression", "sample_weighted", "factor_combination"]
 
 [[models]]
-model_id = "mdl_000030"
-alpha_id = "mdl_000030"
-run_id = "mdl_000030"
-config = "models/mdl_000030.toml"
+model_id = "mdl_000028"
+alpha_id = "mdl_000028"
+run_id = "mdl_000028"
+config = "models/mdl_000028.toml"
 status = "active"
 display_name = "DFQ-TimesNet local factor sequence alpha"
 description = "60 daily formal-factor snapshots; token convolution, fixed 5/60 periods, shared two-stage Inception with equal means and residual; scalar last-step output, seed42."
@@ -455,10 +455,10 @@ features = "factor_sequence: data/factors/stock/daily, columns=__all__, length=6
 tags = ["DFZQ", "timesnet", "inception", "fixed_periods", "factor_combination"]
 
 [[models]]
-model_id = "mdl_000031"
-alpha_id = "mdl_000031"
-run_id = "mdl_000031"
-config = "models/mdl_000031.toml"
+model_id = "mdl_000029"
+alpha_id = "mdl_000029"
+run_id = "mdl_000029"
+config = "models/mdl_000029.toml"
 status = "active"
 display_name = "DFQ-FactorGCL hypergraph and temporal residual contrastive alpha"
 description = "30-day local factor histories, binary main-business I concepts, 48 learned prototypes; training-only 10-day future GRU, shared historical incidence, temporal/cross-sectional contrastive losses and scalar historical prediction."
@@ -471,10 +471,10 @@ features = "concept_factor_sequence: data/factors/stock/daily, columns=__all__, 
 tags = ["DFZQ", "factor_gcl", "hypergraph", "gru", "contrastive_learning", "factor_combination"]
 
 [[models]]
-model_id = "mdl_000032"
-alpha_id = "mdl_000032"
-run_id = "mdl_000032"
-config = "models/mdl_000032.toml"
+model_id = "mdl_000030"
+alpha_id = "mdl_000030"
+run_id = "mdl_000030"
+config = "models/mdl_000030.toml"
 status = "active"
 display_name = "DFQ variational Neural ODE local factor alpha"
 description = "30-day factor histories; GRU Gaussian initial state, time-conditioned latent ODE with fixed RK4, Gaussian history reconstruction and terminal reconstructed-observation MLP; deterministic posterior-mean inference."
@@ -487,10 +487,10 @@ features = "factor_sequence: data/factors/stock/daily, columns=__all__, length=3
 tags = ["DFZQ", "neural_ode", "vae", "gru", "factor_combination"]
 
 [[models]]
-model_id = "mdl_000033"
-alpha_id = "mdl_000033"
-run_id = "mdl_000033"
-config = "models/mdl_000033.toml"
+model_id = "mdl_000031"
+alpha_id = "mdl_000031"
+run_id = "mdl_000031"
+config = "models/mdl_000031.toml"
 status = "active"
 display_name = "HTZQ hard-sharing multi-task MLP with uncertainty weighting"
 description = "Single-date formal factors; two shared 256-unit layers, independent 10/20-day rank-return heads, learned uncertainty loss weights; equal mean prediction, seed42."
@@ -503,10 +503,10 @@ features = "factor_frame: data/factors/stock/daily, columns=__all__"
 tags = ["HTZQ", "mlp", "multi_task", "uncertainty_weight", "factor_combination"]
 
 [[models]]
-model_id = "mdl_000034"
-alpha_id = "mdl_000034"
-run_id = "mdl_000034"
-config = "models/mdl_000034.toml"
+model_id = "mdl_000032"
+alpha_id = "mdl_000032"
+run_id = "mdl_000032"
+config = "models/mdl_000032.toml"
 status = "active"
 display_name = "HTZQ hard-sharing multi-task MLP with dynamic weight averaging"
 description = "Single-date formal factors; two shared 256-unit layers, independent 10/20-day rank-return heads, DWA from preceding two epoch task losses; equal mean prediction, seed42."
@@ -519,10 +519,10 @@ features = "factor_frame: data/factors/stock/daily, columns=__all__"
 tags = ["HTZQ", "mlp", "multi_task", "dynamic_weight_average", "factor_combination"]
 
 [[models]]
-model_id = "mdl_000035"
-alpha_id = "mdl_000035"
-run_id = "mdl_000035"
-config = "models/mdl_000035.toml"
+model_id = "mdl_000033"
+alpha_id = "mdl_000033"
+run_id = "mdl_000033"
+config = "models/mdl_000033.toml"
 status = "active"
 display_name = "HTZQ analyst co-coverage residual graph attention alpha"
 description = "Current formal factors for analyst-covered stocks; quarterly six-month coverage, binary adjacency with self-loops, single-head 5D GAT and independent linear skip; scalar return score, seed42."
@@ -535,10 +535,10 @@ features = "analyst_factor_sequence: data/factors/stock/daily, columns=__all__, 
 tags = ["HTZQ", "gat", "analyst_coverage", "residual", "factor_combination"]
 
 [[models]]
-model_id = "mdl_000036"
-alpha_id = "mdl_000036"
-run_id = "mdl_000036"
-config = "models/mdl_000036.toml"
+model_id = "mdl_000034"
+alpha_id = "mdl_000034"
+run_id = "mdl_000034"
+config = "models/mdl_000034.toml"
 status = "active"
 display_name = "HTZQ own-company event XGBoost alpha"
 description = "28 event categories over three calendar months, 20-session half-life; GPU ternary XGBoost, daily return terciles, P(top)-P(bottom). Requires complete canonical event data, not yet supplied."
@@ -551,10 +551,10 @@ features = "stock_events: own 28 categories, source completeness required"
 tags = ["HTZQ", "xgboost", "events", "classification", "alpha_model"]
 
 [[models]]
-model_id = "mdl_000037"
-alpha_id = "mdl_000037"
-run_id = "mdl_000037"
-config = "models/mdl_000037.toml"
+model_id = "mdl_000035"
+alpha_id = "mdl_000035"
+run_id = "mdl_000035"
+config = "models/mdl_000035.toml"
 status = "active"
 display_name = "HTZQ own and associated-company event XGBoost alpha"
 description = "Own 28 plus summed 28 event features of Top3 quarterly co-covered companies, selected without event/label filtering; GPU ternary XGBoost. Complete canonical event data pending."
@@ -567,10 +567,10 @@ features = "stock_events: own28 + summed Top3 related28; six-month quarterly ana
 tags = ["HTZQ", "xgboost", "events", "analyst_coverage", "classification", "alpha_model"]
 
 [[models]]
-model_id = "mdl_000038"
-alpha_id = "mdl_000038"
-run_id = "mdl_000038"
-config = "models/mdl_000038.toml"
+model_id = "mdl_000036"
+alpha_id = "mdl_000036"
+run_id = "mdl_000036"
+config = "models/mdl_000036.toml"
 status = "active"
 display_name = "HTZQ full-cross-section stock Transformer alpha"
 description = "Current formal factors as stock tokens, no position encoding; two post-norm encoders with global keys/values and bounded query blocks, DWA 10/20-day heads and equal mean prediction."
@@ -583,10 +583,10 @@ features = "factor_sequence: data/factors/stock/daily, columns=__all__, length=1
 tags = ["HTZQ", "transformer", "stock_attention", "multi_task", "dwa", "factor_combination"]
 
 [[models]]
-model_id = "mdl_000039"
-alpha_id = "mdl_000039"
-run_id = "mdl_000039"
-config = "models/mdl_000039.toml"
+model_id = "mdl_000037"
+alpha_id = "mdl_000037"
+run_id = "mdl_000037"
+config = "models/mdl_000037.toml"
 status = "active"
 display_name = "XGBoost Optuna GPU price-volume factor combo"
 description = "Manual price-volume and price-volume end-to-end factors; exclude fundamental, analyst and event inputs. Quarterly 60-month rolling windows with 57/3-month train/validation, 5-day sampling and mature 5-day VWAP labels."
@@ -599,10 +599,10 @@ features = "factor_frame: metadata price_volume or e2e tags, excluding fundament
 tags = ["optuna", "gpu", "rolling", "factor_frame", "price_volume"]
 
 [[models]]
-model_id = "mdl_000040"
-alpha_id = "mdl_000040"
-run_id = "mdl_000040"
-config = "models/mdl_000040.toml"
+model_id = "mdl_000038"
+alpha_id = "mdl_000038"
+run_id = "mdl_000038"
+config = "models/mdl_000038.toml"
 status = "active"
 display_name = "XGBoost Optuna GPU fundamental factor combo"
 description = "Fundamental factors excluding price-volume, analyst, event and model-generated inputs. Quarterly 60-month rolling windows with 57/3-month train/validation, 20-day sampling and mature 20-day VWAP labels."
@@ -615,10 +615,10 @@ features = "factor_frame: metadata fundamental tag, excluding price_volume/analy
 tags = ["optuna", "gpu", "rolling", "factor_frame", "fundamental"]
 
 [[models]]
-model_id = "mdl_000043"
-alpha_id = "mdl_000043"
-run_id = "mdl_000043"
-config = "models/mdl_000043.toml"
+model_id = "mdl_000039"
+alpha_id = "mdl_000039"
+run_id = "mdl_000039"
+config = "models/mdl_000039.toml"
 status = "active"
 display_name = "DFZQ TRA2 formal-factor and CNE6 routed alpha"
 description = "Independently fit formal-factor and CNE6 Transformer routes with five heads and mature error feedback, then average their scores."
@@ -631,10 +631,10 @@ features = "60-day histories of valid formal factors and nine CNE6 styles in sep
 tags = ["DFZQ", "tra", "transformer", "barra", "optimal_transport", "factor_combination"]
 
 [[models]]
-model_id = "mdl_000044"
-alpha_id = "mdl_000044"
-run_id = "mdl_000044"
-config = "models/mdl_000044.toml"
+model_id = "mdl_000040"
+alpha_id = "mdl_000040"
+run_id = "mdl_000040"
+config = "models/mdl_000040.toml"
 status = "active"
 display_name = "DBZQ recurrent reinforcement learning factor weights"
 description = "Learns daily long-only factor weights from historical mature RankIC and ICIR with a recurrent policy."

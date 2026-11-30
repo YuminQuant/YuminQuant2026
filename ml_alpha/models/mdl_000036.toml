@@ -1,9 +1,9 @@
-# HTZQ AI61 event XGBoost. Data contract: docs/ANALYST_EVENTS.md.
+# HTZQ AI69 stock-token Transformer. See docs/HUATAI_STOCK_TRANSFORMER.md.
 run_id = "mdl_000036"
 alpha_id = "mdl_000036"
 data_root = "data"
-output_root = "data/models"
-data_version = "htzq61_events_v1"
+output_root = "data/models/stock_v2"
+data_version = "huatai_stock_transformer_local_factors_v1"
 
 [dates]
 train = [20160101, 20260331]
@@ -24,6 +24,10 @@ min_train_days = 500
 id = "future_vwap_return_10d"
 lookahead_days = 11
 
+[[label.auxiliary]]
+id = "future_vwap_return_20d"
+lookahead_days = 21
+
 [universe]
 id = "mkt_all"
 
@@ -33,18 +37,19 @@ exclude_st = true
 exclude_bj = true
 
 [preprocess]
-# Counts are nonnegative; missing source categories must never be imputed.
+# The provider normalizes before labels are joined; targets belong to the model.
 cross_section_transform = "none"
 feature_fill_value = 0.0
 
 [features]
-type = "stock_events"
-root = "data/derived/stock/stock_events"
+type = "factor_sequence"
+root = "data/factors/stock/daily"
 columns = "__all__"
 
 [features.params]
-include_related = false
-active_scope = "own"
+include_model_generated = true
+sequence_length = 1
+history_transform = "mad5_zscore_rank_label"
 
 [materialize]
 predict_batch_size = 20
@@ -57,20 +62,30 @@ write_model_info = true
 write_window_summary = true
 
 [model]
-name = "event_xgboost"
-class = "yq_ml_alpha.models.event_xgb_model.EventXGBoostAlphaModel"
-artifact_dir = "data/model_workspace/mdl_000036/rolling60m_5d_vwap10d/artifacts"
+name = "stock_transformer"
+class = "yq_ml_alpha.models.stock_transformer_model.StockTransformerAlphaModel"
+artifact_dir = "data/model_workspace/mdl_000038/rolling60m_5d_vwap10d/artifacts"
 
 [model.params]
-# Multiclass XGBoost: 600 boosting rounds, three individual trees per round.
-n_estimators = 600
-max_depth = 3
-learning_rate = 0.03
-min_child_weight = 1.0
-subsample = 0.8
-colsample_bytree = 0.8
-reg_lambda = 1.0
-n_jobs = 4
-prediction_batch_size = 10000
+sequence_length = 1
+num_layers = 2
+attention_heads = 2
+feedforward_size = 64
+dropout = 0.1
+# Hidden width of each prediction head; Transformer width is the factor count.
+hidden_size = 256
+negative_slope = 0.01
+weighting = "dwa"
+rank_weight_half_life = 0.5
+dwa_temperature = 2.0
+lr = 0.0001
+weight_decay = 0.0
+epochs = 200
+patience = 20
+# Query blocks see ALL current-date stocks as keys and values.
+batch_size = 5000
+attention_chunk_size = 512
+gradient_checkpointing = true
+min_delta = 0.000000000001
 seed = 42
 device = "cuda"

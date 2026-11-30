@@ -1,6 +1,6 @@
 # DFQ-FactorGCL / 本地因子库版
 
-`mdl_000031` 对应东方证券《因子选股系列之一一七：DFQ-FactorGCL：基于超图卷积
+`mdl_000029` 对应东方证券《因子选股系列之一一七：DFQ-FactorGCL：基于超图卷积
 神经网络和时间残差对比学习的股票收益预测模型》。实现参照报告 pp19–23 超图、
 pp29–32 对比损失、pp33–35 完整 FactorGCL 结构与 pp38–39 数据/参数。
 本地输入采用有效正式因子，归入 alpha 因子合成模型，券商 tag 为 `DFZQ`。
@@ -120,12 +120,12 @@ T 日收盘训练时训练/验证样本末日不晚于 T−11，并按同一最�
 
 ## Artifacts and commands / 产物与命令
 
-- `data/model_workspace/mdl_000031/artifacts/<window_id>/model.pkl`：两个编码器、共享
+- `data/model_workspace/mdl_000031/rolling60m_5d_vwap10d/artifacts/<window_id>/model.pkl`：两个编码器、共享
   超图/投影模块、原型、预测头、列顺序、参数和诊断。
 - 同目录 `model.manifest.json`、`model_info.json`、`loss_history.parquet`：窗口身份、
   最晚未来读取日期、最佳 IC、各损失和缺失配对统计。
-- `data/models/<YYYY>/<YYYYMMDD>.parquet`：按 `trade_date`/`ts_code` 合并
-  `mdl_000031` float32 分数列，分数越大预测收益排名越高，不是收益百分比。
+- `data/models/stock_v2/<YYYY>/<YYYYMMDD>.parquet`：按 `trade_date`/`ts_code` 合并
+  `mdl_000029` float32 分数列，分数越大预测收益排名越高，不是收益百分比。
 
 本次检查时，本地和 xz336 均尚未发现概念派生库的 `manifest.json`。训练前需先准备已有 Rust
 接口对应的数据，或者同步兼容的派生库；本次没有启动生成：
@@ -137,9 +137,9 @@ cargo run --release --manifest-path factor_engine\Cargo.toml -- derive-hist-conc
 $py = 'D:\Users\Devin\anaconda383\python.exe'
 $env:PATH = 'D:\Users\Devin\anaconda383;D:\Users\Devin\anaconda383\Library\bin;D:\Users\Devin\anaconda383\Scripts;' + $env:PATH
 $env:PYTHONPATH = (Join-Path (Get-Location) 'ml_alpha')
-& $py -B -u -m yq_ml_alpha model-train --config ml_alpha\models\mdl_000031.toml
-& $py -B -u -m yq_ml_alpha model-predict --config ml_alpha\models\mdl_000031.toml
-# Combined: model-run --config ml_alpha\models\mdl_000031.toml
+& $py -B -u -m yq_ml_alpha model-train --config ml_alpha\models\mdl_000029.toml
+& $py -B -u -m yq_ml_alpha model-predict --config ml_alpha\models\mdl_000029.toml
+# Combined: model-run --config ml_alpha\models\mdl_000029.toml
 ```
 
 服务器准备好依赖和数据后：
@@ -147,7 +147,7 @@ $env:PYTHONPATH = (Join-Path (Get-Location) 'ml_alpha')
 ```bash
 cd /home/wym/YuminQuant2026
 export PYTHONPATH="$PWD/ml_alpha${PYTHONPATH:+:$PYTHONPATH}"
-python -B -u -m yq_ml_alpha model-run --config ml_alpha/models/mdl_000031.toml
+python -B -u -m yq_ml_alpha model-run --config ml_alpha/models/mdl_000029.toml
 ```
 
 本轮仅静态检查，不执行测试、训练、预测或全量生成；不提交测试脚本/产物。

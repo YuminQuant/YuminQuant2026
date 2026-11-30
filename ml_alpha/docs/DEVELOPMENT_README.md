@@ -95,7 +95,7 @@ OpenMP conflicts through environment consistency, not the unsafe duplicate-runti
 `analyst_raw40_sequence` 以同一覆盖股票provider包装 Rust 的
 `derive-analyst-gat-inputs` 三列输入，完整40日原始窗口先于模型预处理计算。
 窗口不完整行不进入图；新派生输入身份仅对该provider加入manifest，原
-`mdl_000035` 正式因子库输入的身份不变。正式输出见
+`mdl_000033` 正式因子库输入的身份不变。正式输出见
 [ANALYST_COVERAGE_GAT_40D.md](ANALYST_COVERAGE_GAT_40D.md)。
 
 多标签训练在 `[label]` 主标签之外使用 `[[label.auxiliary]]`（id、lookahead_days），
@@ -125,7 +125,7 @@ HIST 的主营业务 I 分类关系由 Rust `derive-hist-concepts` 生产。
 日线 FactorVAE 系列使用 `diversify_sequence` 入口。后验分支用于训练，验证和预测调用先验。
 见 [FACTOR_VAE.md](FACTOR_VAE.md)。
 
-`mdl_000030` 的 DFQ-TimesNet 同样使用 `factor_sequence`，通过
+`mdl_000028` 的 DFQ-TimesNet 同样使用 `factor_sequence`，通过
 `features.params.history_transform="zscore_clip3"` 对每个历史截面先 z-score、后 clip。
 该可选变换写入 provider 数据身份；未指定时保留现有 MAD5/zscore 及旧默认指纹。
 网络不跨股票交互，完整日期 MSE 可通过股票分块梯度累积执行，每日期只更新一次参数。
@@ -138,7 +138,7 @@ HIST 的主营业务 I 分类关系由 Rust `derive-hist-concepts` 生产。
 该声明默认 0，原配置窗口及默认 manifest 不变。未来 reader 只在训练期间创建，
 验证/预测只用历史输入。见 [DFQ_FACTOR_GCL.md](DFQ_FACTOR_GCL.md)。
 
-`mdl_000032` 的变分 Neural ODE 使用普通 `factor_sequence`，只重构已观测的
+`mdl_000030` 的变分 Neural ODE 使用普通 `factor_sequence`，只重构已观测的
 30 日历史，复用公共标签到期边界，无需未来特征监督或新的派生库。
 纯 PyTorch 固定 RK4 通过时间段激活重算控制显存，收益头读取重构终值；
 验证/预测采用后验均值初值。模型结构、工程参数与 CLI 见

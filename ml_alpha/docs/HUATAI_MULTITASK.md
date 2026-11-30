@@ -6,8 +6,8 @@
 
 | Config | Loss weighting | Output |
 | --- | --- | --- |
-| `models/mdl_000033.toml` | Uncertainty weighting (UW) | mean(10-day head, 20-day head) |
-| `models/mdl_000034.toml` | Dynamic weight average (DWA) | mean(10-day head, 20-day head) |
+| `models/mdl_000031.toml` | Uncertainty weighting (UW) | mean(10-day head, 20-day head) |
+| `models/mdl_000032.toml` | Dynamic weight average (DWA) | mean(10-day head, 20-day head) |
 
 两份配置共用 `MultiTaskAlphaModel`，分别训练独立权重，不互相融合，不新增正式端到端因子。
 没有重复实现报告的单任务 MLP 对照组，也不实现概述章节中的 MMoE、cross-stitch 等扩展。
@@ -130,19 +130,19 @@ GPU只接收当前股票块；两份模型应顺序训练。无磁盘预处理�
 
 ## Artifacts and CLI / 产物与命令
 
-权重：`data/model_workspace/<model_id>/artifacts/<window_id>/model.pkl`，包含两个输出头、
+权重：`[model].artifact_dir/<window_id>/model.pkl`，包含两个输出头、
 共享层、UW方差参数（如适用）、特征/标签顺序及诊断。
 同目录公共manifest覆盖两项标签和期限；`loss_history.parquet` 按任务记录训练/验证
 WMSE和任务权重，另记录总训练损失、早停评分和耗时。
-预测合并写入 `data/models/<YYYY>/<YYYYMMDD>.parquet` 的 `mdl_000033` / `mdl_000034` 列。
+预测合并写入 `data/models/stock_v2/<YYYY>/<YYYYMMDD>.parquet` 的 `mdl_000031` / `mdl_000032` 列。
 
 仓库根目录运行（本次未执行）：
 
 ```powershell
 $py = 'D:\Users\Devin\anaconda383\python.exe'
 $env:PYTHONPATH = (Join-Path (Get-Location) 'ml_alpha')
-& $py -B -u -m yq_ml_alpha model-run --config ml_alpha\models\mdl_000033.toml
-& $py -B -u -m yq_ml_alpha model-run --config ml_alpha\models\mdl_000034.toml
+& $py -B -u -m yq_ml_alpha model-run --config ml_alpha\models\mdl_000031.toml
+& $py -B -u -m yq_ml_alpha model-run --config ml_alpha\models\mdl_000032.toml
 # Separate: model-train / model-predict with the same --config.
 ```
 
@@ -150,8 +150,8 @@ $env:PYTHONPATH = (Join-Path (Get-Location) 'ml_alpha')
 
 ```bash
 cd /home/wym/YuminQuant/YuminQuant2026
-python -B -u -m yq_ml_alpha model-run --config ml_alpha/models/mdl_000033.toml
-python -B -u -m yq_ml_alpha model-run --config ml_alpha/models/mdl_000034.toml
+python -B -u -m yq_ml_alpha model-run --config ml_alpha/models/mdl_000031.toml
+python -B -u -m yq_ml_alpha model-run --config ml_alpha/models/mdl_000032.toml
 ```
 
 本次仅静态检查，不运行测试、训练、预测或派生数据生成。

@@ -1,12 +1,12 @@
 # Huatai AI 58 / 分析师共同覆盖 GAT
 
-`mdl_000035` 参考华泰研究 2022-07-07《人工智能58：分析师共同覆盖因子和图神经网络》
+`mdl_000033` 参考华泰研究 2022-07-07《人工智能58：分析师共同覆盖因子和图神经网络》
 第6页关系构建、第24–26页GAT结构与公式。输入是正式因子，归入因子合成模型，
 券商tag为 `HTZQ`；最终每只合格股票输出一个模型分数。
 
 另有独立正式因子 `analyst_coverage_gat_40d`，从原始行情派生报告的三项40日输入，
 复用同一GAT，写入正式因子库；详见 [三输入正式因子](ANALYST_COVERAGE_GAT_40D.md)。
-`mdl_000035` 继续使用全部有效正式因子，不替换其输入或模型编号。
+`mdl_000033` 继续使用全部有效正式因子，不替换其输入或模型编号。
 
 本轮实现报告的单层残差GAT，不重复添加线性对照组，也不新增前文的确定性
 共同覆盖动量、反转、换手率和波动率因子。这些因子属于独立的公式因子生产范围。
@@ -112,10 +112,10 @@ report_date_lte_snapshot及institution_split_author。首次写快照前原子�
 
 ## Artifacts and CLI / 产物与命令
 
-- `data/model_workspace/mdl_000035/artifacts/<window_id>/model.pkl`：PyTorch checkpoint。
+- `data/model_workspace/mdl_000035/rolling60m_5d_vwap10d/artifacts/<window_id>/model.pkl`：PyTorch checkpoint。
 - 同目录manifest、model_info.json、loss_history.parquet：输入/覆盖身份、网络参数、
   每轮MSE、验证评分、早停和耗时。
-- `data/models/<year>/<YYYYMMDD>.parquet`：公共写入器合并 `mdl_000035` 分数列。
+- `data/models/stock_v2/<year>/<YYYYMMDD>.parquet`：公共写入器合并 `mdl_000033` 分数列。
 
 仓库根目录运行，开发时未执行以下生成、训练或预测命令：
 
@@ -127,9 +127,9 @@ cargo run --release --manifest-path factor_engine\Cargo.toml -- derive-analyst-c
   --asset stock --start-date 20160104 --end-date 20260424 `
   --window-months 6 --date-batch-size 20
 
-& $py -B -u -m yq_ml_alpha model-train --config ml_alpha\models\mdl_000035.toml
-& $py -B -u -m yq_ml_alpha model-predict --config ml_alpha\models\mdl_000035.toml
-# Combined: model-run --config ml_alpha\models\mdl_000035.toml
+& $py -B -u -m yq_ml_alpha model-train --config ml_alpha\models\mdl_000033.toml
+& $py -B -u -m yq_ml_alpha model-predict --config ml_alpha\models\mdl_000033.toml
+# Combined: model-run --config ml_alpha\models\mdl_000033.toml
 ```
 
 xz336 数据与PyTorch CUDA环境准备好后：
@@ -138,7 +138,7 @@ xz336 数据与PyTorch CUDA环境准备好后：
 cd /home/wym/YuminQuant/YuminQuant2026
 cargo run --release --manifest-path factor_engine/Cargo.toml -- derive-analyst-coverage \
   --asset stock --start-date 20160104 --end-date 20260424 --window-months 6 --date-batch-size 20
-python -B -u -m yq_ml_alpha model-run --config ml_alpha/models/mdl_000035.toml
+python -B -u -m yq_ml_alpha model-run --config ml_alpha/models/mdl_000033.toml
 ```
 
 本次只做静态代码审查、Python语法及配置检查、Rust格式检查；未编译Rust，

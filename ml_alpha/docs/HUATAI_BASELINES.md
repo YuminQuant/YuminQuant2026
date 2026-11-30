@@ -28,7 +28,7 @@ GaussianNB/LDA/QDA 保留分类接口。LDA/QDA 是判别分析，并非朴素�
 | `mdl_000016` | MLP, F → 40 → 10 → 1 | Tanh 隐藏层，线性回归头，MSE |
 | `mdl_000017` | RNN, 2 × 100 | 连续 5 个交易日因子序列，MSE |
 | `mdl_000018` | GRU, 2 × 100 | 连续 5 个交易日因子序列，MSE |
-| `mdl_000019`–`mdl_000026` | Existing models / 旧模型 | 只迁移编号，见下表 |
+| `mdl_000019`–`mdl_000024` | Existing models / 旧模型 | 只迁移编号，见下表 |
 
 Classifier scores rank stocks in the same daily signal table as regressors.
 They are not estimates of returns. There is no automatic class threshold during
@@ -101,9 +101,11 @@ sqrt(F) 适配本地特征数；AdaBoost 100 棵深度 3 树、lr=0.05；GBDT 30
 样本上拟合并随模型保存，默认不开启。分类验证输出 AUC，回归输出 MSE；组合收益
 和 IC 仍应使用项目独立回测入口。
 
-## Migration / 旧编号迁移
+## Migration / 历史编号迁移
 
-| Old ID | New ID | Model |
+[Current registry and numbering migration](MODEL_IDS.md)
+
+| Old ID | ID at the time | Model |
 | --- | --- | --- |
 | `mdl_000006` | `mdl_000019` | LSTM |
 | `mdl_000007` | `mdl_000020` | LightGBM + Optuna |

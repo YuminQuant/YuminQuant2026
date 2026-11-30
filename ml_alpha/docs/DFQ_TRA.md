@@ -1,4 +1,4 @@
-# DFQ-TRA tra2 / mdl_000043
+# DFQ-TRA tra2 / mdl_000039
 
 东方证券第 97 篇研报的 tra2 接入为因子合成模型。GP 路使用现有有效正式因子，包含已入库的端到端因子，公共选列层排除 deprecated 和自身列。RISK 路使用 CNE6 的 9 项一级风格暴露。两路分别使用过去 60 个交易日历史，逐日做 MAD5 缩尾、截面 z-score 和缺失填 0。两路使用同一股票键，由 GP 的完整历史确定合格股票。Barra 缺值在归一化后置零。
 
@@ -13,9 +13,9 @@
 
 - 每路的 2 层 Transformer 隐宽 128，4 个注意力头，FFN 256。五个预测头共享 Transformer 编码。路由器拼接当前隐藏状态和误差 LSTM 的最后隐状态，再产生加权概率。
 - 训练使用软 Gumbel-Softmax，温度 10。验证和预测使用同温度的确定性 Softmax。训练目标为收益 MSE、去对角的预测头相关系数平方均值和 Sinkhorn 软分配交叉熵。相关性权重 0.1、Sinkhorn 温度 0.1、20 次缩放。OT 权重从 1 开始，每次优化乘 0.99。
-- 每个窗口保存两路最佳权重。预测直接对两路分数做 50/50 平均，输出一列 `mdl_000043` 到 `data/models/YYYY/YYYYMMDD.parquet`。权重位于 `data/model_workspace/mdl_000043/rolling60m_5d_vwap10d/artifacts/<window_id>/model.pkl`。
+- 每个窗口保存两路最佳权重。预测直接对两路分数做 50/50 平均，输出一列 `mdl_000039` 到 `data/models/stock_v2/YYYY/YYYYMMDD.parquet`。权重位于 `data/model_workspace/mdl_000043/rolling60m_5d_vwap10d/artifacts/<window_id>/model.pkl`。
 
 ```powershell
-& $py -B -u -m yq_ml_alpha model-train --config ml_alpha\models\mdl_000043.toml
-& $py -B -u -m yq_ml_alpha model-predict --config ml_alpha\models\mdl_000043.toml
+& $py -B -u -m yq_ml_alpha model-train --config ml_alpha\models\mdl_000039.toml
+& $py -B -u -m yq_ml_alpha model-predict --config ml_alpha\models\mdl_000039.toml
 ```

@@ -1,7 +1,7 @@
-run_id = "mdl_000044"
-alpha_id = "mdl_000044"
+run_id = "mdl_000040_logsig"
+alpha_id = "mdl_000040_logsig"
 data_root = "data"
-output_root = "data/models"
+output_root = "data/models/stock_v2"
 data_version = "dbzq_rrl_mature_rank_ic_v1"
 
 [dates]
@@ -37,7 +37,7 @@ cross_section_transform = "none"
 [features]
 type = "rrl_factor_frame"
 root = "data/factors/stock/daily"
-columns = "__all__"
+columns = ["logsig_alpha_v", "logsig_alpha_c", "logsig_alpha_oc", "logsig_alpha_hl"]
 
 [features.params]
 include_model_generated = true
@@ -58,7 +58,7 @@ write_window_summary = false
 [model]
 name = "dbzq_rrl"
 class = "yq_ml_alpha.models.rrl_model.RRLAlphaModel"
-artifact_dir = "data/model_workspace/mdl_000044/artifacts"
+artifact_dir = "data/model_workspace/mdl_000044_logsig/artifacts"
 
 [model.params]
 hidden_size = 32

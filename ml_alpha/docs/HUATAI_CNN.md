@@ -1,13 +1,13 @@
 # Huatai factor-time CNN / 华泰因子时序卷积网络
 
-`models/mdl_000027.toml` implements the architecture in 华泰证券《人工智能选股之
+`models/mdl_000025.toml` implements the architecture in 华泰证券《人工智能选股之
 卷积神经网络》（华泰人工智能系列之十五，2019-02-13），pp11–14、图15。
 It is a factor-combination model, using the existing formal factor library.
 It does not require raw-price images or a new Rust derived-data pipeline.
 
 按用户要求，直接替换 `models/cnn_model.py:CNNAlphaModel` 中原有的单日 Conv1d
-实现，保留类路径。原来没有对应的正式编号配置；本次追加 `mdl_000027`，其他编号
-保持不变。旧一维 CNN 权重不能复用，加载缺少序列参数的旧 checkpoint 会明确报错。
+实现，保留类路径。当前配置编号为 `mdl_000025`。旧一维 CNN 权重不能复用，加载缺少
+序列参数的旧 checkpoint 会明确报错。
 
 ## Architecture / 结构
 
@@ -73,9 +73,9 @@ MLP 的分批 CPU 前向。模型输入内存随 N×F×5 增长，不是只读�
 $py = 'D:\Users\Devin\anaconda383\python.exe'
 $env:PATH = 'D:\Users\Devin\anaconda383;D:\Users\Devin\anaconda383\Library\bin;D:\Users\Devin\anaconda383\Scripts;' + $env:PATH
 $env:PYTHONPATH = (Join-Path (Get-Location) 'ml_alpha')
-& $py -B -u -m yq_ml_alpha model-train --config ml_alpha\models\mdl_000027.toml
-& $py -B -u -m yq_ml_alpha model-predict --config ml_alpha\models\mdl_000027.toml
-# Combined: model-run --config ml_alpha\models\mdl_000027.toml
+& $py -B -u -m yq_ml_alpha model-train --config ml_alpha\models\mdl_000025.toml
+& $py -B -u -m yq_ml_alpha model-predict --config ml_alpha\models\mdl_000025.toml
+# Combined: model-run --config ml_alpha\models\mdl_000025.toml
 ```
 
 服务器采用相同配置，在已准备好的 Python 环境中：
@@ -83,9 +83,9 @@ $env:PYTHONPATH = (Join-Path (Get-Location) 'ml_alpha')
 ```bash
 cd /home/wym/YuminQuant2026
 export PYTHONPATH="$PWD/ml_alpha${PYTHONPATH:+:$PYTHONPATH}"
-python -B -u -m yq_ml_alpha model-run --config ml_alpha/models/mdl_000027.toml
+python -B -u -m yq_ml_alpha model-run --config ml_alpha/models/mdl_000025.toml
 ```
 
-权重和诊断在 `data/model_workspace/mdl_000027/artifacts/<window_id>/`。
-预测写入 `data/models/<YYYY>/<YYYYMMDD>.parquet` 的 `mdl_000027` float32 列。
+权重和诊断在 `data/model_workspace/mdl_000027/rolling60m_5d_vwap10d/artifacts/<window_id>/`。
+预测写入 `data/models/stock_v2/<YYYY>/<YYYYMMDD>.parquet` 的 `mdl_000025` float32 列。
 配置、代码接入不代表已执行训练或验证研报收益；服务器依赖和数据仍需先行准备。

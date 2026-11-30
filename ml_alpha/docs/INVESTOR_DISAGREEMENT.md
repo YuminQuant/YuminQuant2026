@@ -1,6 +1,6 @@
 # Investor recognition and disagreement / 投资者认可度与分歧
 
-`mdl_000028` implements the tree-model ensemble from 华泰证券《机器学习模拟投资者
+`mdl_000026` implements the tree-model ensemble from 华泰证券《机器学习模拟投资者
 分歧》（人工智能系列80，2024-06-15），p7 图9及 pp13–14 的认可度/复合因子。
 This is a factor-combination model. Existing formal factors supply its input;
 it does not need raw-bar sequences, Rust derived data, analyst coverage or fund
@@ -82,12 +82,12 @@ Welford 算法累计均值/方差。不会构造 N×50 的全量预测表。所�
 保留到完整截面标准化结束。模型数量增加会线性增加训练和推理工作量；此处没有训练
 或性能实测结论。
 
-- `data/model_workspace/mdl_000028/artifacts/<window_id>/model.pkl`：整个集成及子集映射。
+- `data/model_workspace/mdl_000028/rolling60m_5d_vwap10d/artifacts/<window_id>/model.pkl`：整个集成及子集映射。
 - 同目录 `model.manifest.json`：公共配置、窗口、特征指纹。
 - `model_info.json`：实际参数、LightGBM 版本、每位投资者列名/种子、验证指标。
 - `investor_history.parquet`：每位投资者的编号、种子、特征数和拟合耗时。
-- `data/models/<YYYY>/<YYYYMMDD>.parquet`：`trade_date`、`ts_code` 键下的
-  `mdl_000028` float32 分数列。
+- `data/models/stock_v2/<YYYY>/<YYYYMMDD>.parquet`：`trade_date`、`ts_code` 键下的
+  `mdl_000026` float32 分数列。
 
 不新增磁盘预处理缓存，不写 C 盘缓存。50 个子模型作为一个
 model artifact 保存，仍使用公共 model-train/model-predict 工作流。
@@ -100,9 +100,9 @@ model artifact 保存，仍使用公共 model-train/model-predict 工作流。
 $py = 'D:\Users\Devin\anaconda383\python.exe'
 $env:PATH = 'D:\Users\Devin\anaconda383;D:\Users\Devin\anaconda383\Library\bin;D:\Users\Devin\anaconda383\Scripts;' + $env:PATH
 $env:PYTHONPATH = (Join-Path (Get-Location) 'ml_alpha')
-& $py -B -u -m yq_ml_alpha model-train --config ml_alpha\models\mdl_000028.toml
-& $py -B -u -m yq_ml_alpha model-predict --config ml_alpha\models\mdl_000028.toml
-# Combined: model-run --config ml_alpha\models\mdl_000028.toml
+& $py -B -u -m yq_ml_alpha model-train --config ml_alpha\models\mdl_000026.toml
+& $py -B -u -m yq_ml_alpha model-predict --config ml_alpha\models\mdl_000026.toml
+# Combined: model-run --config ml_alpha\models\mdl_000026.toml
 ```
 
 服务器在具备 GPU LightGBM 及项目数据的环境中使用相同配置：
@@ -110,7 +110,7 @@ $env:PYTHONPATH = (Join-Path (Get-Location) 'ml_alpha')
 ```bash
 cd /home/wym/YuminQuant2026
 export PYTHONPATH="$PWD/ml_alpha${PYTHONPATH:+:$PYTHONPATH}"
-python -B -u -m yq_ml_alpha model-run --config ml_alpha/models/mdl_000028.toml
+python -B -u -m yq_ml_alpha model-run --config ml_alpha/models/mdl_000026.toml
 ```
 
 本次代码接入不安装服务器依赖、不生成数据、不执行测试或训练。

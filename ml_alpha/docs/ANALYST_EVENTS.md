@@ -5,8 +5,8 @@
 
 | 配置 | 输入 | 输出 |
 |---|---|---|
-| `mdl_000036` | 自身28类衰减事件次数 | `P(最高收益组) − P(最低收益组)` |
-| `mdl_000037` | 自身28类＋Top3直接关联公司28类之和，共56维 | 同上 |
+| `mdl_000034` | 自身28类衰减事件次数 | `P(最高收益组) − P(最低收益组)` |
+| `mdl_000035` | 自身28类＋Top3直接关联公司28类之和，共56维 | 同上 |
 
 两个配置共用 `EventXGBoostAlphaModel`，属于事件驱动alpha模型，tag为`HTZQ`，
 不是GAT，也不重复添加新的通用因子回归器。预测输出范围为[-1,1]。
@@ -154,13 +154,13 @@ $env:PYTHONPATH = (Join-Path (Get-Location) 'ml_alpha')
 cargo run --release --manifest-path factor_engine\Cargo.toml -- derive-stock-events `
   --asset stock --start-date 20160104 --end-date 20260424 --date-batch-size 120
 
-# mdl_000037 additionally requires quarterly analyst coverage.
+# mdl_000035 additionally requires quarterly analyst coverage.
 cargo run --release --manifest-path factor_engine\Cargo.toml -- derive-analyst-coverage `
   --asset stock --start-date 20160104 --end-date 20260424 `
   --window-months 6 --date-batch-size 20
 
-& $py -B -u -m yq_ml_alpha model-run --config ml_alpha\models\mdl_000036.toml
-& $py -B -u -m yq_ml_alpha model-run --config ml_alpha\models\mdl_000037.toml
+& $py -B -u -m yq_ml_alpha model-run --config ml_alpha\models\mdl_000034.toml
+& $py -B -u -m yq_ml_alpha model-run --config ml_alpha\models\mdl_000035.toml
 # Separate steps: model-train / model-predict with the same --config.
 ```
 
@@ -169,10 +169,10 @@ cargo run --release --manifest-path factor_engine\Cargo.toml -- derive-analyst-c
 xz336同样从`/home/wym/YuminQuant/YuminQuant2026`运行，将路径分隔符换为`/`即可；
 需自行准备完整事件数据、XGBoost CUDA环境及10日VWAP标签，不会自动下载事件源。
 
-- 权重：`data/model_workspace/mdl_000036/artifacts/<window_id>/model.pkl`，
-  `mdl_000037`使用自己的同级目录；保存原生XGBoost Booster的模型对象。
+- 权重：`data/model_workspace/mdl_000036/rolling60m_5d_vwap10d/artifacts/<window_id>/model.pkl`，
+  `mdl_000035`使用自己的同级目录；保存原生XGBoost Booster的模型对象。
 - 同目录manifest记录配置／输入身份，`model_info.json`记录类顺序、特征、参数及最终损失，
   `loss_history.parquet`只记录固定600轮结束时的一条训练／验证损失，而非伪造逐轮曲线。
-- 预测：公共写入器合并到`data/models/<year>/<date>.parquet`，列为`mdl_000036`／`mdl_000037`。
+- 预测：公共写入器合并到`data/models/stock_v2/<year>/<date>.parquet`，列为`mdl_000034`／`mdl_000035`。
 
 本轮只做代码和配置接入及静态检查，不运行测试、Rust构建、数据生成、训练或预测。

@@ -41,8 +41,8 @@ python -B -u -m yq_ml_alpha factor-predict --config ml_alpha/factors/logsig_alph
 
 ## RRL 因子合成
 
-`mdl_000044.toml` 默认选取有效正式手工与 ML 因子，按日期和股票外连接。
-显式四列对照配置 `mdl_000044_logsig.toml` 使用独立的权重和信号目录。
+`mdl_000040.toml` 默认选取有效正式手工与 ML 因子，按日期和股票外连接。
+显式四列对照配置 `mdl_000040_logsig.toml` 使用独立的权重目录和信号列。
 全因子的列顺序随权重保存，预测按该窗口的训练清单读取。
 所有输入按交易日 MAD5 缩尾、截面标准化，统计仅使用有效观测。
 每只股票按其有效列的权重和重新归一，完全缺失的股票输出空值。
@@ -64,9 +64,9 @@ GRU 为每条 12 步轨迹重新从零初始化，每步间隔 20 个交易日�
 训练设备搬运一次。运行 RRL 需要 PyTorch 和 SciPy 1.10+，可安装 `ml_alpha[rrl]`。
 
 ```powershell
-python -B -u -m yq_ml_alpha model-train --config ml_alpha/models/mdl_000044.toml
-python -B -u -m yq_ml_alpha model-predict --config ml_alpha/models/mdl_000044.toml
+python -B -u -m yq_ml_alpha model-train --config ml_alpha/models/mdl_000040.toml
+python -B -u -m yq_ml_alpha model-predict --config ml_alpha/models/mdl_000040.toml
 ```
 
 权重按季度写入 `data/model_workspace/mdl_000044/artifacts/` 下的窗口目录。
-信号走公共模型写出入口，落在 `data/models/mdl_000044/`。
+信号走公共模型写出入口，落在 `data/models/stock_v2/YYYY/YYYYMMDD.parquet`。

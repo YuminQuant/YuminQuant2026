@@ -1,9 +1,9 @@
-# HTZQ analyst-coverage GAT, local formal-factor inputs. See docs/ANALYST_COVERAGE_GAT.md.
+# HTZQ AI61 event XGBoost. Data contract: docs/ANALYST_EVENTS.md.
 run_id = "mdl_000035"
 alpha_id = "mdl_000035"
 data_root = "data"
-output_root = "data/models"
-data_version = "analyst_coverage_gat_local_factors_v1"
+output_root = "data/models/stock_v2"
+data_version = "htzq61_events_v1"
 
 [dates]
 train = [20160101, 20260331]
@@ -33,21 +33,21 @@ exclude_st = true
 exclude_bj = true
 
 [preprocess]
-# History normalization is owned by the sequence provider; labels by the model.
+# Counts are nonnegative; missing source categories must never be imputed.
 cross_section_transform = "none"
 feature_fill_value = 0.0
 
 [features]
-type = "analyst_factor_sequence"
-root = "data/factors/stock/daily"
+type = "stock_events"
+root = "data/derived/stock/stock_events"
 columns = "__all__"
 
 [features.params]
-include_model_generated = true
-sequence_length = 1
-history_transform = "mad5_zscore_rank_label"
+include_related = true
+active_scope = "own"
 coverage_root = "data/derived/stock/analyst_coverage"
 coverage_window_months = 6
+top_neighbors = 3
 
 [materialize]
 predict_batch_size = 20
@@ -60,22 +60,20 @@ write_model_info = true
 write_window_summary = true
 
 [model]
-name = "analyst_coverage_gat"
-class = "yq_ml_alpha.models.analyst_coverage_gat_model.AnalystCoverageGATAlphaModel"
-artifact_dir = "data/model_workspace/mdl_000035/rolling60m_5d_vwap10d/artifacts"
+name = "event_xgboost"
+class = "yq_ml_alpha.models.event_xgb_model.EventXGBoostAlphaModel"
+artifact_dir = "data/model_workspace/mdl_000037/rolling60m_5d_vwap10d/artifacts"
 
 [model.params]
-sequence_length = 1
-hidden_size = 5
-negative_slope = 0.2
-epochs = 100
-patience = 10
-lr = 0.0005
-weight_decay = 0.0
-# Project stock inputs in chunks; every attention query still sees ALL neighbors.
-batch_size = 5000
-graph_chunk_size = 512
-gradient_checkpointing = true
-min_delta = 0.000000000001
+# Multiclass XGBoost: 600 boosting rounds, three individual trees per round.
+n_estimators = 600
+max_depth = 3
+learning_rate = 0.03
+min_child_weight = 1.0
+subsample = 0.8
+colsample_bytree = 0.8
+reg_lambda = 1.0
+n_jobs = 4
+prediction_batch_size = 10000
 seed = 42
 device = "cuda"

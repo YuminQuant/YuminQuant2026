@@ -1,6 +1,6 @@
 # DFQ-TimesNet / 本地因子序列版
 
-`mdl_000030` 基于东方证券《因子选股系列之一一八：DFQ-TimesNet，捕捉量价特征
+`mdl_000028` 基于东方证券《因子选股系列之一一八：DFQ-TimesNet，捕捉量价特征
 周期规律，提升股票收益预测效果》（2026-04-16）第 9–17 页的网络与训练说明。
 本版本由用户选择使用全部有效正式因子的历史序列，归入 **alpha 因子合成模型**，
 tag 为 `DFZQ`；没有向端到端因子目录新增同名配置。
@@ -91,12 +91,12 @@ lr=0.00009、最多 200 epochs、每轮随机选最多 100 个训练日期（无
 
 ## Artifacts and CLI / 产物与命令
 
-- `data/model_workspace/mdl_000030/artifacts/<window_id>/model.pkl`：PyTorch checkpoint，
+- `data/model_workspace/mdl_000030/rolling60m_5d_vwap10d/artifacts/<window_id>/model.pkl`：PyTorch checkpoint，
   含特征列顺序、参数、最佳平均权重与诊断。
 - 同目录 `model.manifest.json`、`model_info.json`、`loss_history.parquet`：公共身份校验、
   模型说明、每轮训练 MSE/验证 IC/早停及平滑记录。
-- `data/models/<YYYY>/<YYYYMMDD>.parquet`：公共写入器按 `trade_date`、`ts_code`
-  合并 `mdl_000030` 分数列，不在正式因子库写中间列。
+- `data/models/stock_v2/<YYYY>/<YYYYMMDD>.parquet`：公共写入器按 `trade_date`、`ts_code`
+  合并 `mdl_000028` 分数列，不在正式因子库写中间列。
 
 在仓库根目录运行（本次没有执行以下命令）：
 
@@ -104,9 +104,9 @@ lr=0.00009、最多 200 epochs、每轮随机选最多 100 个训练日期（无
 $py = 'D:\Users\Devin\anaconda383\python.exe'
 $env:PATH = 'D:\Users\Devin\anaconda383;D:\Users\Devin\anaconda383\Library\bin;D:\Users\Devin\anaconda383\Scripts;' + $env:PATH
 $env:PYTHONPATH = (Join-Path (Get-Location) 'ml_alpha')
-& $py -B -u -m yq_ml_alpha model-train --config ml_alpha\models\mdl_000030.toml
-& $py -B -u -m yq_ml_alpha model-predict --config ml_alpha\models\mdl_000030.toml
-# Combined: model-run --config ml_alpha\models\mdl_000030.toml
+& $py -B -u -m yq_ml_alpha model-train --config ml_alpha\models\mdl_000028.toml
+& $py -B -u -m yq_ml_alpha model-predict --config ml_alpha\models\mdl_000028.toml
+# Combined: model-run --config ml_alpha\models\mdl_000028.toml
 ```
 
 服务器准备好数据库与 PyTorch CUDA 环境后：
@@ -114,7 +114,7 @@ $env:PYTHONPATH = (Join-Path (Get-Location) 'ml_alpha')
 ```bash
 cd /home/wym/YuminQuant2026
 export PYTHONPATH="$PWD/ml_alpha${PYTHONPATH:+:$PYTHONPATH}"
-python -B -u -m yq_ml_alpha model-run --config ml_alpha/models/mdl_000030.toml
+python -B -u -m yq_ml_alpha model-run --config ml_alpha/models/mdl_000028.toml
 ```
 
 仅静态代码检查，不运行测试、训练、预测或派生数据生产，不写 C 盘缓存。

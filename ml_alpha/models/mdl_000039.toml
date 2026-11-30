@@ -1,7 +1,8 @@
 run_id = "mdl_000039"
 alpha_id = "mdl_000039"
 data_root = "data"
-output_root = "data/models"
+output_root = "data/models/stock_v2"
+data_version = "dfq_tra2_formal_factors_cne6_v1"
 
 [dates]
 train = [20160101, 20260331]
@@ -19,8 +20,8 @@ validation_lookback = "3m"
 min_train_days = 500
 
 [label]
-id = "future_vwap_return_5d"
-lookahead_days = 6
+id = "future_vwap_return_10d"
+lookahead_days = 11
 
 [universe]
 id = "mkt_all"
@@ -31,93 +32,60 @@ exclude_st = true
 exclude_bj = true
 
 [preprocess]
-cross_section_transform = "rank_gauss"
+cross_section_transform = "none"
 feature_fill_value = 0.0
 
 [features]
-type = "factor_frame"
+type = "tra_factor_sequence"
 root = "data/factors/stock/daily"
 columns = "__all__"
 
 [features.params]
+sequence_length = 60
 include_model_generated = true
-include_tags_any = ["price_volume", "e2e"]
-exclude_tags_any = ["fundamental", "analyst", "analyst_coverage", "events"]
+barra_model = "CNE6"
+barra_columns = ["DIVIDEND_YIELD", "GROWTH", "LIQUIDITY", "MOMENTUM", "QUALITY", "SENTIMENT", "SIZE", "VALUE", "VOLATILITY"]
 
 [materialize]
-cache_dir = "data/model_workspace/mdl_000039/cache"
 predict_batch_size = 20
 
+[diagnostics]
+enabled = true
+print_epoch = true
+write_loss_history = true
+write_model_info = true
+write_window_summary = true
+
 [model]
-name = "xgboost_optuna"
-class = "yq_ml_alpha.models.xgb_optuna_model.XGBoostOptunaAlphaModel"
-artifact_dir = "data/model_workspace/mdl_000039/rolling60m_5d_vwap5d/artifacts"
+name = "dfq_tra2"
+class = "yq_ml_alpha.models.tra_model.TRAAlphaModel"
+artifact_dir = "data/model_workspace/mdl_000043/rolling60m_5d_vwap10d/artifacts"
 
 [model.params]
-objective = "reg:squarederror"
-tree_method = "hist"
-device = "cuda"
-random_state = 42
-n_jobs = -1
-
-[model.search]
-# Tune on the calendar validation split, then refit on train plus validation.
-refit_on_validation = true
-n_trials = 20
-early_stopping_patience = 5
-# Relative MSE reduction of at least 0.01% resets patience.
-min_relative_improvement = 0.0001
-valid_fraction = 0.2
-random_state = 42
-show_progress_bar = false
-
-[model.search.space.n_estimators]
-type = "int"
-low = 300
-high = 800
-step = 100
-
-[model.search.space.max_depth]
-type = "int"
-low = 2
-high = 8
-
-[model.search.space.learning_rate]
-type = "float"
-low = 0.005
-high = 0.2
-log = true
-
-[model.search.space.subsample]
-type = "float"
-low = 0.5
-high = 1.0
-
-[model.search.space.colsample_bytree]
-type = "float"
-low = 0.5
-high = 1.0
-
-[model.search.space.min_child_weight]
-type = "float"
-low = 0.01
-high = 100.0
-log = true
-
-[model.search.space.gamma]
-type = "float"
-low = 0.00000001
-high = 10.0
-log = true
-
-[model.search.space.reg_alpha]
-type = "float"
-low = 0.00000001
-high = 10.0
-log = true
-
-[model.search.space.reg_lambda]
-type = "float"
-low = 0.0001
-high = 100.0
-log = true
+sequence_length = 60
+hidden_size = 128
+num_layers = 2
+num_heads = 4
+feedforward_size = 256
+dropout = 0.1
+num_states = 5
+router_hidden_size = 16
+history_days = 20
+history_stride = 5
+tau = 10.0
+sinkhorn_temperature = 0.1
+sinkhorn_iterations = 20
+correlation_weight = 0.1
+transport_weight = 1.0
+transport_decay = 0.99
+lr = 0.0002
+batch_size = 5000
+epochs = 100
+patience = 10
+average_epochs = 5
+gradient_checkpointing = true
+grad_clip = 5.0
+min_delta = 0.00000001
+eps = 0.00000001
+seed = 42
+device = "auto"

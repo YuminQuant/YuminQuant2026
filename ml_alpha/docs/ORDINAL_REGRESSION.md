@@ -1,6 +1,6 @@
 # Ordinal NN / 有序回归因子合成
 
-`mdl_000029` 对应华泰证券《人工智能60：有序回归》（2022-10-11）。
+`mdl_000027` 对应华泰证券《人工智能60：有序回归》（2022-10-11）。
 它是使用既有因子的 **alpha 合成模型**，不属于直接输入原始量价的端到端因子。
 用户最终选择：NN 基模型、样本加权 sw、10 档 logistic 有序回归、单种子 42；
 不实现三个目标集成，也不额外加入 GAT、类别加权 cw 或组合优化器。
@@ -73,12 +73,12 @@ BatchNorm 统计；训练与验证日期必须完全分开。**预测不读取�
 
 ## Artifacts and CLI / 产物与命令
 
-- `data/model_workspace/mdl_000029/artifacts/<window_id>/model.pkl`：PyTorch checkpoint，
+- `data/model_workspace/mdl_000029/rolling60m_5d_vwap10d/artifacts/<window_id>/model.pkl`：PyTorch checkpoint，
   包含权重、BatchNorm 统计、因子顺序、参数与诊断；由本模型 `load` 恢复。
 - 同目录 `model.manifest.json`：公共窗口和配置/特征指纹。
 - `loss_history.parquet`、`model_info.json`：逐轮损失、最佳 epoch、跳过日期及实际参数。
-- `data/models/<YYYY>/<YYYYMMDD>.parquet`：`trade_date`、`ts_code` 键下的
-  `mdl_000029` float32 分数列，使用公共写入器合并。
+- `data/models/stock_v2/<YYYY>/<YYYYMMDD>.parquet`：`trade_date`、`ts_code` 键下的
+  `mdl_000027` float32 分数列，使用公共写入器合并。
 
 仓库根目录运行；需已有输入因子、标签和 PyTorch CUDA 环境：
 
@@ -86,9 +86,9 @@ BatchNorm 统计；训练与验证日期必须完全分开。**预测不读取�
 $py = 'D:\Users\Devin\anaconda383\python.exe'
 $env:PATH = 'D:\Users\Devin\anaconda383;D:\Users\Devin\anaconda383\Library\bin;D:\Users\Devin\anaconda383\Scripts;' + $env:PATH
 $env:PYTHONPATH = (Join-Path (Get-Location) 'ml_alpha')
-& $py -B -u -m yq_ml_alpha model-train --config ml_alpha\models\mdl_000029.toml
-& $py -B -u -m yq_ml_alpha model-predict --config ml_alpha\models\mdl_000029.toml
-# Combined: model-run --config ml_alpha\models\mdl_000029.toml
+& $py -B -u -m yq_ml_alpha model-train --config ml_alpha\models\mdl_000027.toml
+& $py -B -u -m yq_ml_alpha model-predict --config ml_alpha\models\mdl_000027.toml
+# Combined: model-run --config ml_alpha\models\mdl_000027.toml
 ```
 
 服务器在已配置好数据与 PyTorch CUDA 的环境中使用同一份配置：
@@ -96,7 +96,7 @@ $env:PYTHONPATH = (Join-Path (Get-Location) 'ml_alpha')
 ```bash
 cd /home/wym/YuminQuant2026
 export PYTHONPATH="$PWD/ml_alpha${PYTHONPATH:+:$PYTHONPATH}"
-python -B -u -m yq_ml_alpha model-run --config ml_alpha/models/mdl_000029.toml
+python -B -u -m yq_ml_alpha model-run --config ml_alpha/models/mdl_000027.toml
 ```
 
 本次仅接入代码与配置，不安装依赖、不执行测试或训练；实际运行与性能尚未验证。

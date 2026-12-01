@@ -98,6 +98,7 @@ def fit_bar_panel(
     train_tensor, valid_tensor, validation_loss, loss_name, train_loss_log_key,
     missing_loss_error, validation_forward=None, train_full_date=False, require_valid_loss=False,
     min_delta=1e-12, chronological_training=False, profile_batches=False,
+    target_columns=None, start_epoch=None, first_selection_epoch=1, prepared_inputs=False,
 ):
     torch, nn = _torch_modules()
     alpha.params = alpha._normalize_params(context.model_params)
@@ -122,8 +123,9 @@ def fit_bar_panel(
     valid_groups = _date_groups(valid_data) if not valid_data.empty else {}
     train_index = train_data.index
     positional_index = np.array_equal(train_index, np.arange(len(train_index)))
-    train_labels = train_data[context.label_column].to_numpy(dtype="float32", na_value=np.nan, copy=True)
-    valid_labels = {date: valid_data.loc[rows, context.label_column].to_numpy(
+    target_columns = context.label_column if target_columns is None else target_columns
+    train_labels = train_data[target_columns].to_numpy(dtype="float32", na_value=np.nan, copy=True)
+    valid_labels = {date: valid_data.loc[rows, target_columns].to_numpy(
                         dtype="float32", na_value=np.nan, copy=True)
                     for date, rows in valid_groups.items()}
     epochs = int(alpha.params["epochs"])
@@ -137,6 +139,8 @@ def fit_bar_panel(
     chronological_rng = np.random.default_rng(int(alpha.params["seed"])) if chronological_training else None
 
     for epoch in range(1, epochs + 1):
+        if start_epoch is not None:
+            start_epoch(epoch)
         train_timings = _BarBatchTimings(torch, device) if profile_batches else None
         valid_timings = _BarBatchTimings(torch, device) if profile_batches else None
         measure = train_timings.measure if train_timings is not None else _without_timing
@@ -166,7 +170,8 @@ def fit_bar_panel(
                 x_tensor = y_tensor = loss = None
                 try:
                     with measure("assembly_s"):
-                        x_np = _bar_tensor_batch(train_data, context.feature_columns, batch_rows, alpha.params, train_tensor)
+                        x_np = _training_bar_rows(train_data, context.feature_columns, batch_rows,
+                                                  alpha.params, train_tensor, prepared_inputs)
                         label_rows = batch_rows if positional_index else train_index.get_indexer_for(batch_rows)
                         y_np = train_labels[label_rows]
                     with measure("transfer_s"):
@@ -199,6 +204,7 @@ def fit_bar_panel(
             forward=validation_forward,
             timings=valid_timings,
             labels=valid_labels,
+            prepared_inputs=prepared_inputs,
         )
         if require_valid_loss and valid_loss is None:
             raise ValueError(missing_loss_error)
@@ -206,13 +212,14 @@ def fit_bar_panel(
         if score_loss is None:
             raise ValueError(missing_loss_error)
 
-        is_best = score_loss + min_delta < best_loss
+        eligible = epoch >= first_selection_epoch
+        is_best = eligible and score_loss + min_delta < best_loss
         if is_best:
             best_loss = float(score_loss)
             best_epoch = epoch
             best_state = _cpu_state_dict(alpha.model)
             stale_epochs = 0
-        elif valid_groups:
+        elif eligible and valid_groups:
             stale_epochs += 1
 
         timings = {}
@@ -244,7 +251,7 @@ def fit_bar_panel(
                 flush=True,
             )
 
-        if valid_groups and patience > 0 and stale_epochs >= patience:
+        if eligible and valid_groups and patience > 0 and stale_epochs >= patience:
             break
 
     if best_state is not None:
@@ -279,14 +286,14 @@ def fit_bar_panel(
 
 def evaluate_bar_panel(
     torch, model, frame, groups, context, params, device, tensor: np.ndarray | None = None, *, loss_fn, forward=None,
-    timings=None, labels=None,
+    timings=None, labels=None, prepared_inputs=False,
 ) -> float | None:
     predict = model if forward is None else forward(model)
     measure = timings.measure if timings is not None else _without_timing
 
     def predict_rows(rows):
         with measure("assembly_s"):
-            x_np = _bar_tensor_batch(frame, context.feature_columns, rows, params, tensor)
+            x_np = _training_bar_rows(frame, context.feature_columns, rows, params, tensor, prepared_inputs)
         with measure("transfer_s"):
             x_tensor = torch.from_numpy(x_np).to(device)
         with measure("compute_s"):
@@ -294,6 +301,14 @@ def evaluate_bar_panel(
 
     return evaluate_date_batches(torch, model, frame, groups, context, params, predict_rows, loss_fn=loss_fn,
                                  timings=timings, labels=labels)
+
+
+def _training_bar_rows(frame, columns, rows, params, tensor, prepared):
+    if prepared:
+        if rows[-1] - rows[0] + 1 == len(rows) and np.all(np.diff(rows) == 1):
+            return tensor[rows[0]:rows[-1] + 1]
+        return tensor[rows]
+    return _bar_tensor_batch(frame, columns, rows, params, tensor)
 
 
 def evaluate_date_batches(torch, model, frame, groups, context, params, predict_rows, *, loss_fn,

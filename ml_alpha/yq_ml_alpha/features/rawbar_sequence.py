@@ -1,21 +1,24 @@
 """Adjusted daily OHLCV histories with per-stock, per-window standardization."""
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 
 from yq_ml_alpha.config import _project_path
-from yq_ml_alpha.data.daily_tensor_sequence import DailyTensorSequence
+from yq_ml_alpha.data.daily_tensor_sequence import DailyTensorSequence, shared_prediction_day
 from yq_ml_alpha.data.filters import TradeFilters
 from yq_ml_alpha.data.stores import read_daily
 from yq_ml_alpha.data.universe import Universe
 from yq_ml_alpha.features.daily_sequence import DailySequenceProvider
 from yq_ml_alpha.output import artifact_io
+from yq_ml_alpha.output.parquet_reader import transient_parquet_tables
 
 
 RAWBAR_COLUMNS = ["open", "high", "low", "close", "vwap", "volume"]
 
 
-class RawBarHistory(DailyTensorSequence):
+class AdjustedRawBarHistory(DailyTensorSequence):
     def __init__(self, config):
         params = config.features.params
         if config.features.columns != RAWBAR_COLUMNS:
@@ -24,9 +27,10 @@ class RawBarHistory(DailyTensorSequence):
                          length=int(params["sequence_length"]))
         self.adj_root = _project_path(params.get("adj_root", self.root.parent / "adj_factor"))
         self.filters = TradeFilters(config.filters, config.data_root)
+        self.early_filters = TradeFilters(replace(config.filters, exclude_st=False), config.data_root)
         self.universe = Universe(config.universe.id, config.data_root)
+        self.day_key = (self.root, self.adj_root, config.data_root, config.universe.id, repr(config.filters))
         self.read_workers = artifact_io.io_options(self.root)["workers"]
-        self._mean = self._std = None
 
     def _read(self, root, date, columns):
         frame = read_daily(root, date, columns, required=columns)
@@ -36,10 +40,18 @@ class RawBarHistory(DailyTensorSequence):
         return frame
 
     def _load_day(self, date):
+        return shared_prediction_day(("adjusted_rawbar", self.day_key, date), lambda: self._read_day(date))
+
+    def _read_day(self, date):
+        with transient_parquet_tables():
+            return self._read_bars(date)
+
+    def _read_bars(self, date):
         market = self._read(self.root, date, ["open", "high", "low", "close", "vol", "amount"])
         adjustment = self._read(self.adj_root, date, ["adj_factor"])
         frame = market.merge(adjustment, on=["trade_date", "ts_code"], how="left", validate="one_to_one")
-        frame = self.filters.apply(self.universe.filter(frame, date), date)
+        filters = self.filters if date >= 20160101 else self.early_filters
+        frame = filters.apply(self.universe.filter(frame, date), date)
         numeric = ["open", "high", "low", "close", "vol", "amount", "adj_factor"]
         frame[numeric] = frame[numeric].astype("float64")
         valid = np.isfinite(frame[numeric]).all(axis=1)
@@ -55,6 +67,12 @@ class RawBarHistory(DailyTensorSequence):
         frame[prices] = frame[prices].mul(frame.adj_factor, axis=0)
         values = frame.set_index("ts_code")[self.columns].astype("float32")
         return values.loc[np.isfinite(values.to_numpy()).all(axis=1)]
+
+
+class RawBarHistory(AdjustedRawBarHistory):
+    def __init__(self, config):
+        super().__init__(config)
+        self._mean = self._std = None
 
     def _activate(self, date):
         if self._active_date != date:
@@ -89,6 +107,16 @@ class RawBarHistory(DailyTensorSequence):
     def close(self):
         super().close()
         self._mean = self._std = None
+
+
+class AdjustedRawBarSequenceProvider(DailySequenceProvider):
+    def __init__(self, config):
+        super().__init__(AdjustedRawBarHistory(config))
+
+    def dataset_identity(self):
+        return {"rawbar_sequence": "adjusted_ohlcv_v1",
+                "normalization": "model_fitted_mad_last_ratio_zscore",
+                "membership": "complete_adjusted_price_and_volume_history"}
 
 
 class RawBarSequenceProvider(DailySequenceProvider):

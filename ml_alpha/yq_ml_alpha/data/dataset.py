@@ -21,7 +21,7 @@ from yq_ml_alpha.data.universe import Universe
 from yq_ml_alpha.features.base import FeatureProvider
 from yq_ml_alpha.features.daily_sequence import DailySequenceProvider
 from yq_ml_alpha.features.market_style_sequence import MarketStyleSequenceProvider
-from yq_ml_alpha.features.rawbar_sequence import RawBarSequenceProvider
+from yq_ml_alpha.features.rawbar_sequence import AdjustedRawBarSequenceProvider, RawBarSequenceProvider
 from yq_ml_alpha.features.derived_logsigrnn import DerivedLogsigRnnProvider
 from yq_ml_alpha.features.bar_panel import BarPanelProvider, MultiBarPanelProvider
 from yq_ml_alpha.features.factor_frame import FactorFrameProvider, MinuteFactorFrameProvider
@@ -663,6 +663,8 @@ def make_feature_provider(config: MlAlphaConfig) -> FeatureProvider:
         return DerivedLogsigRnnProvider(config)
     if config.features.type == "rawbar_sequence":
         return RawBarSequenceProvider(config)
+    if config.features.type == "adjusted_rawbar_sequence":
+        return AdjustedRawBarSequenceProvider(config)
     if config.features.type == "market_style_sequence":
         return MarketStyleSequenceProvider(config)
     if config.features.type == "diversify_sequence":

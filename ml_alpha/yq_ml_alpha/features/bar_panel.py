@@ -4,7 +4,7 @@ from yq_ml_alpha.output import artifact_io as data_io
 import inspect
 import warnings
 import weakref
-from contextlib import closing
+from contextlib import closing, contextmanager
 from collections import OrderedDict
 from dataclasses import dataclass
 from functools import lru_cache
@@ -14,8 +14,10 @@ from typing import Any, Callable
 import numpy as np
 import pandas as pd
 
-from yq_ml_alpha.data.stores import is_all_column_request, read_daily
+from yq_ml_alpha.config import _project_path
+from yq_ml_alpha.data.stores import is_all_column_request, read_daily, read_keyed_daily
 from yq_ml_alpha.features.base import FeatureProvider
+from yq_ml_alpha.features.market_bars import derived_minute_free_float_turnover
 
 
 BAR_FEATURES = ["open", "high", "low", "close", "vwap", "volume"]
@@ -58,8 +60,19 @@ class BarPanelProvider(FeatureProvider):
         self.lookback_sessions = int(params.get("lookback_sessions", 1))
         self.time_series_scale = str(params.get("time_series_scale", "none")).strip().lower()
         self.strict = bool(params.get("strict", True))
+        self.requires_full_cross_section = bool(params.get("full_cross_section", False))
         self.output_features = BAR_FEATURES if is_all_column_request(columns) else list(columns)
-        _validate_features(self.output_features)
+        self.reuse_daily_tensor_sessions = bool(params.get("reuse_daily_tensor_sessions", False))
+        self.uses_turnover = "turnover" in self.output_features
+        if self.uses_turnover:
+            if self.source_frequency not in {"minute_bar", "derived_minute"}:
+                raise ValueError("interval turnover requires derived minute bars")
+            self.daily_basic_root = _project_path(params["daily_basic_root"])
+        if self.reuse_daily_tensor_sessions and (
+            self.source_frequency not in {"daily", "day", "1d"} or self.bar_size != 1
+        ):
+            raise ValueError("daily tensor session reuse requires one bar per daily source session")
+        _validate_features(self.output_features, extra=("turnover",) if self.uses_turnover else ())
         self.steps_per_session = _steps_per_session(
             self.source_frequency,
             self.bar_size,
@@ -72,6 +85,8 @@ class BarPanelProvider(FeatureProvider):
         self._session_cache: OrderedDict[Any, pd.DataFrame] = OrderedDict()
         self._tensor_blocks = OrderedDict()
         self._tensor_symbols = {}
+        if self.reuse_daily_tensor_sessions or self.uses_turnover:
+            self.prefetch_sessions = self._prefetch_prepared_sessions
 
     def load(self, trade_date: int) -> pd.DataFrame:
         raise NotImplementedError("BarPanelProvider requires load_window(..., history_dates=...)")
@@ -84,6 +99,33 @@ class BarPanelProvider(FeatureProvider):
 
     def cache_policy_summary(self) -> str:
         return f"cache=unlimited lookback={self.lookback_sessions} source_frequency={self.source_frequency} bar_size={self.bar_size}"
+
+    @contextmanager
+    def _prefetch_prepared_sessions(self, dates):
+        missing = [date for date in dates if date not in self._session_cache]
+        with closing(data_io.ordered_io_map(self._read_prepared_session, missing, root=self.root)) as reads:
+            for date, session in zip(missing, reads):
+                self._cache_put(date, session)
+        yield
+
+    def _read_prepared_session(self, date):
+        if self.uses_turnover:
+            bar_values = [name for name in self.output_features if name not in {"turnover", "volume"}]
+            projected = ["ts_code", "bar_index", "volume", *bar_values]
+            frame = _read_derived_minute_session(self.root, date, self.bar_size, columns=projected)
+            basic = read_keyed_daily(self.daily_basic_root, date, ["free_share"])
+            frame = frame.assign(turnover=derived_minute_free_float_turnover(frame, basic))
+            return _derived_minute_session_to_wide(frame, self.steps_per_session, self.strict,
+                                                   features=self.output_features)
+        frame = read_daily(self.root, date, DAILY_REQUIRED_COLUMNS).rename(columns={"vol": "volume"})
+        volume = pd.to_numeric(frame["volume"], errors="coerce")
+        frame["vwap"] = pd.to_numeric(frame["amount"], errors="coerce") * 10.0 / volume.where(volume > 0)
+        present = ["ts_code", *self.output_features]
+        return frame[present].rename(columns={name: _session_column(name, 0) for name in self.output_features})
+
+    def _prepared_sessions(self, history):
+        with self._prefetch_prepared_sessions(history):
+            return [self._session_cache[date] for date in history]
 
     def load_window(
         self,
@@ -157,6 +199,9 @@ class BarPanelProvider(FeatureProvider):
         st_symbols_by_date: dict[int, set[str]],
         progress: ProgressCallback | None,
     ) -> pd.DataFrame:
+        if self.uses_turnover:
+            window = self._load_minute_tensor_window(trade_date, history, "bar", exclude_bj, st_symbols_by_date, progress)
+            return self._tensor_window_to_frame(window)
         frames = []
         with closing(self._minute_sessions(history, exclude_bj, st_symbols_by_date, progress)) as sessions:
             for day_idx, daily in enumerate(sessions):
@@ -178,6 +223,9 @@ class BarPanelProvider(FeatureProvider):
         st_symbols_by_date: dict[int, set[str]],
         progress: ProgressCallback | None,
     ) -> BarTensorWindow:
+        if self.uses_turnover:
+            sessions = self._prepared_sessions(history)
+            return self._prepared_tensor_window(trade_date, sessions, tensor_key, exclude_bj, st_symbols_by_date, history)
         sessions: list[pd.DataFrame] = []
         with closing(self._minute_sessions(history, exclude_bj, st_symbols_by_date, progress)) as source:
             for session in source:
@@ -192,6 +240,9 @@ class BarPanelProvider(FeatureProvider):
         history: list[int],
         progress: ProgressCallback | None = None,
     ) -> pd.DataFrame:
+        if self.reuse_daily_tensor_sessions:
+            window = self._load_daily_tensor_window(trade_date, history, "bar", progress)
+            return self._tensor_window_to_frame(window)
         frames = []
         if progress is not None:
             progress(f"daily source_days={len(history)} step=read")
@@ -233,10 +284,34 @@ class BarPanelProvider(FeatureProvider):
         tensor_key: str,
         progress: ProgressCallback | None = None,
     ) -> BarTensorWindow:
+        if self.reuse_daily_tensor_sessions:
+            return self._prepared_tensor_window(trade_date, self._prepared_sessions(history), tensor_key)
         wide = self._load_daily_window(trade_date, history, progress)
         if wide.empty:
             return self.empty_tensor_window(trade_date, tensor_key=tensor_key)
         return self._wide_to_tensor_window(trade_date, wide, tensor_key)
+
+    def _prepared_tensor_window(self, date, sessions, tensor_key, exclude_bj=False, st_by_date=None, history=None):
+        if self.strict and any(session.empty for session in sessions):
+            return self.empty_tensor_window(date, tensor_key=tensor_key)
+        steps = 1 if self.reuse_daily_tensor_sessions else self.steps_per_session
+        output = self._sessions_to_tensor_window(date, sessions, tensor_key, steps=steps)
+        if exclude_bj or st_by_date:
+            symbols = output.frame["ts_code"]
+            keep = (np.ones(len(symbols), dtype=bool) if not exclude_bj
+                    else ~symbols.str.upper().str.endswith(".BJ").to_numpy(dtype=bool))
+            if st_by_date:
+                excluded = set().union(*(st_by_date.get(day, ()) for day in history))
+                keep &= ~symbols.isin(excluded).to_numpy()
+            if not keep.all():
+                output.frame = output.frame.loc[keep].reset_index(drop=True)
+                output.tensors[tensor_key] = output.tensors[tensor_key][keep]
+        return output
+
+    def _tensor_window_to_frame(self, window):
+        columns = window.tensor_columns["bar"]
+        values = window.tensors["bar"].reshape(len(window.frame), len(columns))
+        return pd.concat([window.frame, pd.DataFrame(values, columns=columns)], axis=1)
 
     def _merge_window_frames(self, trade_date: int, frames: list[pd.DataFrame]) -> pd.DataFrame:
         if not frames:
@@ -274,10 +349,13 @@ class BarPanelProvider(FeatureProvider):
         trade_date: int,
         sessions: list[pd.DataFrame],
         tensor_key: str,
+        *,
+        steps: int | None = None,
     ) -> BarTensorWindow:
         if not sessions:
             return self.empty_tensor_window(trade_date, tensor_key=tensor_key)
-        blocks = [(step, self._tensor_block(session))
+        steps = self.steps_per_session if steps is None else steps
+        blocks = [(step, self._tensor_block(session, steps))
                   for step, session in enumerate(sessions) if not session.empty]
         if not blocks:
             return self.empty_tensor_window(trade_date, tensor_key=tensor_key)
@@ -297,8 +375,8 @@ class BarPanelProvider(FeatureProvider):
         symbols, ids = symbols[order].tolist(), ids[order]
         tensor = np.full((len(symbols), self.total_steps, len(self.output_features)), np.nan, dtype="float64")
         for day_idx, (rows, values) in blocks:
-            start = day_idx * self.steps_per_session
-            target = tensor[:, start : start + self.steps_per_session]
+            start = day_idx * steps
+            target = tensor[:, start : start + steps]
             if self.strict:
                 target[:] = values[rows[ids]]
             else:
@@ -311,7 +389,7 @@ class BarPanelProvider(FeatureProvider):
             output.skipped_incomplete += int(present.sum()) - len(symbols)
         return output
 
-    def _tensor_block(self, session):
+    def _tensor_block(self, session, steps):
         key = id(session)
         entry = self._tensor_blocks.get(key)
         if entry is not None and entry[0]() is session:
@@ -323,10 +401,10 @@ class BarPanelProvider(FeatureProvider):
                            for symbol in symbols), count=len(symbols), dtype=np.intp)
         rows = np.full(len(self._tensor_symbols), -1, dtype=np.int32)
         rows[ids] = np.arange(len(symbols), dtype=np.int32)
-        columns = [_session_column(feature, step) for step in range(self.steps_per_session)
+        columns = [_session_column(feature, step) for step in range(steps)
                    for feature in self.output_features]
         values = np.ascontiguousarray(session[columns].to_numpy(dtype="float64", copy=False))
-        prepared = rows, values.reshape(len(symbols), self.steps_per_session, len(self.output_features))
+        prepared = rows, values.reshape(len(symbols), steps, len(self.output_features))
         self._tensor_blocks[key] = weakref.ref(session), prepared
         return prepared
 
@@ -367,8 +445,9 @@ class BarPanelProvider(FeatureProvider):
         if self.strict and not raw_already_strict:
             valid = np.isfinite(tensor).all(axis=(1, 2))
             skipped_incomplete = int((~valid).sum())
-            tensor = tensor[valid]
-            symbols = [symbol for symbol, keep in zip(symbols, valid) if bool(keep)]
+            if skipped_incomplete:
+                tensor = tensor[valid]
+                symbols = [symbol for symbol, keep in zip(symbols, valid) if bool(keep)]
         if tensor.size == 0:
             return BarTensorWindow(
                 frame=pd.DataFrame(columns=["trade_date", "ts_code"]),
@@ -660,10 +739,11 @@ class MultiBarPanelProvider(FeatureProvider):
         )
 
 
-def _validate_features(features: list[str]) -> None:
-    unsupported = [feature for feature in features if feature not in BAR_FEATURES]
+def _validate_features(features: list[str], extra=()) -> None:
+    supported = [*BAR_FEATURES, *extra]
+    unsupported = [feature for feature in features if feature not in supported]
     if unsupported:
-        raise ValueError(f"unsupported bar_panel columns: {unsupported}; supported: {BAR_FEATURES}")
+        raise ValueError(f"unsupported bar_panel columns: {unsupported}; supported: {supported}")
 
 
 def _steps_per_session(source_frequency: str, bar_size: int, lookback_sessions: int) -> int:
@@ -693,7 +773,7 @@ def _read_minute_session(root: Path, trade_date: int) -> pd.DataFrame:
     return data_io.read_parquet(path, columns=MINUTE_REQUIRED_COLUMNS)
 
 
-def _read_derived_minute_session(root: Path, trade_date: int, bar_size: int) -> pd.DataFrame:
+def _read_derived_minute_session(root: Path, trade_date: int, bar_size: int, *, columns=None) -> pd.DataFrame:
     path = root / str(trade_date // 10000) / f"{trade_date}.parquet"
     if not data_io.exists(path):
         raise FileNotFoundError(
@@ -701,7 +781,7 @@ def _read_derived_minute_session(root: Path, trade_date: int, bar_size: int) -> 
             "Run: cargo run --release --manifest-path factor_engine\\Cargo.toml -- "
             f"derive-bar --asset stock --source minute --bar-size {bar_size} --start-date {trade_date} --end-date {trade_date}"
         )
-    return data_io.read_parquet(path, columns=DERIVED_MINUTE_REQUIRED_COLUMNS)
+    return data_io.read_parquet(path, columns=DERIVED_MINUTE_REQUIRED_COLUMNS if columns is None else columns)
 
 
 def _derived_minute_session_to_wide(
@@ -711,8 +791,9 @@ def _derived_minute_session_to_wide(
     *,
     exclude_bj: bool = False,
     st_symbols: set[str] | None = None,
+    features=BAR_FEATURES,
 ) -> pd.DataFrame:
-    columns = ["ts_code", *[_session_column(feature, idx) for idx in range(steps_per_session) for feature in BAR_FEATURES]]
+    columns = ["ts_code", *[_session_column(feature, idx) for idx in range(steps_per_session) for feature in features]]
     if frame.empty:
         return pd.DataFrame(columns=columns)
     data = frame.copy()
@@ -724,14 +805,15 @@ def _derived_minute_session_to_wide(
         return pd.DataFrame(columns=columns)
     # A zero-turnover minute bar contributes a zero VWAP input, including older
     # derived files that stored the undefined ratio as null.
-    data.loc[data["volume"].eq(0) & data["vwap"].isna(), "vwap"] = 0.0
+    if "vwap" in features:
+        data.loc[data["volume"].eq(0) & data["vwap"].isna(), "vwap"] = 0.0
     data["__bar_idx"] = pd.to_numeric(data["bar_index"], errors="coerce")
     data = data.loc[data["__bar_idx"].notna()].copy()
     data["__bar_idx"] = data["__bar_idx"].astype("int16")
     data = data.loc[(data["__bar_idx"] >= 0) & (data["__bar_idx"] < steps_per_session)].copy()
     if data.empty:
         return pd.DataFrame(columns=columns)
-    return _bars_to_wide(data, steps_per_session, strict)
+    return _bars_to_wide(data, steps_per_session, strict, features=features)
 
 
 def _aggregate_minute_session(
@@ -844,16 +926,16 @@ def _aggregate_daily_bars(frame: pd.DataFrame, bar_size: int, steps_per_session:
     return agg
 
 
-def _bars_to_wide(agg: pd.DataFrame, steps_per_session: int, strict: bool) -> pd.DataFrame:
+def _bars_to_wide(agg: pd.DataFrame, steps_per_session: int, strict: bool, *, features=BAR_FEATURES) -> pd.DataFrame:
     pieces = []
-    for feature in BAR_FEATURES:
+    for feature in features:
         pivot = agg.pivot(index="ts_code", columns="__bar_idx", values=feature)
         pivot = pivot.reindex(columns=list(range(steps_per_session)))
         pivot.columns = [_session_column(feature, int(idx)) for idx in pivot.columns]
         pieces.append(pivot)
     wide = pd.concat(pieces, axis=1).reset_index()
     if strict:
-        needed = [_session_column(feature, idx) for idx in range(steps_per_session) for feature in BAR_FEATURES]
+        needed = [_session_column(feature, idx) for idx in range(steps_per_session) for feature in features]
         wide = wide.dropna(subset=needed)
     return wide.reset_index(drop=True)
 
@@ -917,6 +999,8 @@ def _time_series_last_scale(frame: pd.DataFrame, features: list[str], total_step
 
 def _scale_tensor(values: np.ndarray, scale: str) -> np.ndarray:
     mode = scale.strip().lower()
+    if mode in {"", "none"}:
+        return values
     output = values.astype("float64", copy=True)
     if mode == "mean":
         with warnings.catch_warnings():
@@ -933,8 +1017,6 @@ def _scale_tensor(values: np.ndarray, scale: str) -> np.ndarray:
         with np.errstate(divide="ignore", invalid="ignore"):
             output = output / last[:, None, :]
         output[~valid[:, None, :].repeat(output.shape[1], axis=1)] = np.nan
-        return output
-    if mode in {"", "none"}:
         return output
     raise ValueError(f"unsupported bar_panel time_series_scale: {scale}")
 

@@ -1,0 +1,86 @@
+factor_id = "crossgru2_30m"
+tags = ["HCZQ", "crossgru2", "cross_sectional", "minute_bar", "30m", "ic_loss"]
+data_root = "data"
+
+[output]
+kind = "factor"
+id = "crossgru2_30m"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
+
+[dates]
+train = [20110101, 20251231]
+predict = [20160101, 20260424]
+
+[sample]
+train_frequency = "5"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "yearly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_close_return_10d"
+lookahead_days = 11
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[features]
+type = "bar_panel"
+root = "data/derived/stock/bar/30m"
+columns = ["open", "high", "low", "close", "turnover"]
+
+[features.params]
+full_cross_section = true
+source_frequency = "minute_bar"
+bar_size = 30
+lookback_sessions = 10
+daily_basic_root = "data/chn_stock_data/daily/basic"
+
+[materialize]
+tensor_storage = "memory"
+
+[diagnostics]
+enabled = true
+print_epoch = true
+write_loss_history = true
+write_model_info = true
+write_window_summary = true
+
+[model]
+name = "crossgru2_30m"
+class = "yq_ml_alpha.models.crossgru2_model.CrossGRU2AlphaModel"
+artifact_dir = "data/model_workspace/crossgru2_30m/artifacts"
+
+[model.params]
+sequence_length = 80
+input_size = 5
+hidden_size = 64
+base_factors = 64
+ffn_multiplier = 2
+epochs = 100
+batch_size = 5000
+lr = 0.001
+weight_decay = 0.0
+seed = 42
+device = "auto"
+patience = 10
+gradient_checkpointing = false
+grad_clip = 5.0
+mad_multiple = 5.0
+scale_denominators = [3, 3, 3, 3, -1]
+attention_heads = 4
+market_tokens = 30
+patch_sizes = [2, 8]

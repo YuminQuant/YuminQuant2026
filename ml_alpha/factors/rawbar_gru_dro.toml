@@ -1,0 +1,90 @@
+factor_id = "rawbar_gru_dro"
+tags = ["e2e", "HCZQ", "rawbar", "gru", "style_dro"]
+data_root = "data"
+
+[output]
+kind = "factor"
+id = "rawbar_gru_dro"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
+
+[dates]
+train = [20110101, 20251231]
+predict = [20160101, 20260424]
+
+[sample]
+train_frequency = "5"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "yearly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_close_return_10d"
+lookahead_days = 11
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "none"
+feature_fill_value = 0.0
+
+[features]
+type = "adjusted_rawbar_sequence"
+root = "data/chn_stock_data/daily/pv"
+columns = ["open", "high", "low", "close", "vwap", "volume"]
+
+[features.params]
+sequence_length = 90
+
+[materialize]
+predict_batch_size = 20
+
+[diagnostics]
+enabled = true
+print_epoch = true
+write_loss_history = true
+write_model_info = true
+write_window_summary = true
+
+[model]
+name = "rawbar_gru_dro"
+class = "yq_ml_alpha.models.ai_hi_style_gru_model.AIHIStyleGRUAlphaModel"
+artifact_dir = "data/model_workspace/rawbar_gru_dro/artifacts"
+
+[model.params]
+sequence_length = 90
+input_size = 6
+hidden_size = 64
+num_layers = 1
+mad_multiple = 5.0
+objective = "dro"
+epochs = 100
+batch_size = 5000
+lr = 0.001
+weight_decay = 0.0
+seed = 42
+device = "auto"
+patience = 10
+conv_kernel = 3
+conv_stride = 3
+mlp_size = 64
+liquidity_groups = 3
+group_update_rate = 0.1
+group_min_weight = 0.25
+style_threshold = 0.2
+style_penalty = 0.01
+barra_root = "data/barra/stock/daily/CNE6"
+industry_path = "data/index_data/member_ci/ci_members.parquet"

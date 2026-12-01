@@ -1,0 +1,85 @@
+factor_id = "decomp_grn_30m"
+tags = ["HCZQ", "decomp_grn", "price_volume", "size_grouped", "bar_30m", "ic_loss"]
+data_root = "data"
+data_version = "size_grouped_market_v1"
+
+[output]
+kind = "factor"
+id = "decomp_grn_30m"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
+
+[dates]
+train = [20110101, 20251231]
+predict = [20160101, 20260424]
+
+[sample]
+train_frequency = "5"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "yearly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_vwap_return_10d"
+lookahead_days = 11
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "none"
+feature_fill_value = 0.0
+
+[features]
+type = "size_grouped_market"
+root = "data/derived/stock/bar/30m"
+columns = ["open", "high", "low", "close", "turnover_rate_f"]
+
+[features.params]
+frequency = "30m"
+mad_scale = 5.0
+history_start_date = 20101123
+
+[diagnostics]
+enabled = true
+print_epoch = true
+write_loss_history = true
+write_model_info = true
+write_window_summary = true
+
+[model]
+name = "decomp_grn_30m"
+class = "yq_ml_alpha.models.decomp_grn_model.DecompGrnAlphaModel"
+artifact_dir = "data/model_workspace/decomp_grn_30m/artifacts"
+
+[model.params]
+sequence_length = 280
+input_width = 5
+hidden_width = 64
+size_groups = 20
+trend_width = 16
+patch_size = 8
+batch_size = 5000
+epochs = 100
+patience = 10
+lr = 0.001
+weight_decay = 0.01
+loss = "negative_ic"
+weight_tau = 1.0
+weight_alpha = 3.0
+weight_beta = 2.0
+eps = 1e-8
+seed = 42
+device = "auto"

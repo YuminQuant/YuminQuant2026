@@ -25,7 +25,13 @@ class ChunkedTensor:
     def __getitem__(self, rows):
         scalar = np.isscalar(rows)
         if isinstance(rows, slice):
-            rows = np.arange(*rows.indices(len(self)))
+            start, stop, step = rows.indices(len(self))
+            if step == 1 and start < stop:
+                chunk = np.searchsorted(self.ends, start, side="right")
+                if stop <= self.ends[chunk]:
+                    offset = self.starts[chunk]
+                    return self.chunks[chunk][start - offset:stop - offset]
+            rows = np.arange(start, stop, step)
         rows = np.atleast_1d(rows)
         if rows.dtype == bool:
             if len(rows) != len(self):

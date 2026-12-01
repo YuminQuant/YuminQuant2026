@@ -1,0 +1,84 @@
+factor_id = "decomp_gru_daily"
+tags = ["HCZQ", "decomp_gru", "price_volume", "size_grouped", "daily_bar", "ic_loss"]
+data_root = "data"
+data_version = "size_grouped_market_v1"
+
+[output]
+kind = "factor"
+id = "decomp_gru_daily"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
+
+[dates]
+train = [20110101, 20251231]
+predict = [20160101, 20260424]
+
+[sample]
+train_frequency = "5"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "yearly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_close_return_10d"
+lookahead_days = 11
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "none"
+feature_fill_value = 0.0
+
+[features]
+type = "size_grouped_market"
+root = "data/chn_stock_data/daily/pv"
+columns = ["open", "high", "low", "close", "vwap", "volume"]
+
+[features.params]
+frequency = "daily"
+mad_scale = 5.0
+
+[diagnostics]
+enabled = true
+print_epoch = true
+write_loss_history = true
+write_model_info = true
+write_window_summary = true
+
+[model]
+name = "decomp_gru_daily"
+class = "yq_ml_alpha.models.decomp_gru_model.DecompGruAlphaModel"
+artifact_dir = "data/model_workspace/decomp_gru_daily/artifacts"
+
+[model.params]
+sequence_length = 150
+input_width = 6
+hidden_width = 64
+size_groups = 5
+trend_width = 5
+patch_size = 3
+batch_size = 5000
+epochs = 100
+patience = 10
+lr = 0.001
+weight_decay = 0.0
+loss = "negative_ic"
+weight_tau = 1.0
+weight_alpha = 2.0
+weight_beta = 1.0
+eps = 1e-8
+seed = 42
+device = "auto"

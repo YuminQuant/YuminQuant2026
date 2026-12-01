@@ -387,3 +387,193 @@ model_class = "yq_ml_alpha.models.kd_ensemble_model.KDEnsembleAlphaModel"
 output = "data/factors/stock/daily"
 label = "future_vwap_return_10d"
 tags = ["e2e", "DFZQ", "knowledge_distillation", "astgnn", "fundamental", "price_volume"]
+
+[[factors]]
+factor_id = "rawbar_gru50_hczq"
+config = "factors/rawbar_gru50_hczq.toml"
+status = "active"
+display_name = "Huachuang AI+HI GRU_50 return IC"
+model_class = "yq_ml_alpha.models.ai_hi_gru_model.AIHIGRUAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_close_return_10d"
+tags = ["e2e","HCZQ","rawbar","gru","ic"]
+
+[[factors]]
+factor_id = "rawbar_gru3_hczq"
+config = "factors/rawbar_gru3_hczq.toml"
+status = "active"
+display_name = "Huachuang AI+HI GRU_3 price-path classification"
+model_class = "yq_ml_alpha.models.ai_hi_gru_model.AIHIGRUAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_close_return_10d"
+tags = ["e2e","HCZQ","rawbar","gru","classification"]
+
+[[factors]]
+factor_id = "rawbar_gru_hybrid_hczq"
+config = "factors/rawbar_gru_hybrid_hczq.toml"
+status = "active"
+display_name = "Huachuang AI+HI two-stage GRU"
+model_class = "yq_ml_alpha.models.ai_hi_gru_model.AIHIGRUAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_close_return_10d"
+tags = ["e2e","HCZQ","rawbar","gru","two_stage"]
+
+[[factors]]
+factor_id = "rawbar_patchtst"
+config = "factors/rawbar_patchtst.toml"
+status = "active"
+display_name = "Huachuang PatchTST daily bars"
+model_class = "yq_ml_alpha.models.rawbar_patchtst_model.RawBarPatchTSTAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_close_return_10d"
+tags = ["e2e","HCZQ","rawbar","patchtst","ic_loss"]
+
+[[factors]]
+factor_id = "rawbar_tsmixer"
+config = "factors/rawbar_tsmixer.toml"
+status = "active"
+display_name = "Huachuang TSMixer daily bars"
+model_class = "yq_ml_alpha.models.rawbar_tsmixer_model.RawBarTSMixerAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_close_return_10d"
+tags = ["e2e","HCZQ","rawbar","tsmixer","ic_loss"]
+
+[[factors]]
+factor_id = "rawbar_moderntcn"
+config = "factors/rawbar_moderntcn.toml"
+status = "active"
+display_name = "Huachuang ModernTCN daily bars"
+model_class = "yq_ml_alpha.models.rawbar_moderntcn_model.RawBarModernTCNAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_close_return_10d"
+tags = ["e2e","HCZQ","rawbar","moderntcn","ic_loss"]
+
+[[factors]]
+factor_id = "crossgru_daily"
+config = "factors/crossgru_daily.toml"
+status = "active"
+display_name = "Huachuang CrossGRU daily bars"
+model_class = "yq_ml_alpha.models.crossgru_model.CrossGRUAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_close_return_10d"
+tags = ["e2e","HCZQ","crossgru","cross_sectional","rawbar","daily","ic_loss"]
+
+[[factors]]
+factor_id = "csagru_daily"
+config = "factors/csagru_daily.toml"
+status = "active"
+display_name = "Huachuang CsAGRU daily bars"
+model_class = "yq_ml_alpha.models.csagru_model.CsAGRUAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_close_return_10d"
+tags = ["e2e","HCZQ","csagru","cross_sectional","rawbar","daily","ic_loss"]
+
+[[factors]]
+factor_id = "crossgru2_daily_30d"
+config = "factors/crossgru2_daily_30d.toml"
+status = "active"
+display_name = "Huachuang CrossGRU-2 30-day input"
+model_class = "yq_ml_alpha.models.crossgru2_model.CrossGRU2AlphaModel"
+output = "data/factors/stock/daily"
+label = "future_close_return_10d"
+tags = ["e2e","HCZQ","crossgru2","cross_sectional","rawbar","daily","ic_loss"]
+
+[[factors]]
+factor_id = "crossgru2_daily_90d"
+config = "factors/crossgru2_daily_90d.toml"
+status = "active"
+display_name = "Huachuang CrossGRU-2 90-day input"
+model_class = "yq_ml_alpha.models.crossgru2_model.CrossGRU2AlphaModel"
+output = "data/factors/stock/daily"
+label = "future_close_return_10d"
+tags = ["e2e","HCZQ","crossgru2","cross_sectional","rawbar","daily","ic_loss"]
+
+[[factors]]
+factor_id = "crossgru2_30m"
+config = "factors/crossgru2_30m.toml"
+status = "active"
+display_name = "Huachuang CrossGRU-2 half-hour bars"
+model_class = "yq_ml_alpha.models.crossgru2_model.CrossGRU2AlphaModel"
+output = "data/factors/stock/daily"
+label = "future_close_return_10d"
+tags = ["e2e","HCZQ","crossgru2","cross_sectional","minute_bar","30m","ic_loss"]
+
+[[factors]]
+factor_id = "rawbar_gru_dro"
+config = "factors/rawbar_gru_dro.toml"
+status = "active"
+display_name = "Huachuang GRU GroupDRO by liquidity"
+model_class = "yq_ml_alpha.models.ai_hi_style_gru_model.AIHIStyleGRUAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_close_return_10d"
+tags = ["e2e","HCZQ","rawbar","gru","style_dro"]
+
+[[factors]]
+factor_id = "rawbar_gru_const"
+config = "factors/rawbar_gru_const.toml"
+status = "active"
+display_name = "Huachuang GRU style constraint 0.01"
+model_class = "yq_ml_alpha.models.ai_hi_style_gru_model.AIHIStyleGRUAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_close_return_10d"
+tags = ["e2e","HCZQ","rawbar","gru","style_const"]
+
+[[factors]]
+factor_id = "rawbar_gru_const_strong"
+config = "factors/rawbar_gru_const_strong.toml"
+status = "active"
+display_name = "Huachuang GRU style constraint 0.1"
+model_class = "yq_ml_alpha.models.ai_hi_style_gru_model.AIHIStyleGRUAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_close_return_10d"
+tags = ["e2e","HCZQ","rawbar","gru","style_const"]
+
+[[factors]]
+factor_id = "decomp_gru_daily"
+config = "factors/decomp_gru_daily.toml"
+status = "active"
+display_name = "Huachuang DecompGRU daily IC"
+model_class = "yq_ml_alpha.models.decomp_gru_model.DecompGruAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_close_return_10d"
+tags = ["e2e","HCZQ","decomp_gru","price_volume","size_grouped","daily_bar","ic_loss"]
+
+[[factors]]
+factor_id = "decomp_gru_daily_mse"
+config = "factors/decomp_gru_daily_mse.toml"
+status = "active"
+display_name = "Huachuang DecompGRU daily weighted MSE"
+model_class = "yq_ml_alpha.models.decomp_gru_model.DecompGruAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_close_return_10d"
+tags = ["e2e","HCZQ","decomp_gru","price_volume","size_grouped","daily_bar","weighted_mse"]
+
+[[factors]]
+factor_id = "decomp_grn_daily"
+config = "factors/decomp_grn_daily.toml"
+status = "active"
+display_name = "Huachuang DecompGRN v1 daily IC"
+model_class = "yq_ml_alpha.models.decomp_grn_model.DecompGrnAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_vwap_return_10d"
+tags = ["e2e","HCZQ","decomp_grn","price_volume","size_grouped","daily_bar","ic_loss"]
+
+[[factors]]
+factor_id = "decomp_grn_daily_mse"
+config = "factors/decomp_grn_daily_mse.toml"
+status = "active"
+display_name = "Huachuang DecompGRN v1 daily weighted MSE"
+model_class = "yq_ml_alpha.models.decomp_grn_model.DecompGrnAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_vwap_return_10d"
+tags = ["e2e","HCZQ","decomp_grn","price_volume","size_grouped","daily_bar","weighted_mse"]
+
+[[factors]]
+factor_id = "decomp_grn_30m"
+config = "factors/decomp_grn_30m.toml"
+status = "active"
+display_name = "Huachuang DecompGRN v1 half-hour IC"
+model_class = "yq_ml_alpha.models.decomp_grn_model.DecompGrnAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_vwap_return_10d"
+tags = ["e2e","HCZQ","decomp_grn","price_volume","size_grouped","bar_30m","ic_loss"]

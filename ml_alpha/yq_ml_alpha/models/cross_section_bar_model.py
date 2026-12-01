@@ -49,21 +49,33 @@ class CrossSectionBarAlphaModel(DatewiseICBarAlphaModel):
         self._check_bundle(valid_bundle)
         super().fit_bundle(train_bundle, valid_bundle, context)
 
-    def _encode_rows(self, torch, frame, tensor, rows, context, device):
+    def _host_batches(self, torch, frame, tensor, rows, context):
+        start, end = int(rows[0]), int(rows[-1]) + 1
+        values = tensor[start:end] if tensor is not None and end - start == len(rows) else None
+        if (values is None or values.dtype != np.float32 or not values.flags.writeable
+                or not np.isfinite(values).all()):
+            values = _bar_tensor_batch(frame, context.feature_columns, rows, self.params, tensor)
+        expected = self.params["sequence_length"], self.params["input_size"]
+        if values.shape[1:] != expected:
+            raise ValueError(f"cross-section encoder expects tensor shape [N,{expected[0]},{expected[1]}]")
+        batch_size = self.params["batch_size"]
+        return tuple(torch.from_numpy(values[start:start + batch_size])
+                     for start in range(0, len(values), batch_size))
+
+    def _encode_batches(self, torch, batches, device):
         from torch.utils.checkpoint import checkpoint
 
         encoded = []
         # A scalar grad input enables reentrant checkpointing without keeping
         # all raw bar tensors on GPU. RNG state is preserved for GRU dropout.
-        token = torch.zeros((), device=device, requires_grad=True)
+        use_checkpoint = self.model.training and self.params["gradient_checkpointing"]
+        token = torch.zeros((), device=device, requires_grad=True) if use_checkpoint else None
 
         def encode(host, anchor):
             return self.model.encode(host.to(device)) + anchor * 0.0
 
-        for start in range(0, len(rows), self.params["batch_size"]):
-            selected = rows[start:start + self.params["batch_size"]]
-            host = torch.from_numpy(_bar_tensor_batch(frame, context.feature_columns, selected, self.params, tensor))
-            if self.model.training and self.params["gradient_checkpointing"]:
+        for host in batches:
+            if use_checkpoint:
                 encoded.append(checkpoint(encode, host, token, preserve_rng_state=True))
             else:
                 encoded.append(self.model.encode(host.to(device)))
@@ -72,21 +84,28 @@ class CrossSectionBarAlphaModel(DatewiseICBarAlphaModel):
     def _training_loss_encoded(self, torch, encoded, target):
         return _negative_ic_loss(torch, self.model.forward_encoded(encoded), target)
 
-    def _eval_full_dates(self, torch, frame, tensor, groups, context, device):
+    def _prepare_labels(self, frame, context):
+        return frame[context.label_column].to_numpy(dtype="float32", na_value=np.nan)
+
+    def _prepare_dates(self, torch, frame, tensor, context):
+        dates = {}
+        labels = self._prepare_labels(frame, context)
+        for date, rows in _date_groups(frame).items():
+            target = labels[rows]
+            if np.isfinite(target).sum() >= 2:
+                dates[date] = self._host_batches(torch, frame, tensor, rows, context), torch.from_numpy(target)
+        return dates
+
+    def _eval_full_dates(self, torch, batches, device):
         self.model.eval()
         losses = []
         with torch.no_grad():
-            for rows in groups.values():
-                if len(rows) < 2:
-                    continue
-                target = torch.from_numpy(frame.loc[rows, context.label_column].to_numpy(dtype="float32")).to(device)
-                if int(torch.isfinite(target).sum()) < 2:
-                    continue
-                encoded = self._encode_rows(torch, frame, tensor, rows, context, device)
+            for inputs, target in batches.values():
+                encoded = self._encode_batches(torch, inputs, device)
                 score = self.model.forward_encoded(encoded)
                 if not bool(torch.isfinite(score).all()):
                     raise ValueError("non-finite graph validation scores")
-                loss = _negative_ic_loss(torch, score, target)
+                loss = _negative_ic_loss(torch, score, target.to(device))
                 if loss is not None:
                     losses.append(float(loss.item()))
         return float(np.mean(losses)) if losses else None
@@ -103,24 +122,22 @@ class CrossSectionBarAlphaModel(DatewiseICBarAlphaModel):
         self.model = self._build_regressor(nn).to(device)
         optimizer = torch.optim.Adam(self.model.parameters(), lr=self.params["lr"],
                                      weight_decay=self.params["weight_decay"])
-        train_groups, valid_groups = _date_groups(train_data), _date_groups(valid_data)
+        train_batches = self._prepare_dates(torch, train_data, train_tensor, context)
+        valid_batches = self._prepare_dates(torch, valid_data, valid_tensor, context)
         diagnostics = _diagnostics(context)
         best_state, best_loss, best_epoch, stale = None, float("inf"), 0, 0
         self.loss_history = []
         started = time.perf_counter()
         for epoch in range(1, self.params["epochs"] + 1):
             self.model.train()
-            dates = list(train_groups)
+            dates = list(train_batches)
             np.random.default_rng(self.params["seed"] + epoch).shuffle(dates)
             losses = []
             for date in dates:
-                rows = train_groups[date]
-                target = torch.from_numpy(train_data.loc[rows, context.label_column].to_numpy(dtype="float32")).to(device)
-                if len(rows) < 2 or int(torch.isfinite(target).sum()) < 2:
-                    continue
+                inputs, target = train_batches[date]
                 optimizer.zero_grad(set_to_none=True)
-                encoded = self._encode_rows(torch, train_data, train_tensor, rows, context, device)
-                loss = self._training_loss_encoded(torch, encoded, target)
+                encoded = self._encode_batches(torch, inputs, device)
+                loss = self._training_loss_encoded(torch, encoded, target.to(device))
                 if loss is None:
                     del encoded, target
                     continue
@@ -133,7 +150,7 @@ class CrossSectionBarAlphaModel(DatewiseICBarAlphaModel):
                 del encoded, loss, target
             if not losses:
                 raise ValueError("no usable training cross sections")
-            valid_loss = self._eval_full_dates(torch, valid_data, valid_tensor, valid_groups, context, device)
+            valid_loss = self._eval_full_dates(torch, valid_batches, device)
             if valid_loss is None:
                 raise ValueError("no usable validation cross sections")
             is_best = valid_loss + 1e-12 < best_loss
@@ -165,12 +182,12 @@ class CrossSectionBarAlphaModel(DatewiseICBarAlphaModel):
             "train_rows": len(train_data), "valid_rows": len(valid_data),
             "train_labeled_rows": int(np.isfinite(train_data[context.label_column]).sum()),
             "valid_labeled_rows": int(np.isfinite(valid_data[context.label_column]).sum()),
-            "train_dates": len(train_groups), "valid_dates": len(valid_groups),
+            "train_dates": len(train_batches), "valid_dates": len(valid_batches),
             "epochs_run": len(self.loss_history), "best_epoch": best_epoch, "best_loss": best_loss,
             "graph_scope": "all_eligible_stocks_per_date_including_unlabeled_nodes",
             "validation_loss": "negative_full_date_pearson_ic",
             "encoder_chunk_size": self.params["batch_size"],
-            "graph_chunk_size": self.params["graph_chunk_size"],
+            "graph_chunk_size": self.params.get("graph_chunk_size"),
             "gradient_checkpointing": self.params["gradient_checkpointing"],
         }
 
@@ -190,7 +207,7 @@ class CrossSectionBarAlphaModel(DatewiseICBarAlphaModel):
         try:
             with torch.no_grad():
                 for rows in _date_groups(data).values():
-                    encoded = self._encode_rows(torch, data, tensor, rows, context, device)
+                    encoded = self._encode_batches(torch, self._host_batches(torch, data, tensor, rows, context), device)
                     if with_components:
                         pred, factors = self._scores_and_components_encoded(encoded)
                         components[rows] = factors.cpu().numpy()

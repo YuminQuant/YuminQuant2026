@@ -1,3 +1,4 @@
+pub mod future_close_barrier_10d;
 pub mod future_close_return_1d;
 pub mod future_close_return_10d;
 pub mod future_close_return_20d;

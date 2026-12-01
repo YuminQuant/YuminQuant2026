@@ -286,6 +286,7 @@ pub mod intraday_spillover_highcorr_1;
 pub mod intraday_spillover_highcorr_2;
 pub mod intraday_spillover_highcorr_3;
 pub mod inv_cash_out_mv_gauss_resid;
+pub mod ircf_amt;
 pub mod jones_modified_accrual;
 pub mod jump_beta;
 pub mod jump_ctr;

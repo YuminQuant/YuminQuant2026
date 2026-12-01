@@ -29,6 +29,7 @@ class ModelContext:
     model_search: dict[str, Any]
     diagnostics: dict[str, Any] = field(default_factory=dict)
     label_columns: list[str] = field(default_factory=list)
+    data_root: Path | None = None
 
 
 class AlphaModel:

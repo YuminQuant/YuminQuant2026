@@ -842,6 +842,7 @@ def _context(config: MlAlphaConfig, window_id: str, feature_columns: list[str] |
         model_search=config.model.search,
         diagnostics=config.diagnostics.__dict__,
         label_columns=config.label.columns,
+        data_root=config.data_root,
     )
 
 

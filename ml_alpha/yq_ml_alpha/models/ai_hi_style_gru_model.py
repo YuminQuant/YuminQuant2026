@@ -4,7 +4,6 @@ from contextlib import closing
 import numpy as np
 import pandas as pd
 
-from yq_ml_alpha.config import _project_path
 from yq_ml_alpha.features.ai_hi_style import BarraStyleSource, read_citic_membership
 from yq_ml_alpha.features.neutralization import industry_size_residual
 from yq_ml_alpha.models.bar_panel_model import _negative_ic_loss
@@ -112,8 +111,8 @@ class AIHIStyleGRUAlphaModel(PreparedRawBarAlphaModel):
         columns = ["SIZE", "LIQUIDITY"]
         if params["objective"] == "const":
             columns.append("Residual_Volatility")
-        industry = read_citic_membership(_project_path(params["industry_path"]))
-        with closing(BarraStyleSource(_project_path(params["barra_root"]), columns)) as styles:
+        industry = read_citic_membership(context.data_root / params["industry_path"])
+        with closing(BarraStyleSource(context.data_root / params["barra_root"], columns)) as styles:
             train_data, targets = self._targets(train_data, context, params, styles, industry, training=True)
             valid_data, _ = self._targets(valid_data, context, params, styles, industry, training=False)
         self._log_group_weights = None

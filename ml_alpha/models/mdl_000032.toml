@@ -1,4 +1,4 @@
-# HTZQ AI 67 hard-sharing MLP, DWA. See docs/HUATAI_MULTITASK.md.
+# HTZQ AI 67 hard-sharing MLP, DWA.
 run_id = "mdl_000032"
 alpha_id = "mdl_000032"
 data_root = "data"

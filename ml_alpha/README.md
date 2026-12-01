@@ -6,7 +6,7 @@
 
 ## 1. 安装 / Install
 
-在仓库根目录用运行任务的 Python 环境安装。按所选配置及其文档安装需要的可选依赖，GPU 配置使用与运行节点兼容的后端。
+在仓库根目录用运行任务的 Python 环境安装。按所选配置安装需要的可选依赖，GPU 配置使用与运行节点兼容的后端。
 
 From the repository root, install in the Python environment that will run the job. Install the optional dependencies required by your configuration and use a GPU backend compatible with the execution node.
 
@@ -22,9 +22,9 @@ python -m yq_ml_alpha --help
 | 模型信号 / Model signals | [`models/`](models/) | `model-*` |
 | 端到端因子 / End-to-end factors | [`factors/`](factors/) | `factor-*` |
 
-运行前确认配置里的输入、标签、日期范围和设备。需要派生数据时，按 [`docs/`](docs/) 中对应配置的说明先运行项目的派生命令。下面命令中的 `model.toml` 和 `factor.toml` 是占位文件名，替换成所选配置。
+运行前确认配置里的输入、标签、日期范围和设备。参考[训练工作流](docs/TRAINING_WORKFLOW.md)准备依赖数据和核对训练窗口。下面命令中的 `model.toml` 和 `factor.toml` 是占位文件名，替换成所选配置。
 
-Before running, check the configured inputs, labels, date ranges, and device. If the configuration requires derived data, run the preparation commands in its [documentation](docs/) first. Replace the placeholder filenames `model.toml` and `factor.toml` below with the actual configuration names.
+Before running, check the configured inputs, labels, date ranges, and device. Follow the [training workflow](docs/TRAINING_WORKFLOW.md) to prepare dependencies and inspect training windows. Replace the placeholder filenames `model.toml` and `factor.toml` below with the actual configuration names.
 
 ## 3. 训练与预测 / Train and predict
 

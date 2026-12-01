@@ -1,4 +1,4 @@
-# DFQ-TimesNet, local formal-factor inputs. See docs/DFQ_TIMESNET.md.
+# DFQ-TimesNet, local formal-factor inputs.
 run_id = "mdl_000028"
 alpha_id = "mdl_000028"
 data_root = "data"

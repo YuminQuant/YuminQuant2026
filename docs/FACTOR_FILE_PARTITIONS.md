@@ -26,7 +26,7 @@ Python callers can use:
 from yq_ml_alpha.data.factor_files import FactorFiles
 
 factors = FactorFiles("data/factors/stock/daily")
-frame = factors.read(20260105, ["some_manual_factor", "logsig_alpha_v"])
+frame = factors.read(20260105, ["some_manual_factor", "some_ml_factor"])
 ```
 
 Factor metadata now publishes `storage_partition="manual"|"ml"` for every row.

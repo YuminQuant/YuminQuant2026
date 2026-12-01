@@ -1,4 +1,4 @@
-# HTZQ analyst-coverage GAT, local formal-factor inputs. See docs/ANALYST_COVERAGE_GAT.md.
+# HTZQ analyst-coverage GAT, local formal-factor inputs.
 run_id = "mdl_000033"
 alpha_id = "mdl_000033"
 data_root = "data"

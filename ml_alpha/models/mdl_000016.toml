@@ -1,4 +1,4 @@
-# Huatai baseline adapted to the local factor library; see docs/HUATAI_BASELINES.md.
+# Huatai baseline adapted to the local factor library.
 # Regress untransformed 10-day VWAP returns; feature preprocessing does not alter labels.
 run_id = "mdl_000016"
 alpha_id = "mdl_000016"

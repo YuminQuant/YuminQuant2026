@@ -1,4 +1,4 @@
-# HTZQ report 80: 50 random-feature LightGBM investors; see docs/INVESTOR_DISAGREEMENT.md.
+# HTZQ report 80: 50 random-feature LightGBM investors.
 # Final score = 0.5*zscore(mean prediction) + 0.5*zscore(-prediction std), per date.
 # GPU training is required by this config; no automatic CPU fallback.
 run_id = "mdl_000026"

@@ -1,4 +1,4 @@
-# HTZQ AI69 stock-token Transformer. See docs/HUATAI_STOCK_TRANSFORMER.md.
+# HTZQ AI69 stock-token Transformer.
 run_id = "mdl_000036"
 alpha_id = "mdl_000036"
 data_root = "data"

@@ -1,5 +1,5 @@
 # HTZQ AI 60: single NN, sample-weighted 10-class logistic ordinal loss.
-# No model ensemble. See docs/ORDINAL_REGRESSION.md.
+# No model ensemble.
 run_id = "mdl_000027"
 alpha_id = "mdl_000027"
 data_root = "data"

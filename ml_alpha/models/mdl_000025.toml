@@ -1,4 +1,4 @@
-# Huatai report 15: factor-time CNN; see docs/HUATAI_CNN.md.
+# Huatai report 15: factor-time CNN.
 # Report dropout is the DROP probability (80%), not keep probability.
 run_id = "mdl_000025"
 alpha_id = "mdl_000025"

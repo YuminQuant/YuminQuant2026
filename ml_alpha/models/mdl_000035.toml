@@ -1,4 +1,4 @@
-# HTZQ AI61 event XGBoost. Data contract: docs/ANALYST_EVENTS.md.
+# HTZQ AI61 event XGBoost. Data contract: repository docs/STOCK_EVENT_INPUT.md.
 run_id = "mdl_000035"
 alpha_id = "mdl_000035"
 data_root = "data"

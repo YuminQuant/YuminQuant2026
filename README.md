@@ -94,7 +94,7 @@ Model signals, formal factors and strategy account returns are distinct outputs.
 - [财务 PIT 因子 / Financial PIT factors](factor_engine/docs/FINANCIAL_FACTOR_DEVELOPMENT_README.md)
 - [基金持仓因子 / Fund-holdings factors](factor_engine/docs/FUND_HOLDINGS_FACTOR_DEVELOPMENT_README.md)
 - [一致预期指标 / Consensus indicators](factor_engine/docs/CONSENSUS_DERIVED_README.md)
-- [模型开发 / Model development](ml_alpha/docs/DEVELOPMENT_README.md)
+- [机器学习训练工作流 / ML training workflow](ml_alpha/docs/TRAINING_WORKFLOW.md)
 - [策略开发 / Strategy development](factor_engine/docs/STRATEGY_README.md)
 
 ## 安全与许可 / Safety and license

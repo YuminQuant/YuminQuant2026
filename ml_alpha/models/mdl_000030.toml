@@ -1,4 +1,4 @@
-# DFQ-Neural ODE, local formal-factor inputs. See docs/DFQ_NEURAL_ODE.md.
+# DFQ-Neural ODE, local formal-factor inputs.
 run_id = "mdl_000030"
 alpha_id = "mdl_000030"
 data_root = "data"

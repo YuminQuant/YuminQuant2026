@@ -1,12 +1,19 @@
-pub mod future_close_barrier_10d;
+mod hczq_triplebarrier;
+mod opening_vwap;
+
 pub mod future_close_return_1d;
 pub mod future_close_return_10d;
 pub mod future_close_return_20d;
 pub mod future_close_return_5d;
+pub mod future_hczq_triplebarrier_10d;
+pub mod future_hczq_triplebarrier_20d;
+pub mod future_hczq_triplebarrier_5d;
 pub mod future_open_10m_vwap_return_1d;
+pub mod future_open_10m_vwap_return_10d;
 pub mod future_open_10m_vwap_return_20d;
 pub mod future_open_10m_vwap_return_5d;
 pub mod future_open_5m_vwap_return_1d;
+pub mod future_open_5m_vwap_return_10d;
 pub mod future_open_5m_vwap_return_20d;
 pub mod future_open_5m_vwap_return_5d;
 pub mod future_open_return_1d;

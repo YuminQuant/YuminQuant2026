@@ -9,14 +9,22 @@ from yq_ml_alpha.models.prepared_rawbar_training import PreparedRawBarAlphaModel
 class AIHIGRUAlphaModel(PreparedRawBarAlphaModel):
     def fit_bundle(self, train_bundle, valid_bundle, context):
         if context.model_params["objective"] != "ic":
+            label = self._barrier_label(context)
             for bundle in (train_bundle, valid_bundle):
-                classes = bundle.frame.get("future_close_barrier_10d")
+                classes = bundle.frame.get(label)
                 if classes is None or not classes.notna().any():
-                    raise ValueError("GRU classification requires future_close_barrier_10d in the label store")
+                    raise ValueError(f"GRU classification requires {label} in the label store")
                 observed = classes.dropna().to_numpy()
                 if not np.isin(observed, (0, 1, 2)).all():
-                    raise ValueError("future_close_barrier_10d must contain 0, 1 or 2")
+                    raise ValueError(f"{label} must contain 0, 1 or 2")
         super().fit_bundle(train_bundle, valid_bundle, context)
+
+    @staticmethod
+    def _barrier_label(context):
+        labels = [label for label in context.label_columns if label != context.label_column]
+        if len(labels) != 1:
+            raise ValueError("GRU classification requires one auxiliary barrier label")
+        return labels[0]
 
     def _normalize_params(self, raw):
         params = super()._normalize_params(raw)
@@ -85,7 +93,7 @@ class AIHIGRUAlphaModel(PreparedRawBarAlphaModel):
         params = self._normalize_params(context.model_params)
         mode = params["objective"]
         warmup = params["ic_warmup_epochs"] if mode == "two_stage" else 0
-        targets = context.label_column if mode == "ic" else [context.label_column, "future_close_barrier_10d"]
+        targets = context.label_column if mode == "ic" else [context.label_column, self._barrier_label(context)]
 
         def start_epoch(epoch):
             self._classification_stage = mode == "classification" or (mode == "two_stage" and epoch > warmup)

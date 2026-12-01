@@ -5,33 +5,33 @@ use crate::data::DataPool;
 use crate::error::Result;
 use crate::label::Label;
 
-pub struct StockDailyFutureCloseBarrier10d;
-
-pub fn create() -> Box<dyn Label> {
-    Box::new(StockDailyFutureCloseBarrier10d)
+pub(super) struct HczqTripleBarrier {
+    pub(super) horizon: usize,
 }
 
-impl Label for StockDailyFutureCloseBarrier10d {
+impl Label for HczqTripleBarrier {
     fn spec(&self) -> LabelSpec {
+        let horizon = self.horizon;
+        let end = horizon + 1;
         LabelSpec {
-            id: "future_close_barrier_10d".to_string(),
+            id: format!("future_hczq_triplebarrier_{horizon}d"),
             aliases: Vec::new(),
-            name: "Stock 10-day adjusted close first-hit class".to_string(),
+            name: format!("Stock HCZQ {horizon}-day adjusted close triple-barrier class"),
             asset_class: AssetClass::Stock,
             frequency: Frequency::Daily,
             version: "1.0.0".to_string(),
-            tags: ["label", "classification", "adjusted", "daily"]
+            tags: ["label", "classification", "adjusted", "daily", "hczq"]
                 .into_iter()
                 .map(str::to_string)
                 .collect(),
-            description:
-                "First -/+5% hit after t+1 close through t+11: 0 stop, 1 hold, 2 take profit."
-                    .to_string(),
+            description: format!(
+                "First -/+5% hit after t+1 close through t+{end}: 0 stop, 1 hold, 2 take profit."
+            ),
             dependencies: vec![
                 DataRequest::new(DatasetId::StockDailyPv, &["close"]).with_panel_only(),
                 DataRequest::new(DatasetId::StockAdjFactor, &["adj_factor"]).with_panel_only(),
             ],
-            lookahead: Lookahead { trading_days: 11 },
+            lookahead: Lookahead { trading_days: end },
         }
     }
 
@@ -42,9 +42,10 @@ impl Label for StockDailyFutureCloseBarrier10d {
         let close = panel
             .column("close")?
             .zip_binary(&adjustment, |price, factor| positive(price? * factor?))?;
+        let horizon = self.horizon;
         let classes = close.ts_parallel(|prices| {
             (0..prices.len())
-                .map(|idx| barrier_class(prices.get(idx + 1..=idx + 11)?))
+                .map(|idx| barrier_class(prices.get(idx + 1..=idx + horizon + 1)?))
                 .collect()
         })?;
         Ok(classes.to_label_series(self.spec()))

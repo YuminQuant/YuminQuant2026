@@ -30,7 +30,7 @@ id = "future_close_return_10d"
 lookahead_days = 11
 
 [[label.auxiliary]]
-id = "future_close_barrier_10d"
+id = "future_hczq_triplebarrier_10d"
 lookahead_days = 11
 
 [universe]

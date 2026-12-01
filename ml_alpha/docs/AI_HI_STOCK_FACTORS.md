@@ -14,11 +14,11 @@ Each configuration in the table writes one score per stock and trade date to the
 
 Daily OHLC, VWAP and volume form the standard six-channel input. The half-hour versions read the project's derived 30-minute bars and calculate interval turnover from traded shares and point-in-time free float. The Decomp models neutralize the labels against Shenwan level-one industries and CNE6 SIZE. Report 8 uses the existing `future_vwap_return_10d`, while the other return-label variants use `future_close_return_10d`.
 
-The GRU classification and hybrid configs also require `future_close_barrier_10d`. It uses the first ±5% hit on adjusted daily closes after entry at T+1, through T+11. The stored classes are 0 for stop loss, 1 for hold, and 2 for take profit. With a binary built from this revision, populate the usual label store before training these two configs.
+The GRU classification and hybrid configs require `future_hczq_triplebarrier_10d`. The three barrier labels use the first ±5% hit on adjusted daily closes after entry at T+1, through T+6, T+11 or T+21 for the 5-, 10- and 20-session horizons. The stored classes are 0 for stop loss, 1 for hold, and 2 for take profit. With a binary built from this revision, populate the usual label store before training these two configs.
 
 ```powershell
 cargo run --release --manifest-path factor_engine/Cargo.toml -- label-metadata
-cargo run --release --manifest-path factor_engine/Cargo.toml -- label-run --asset stock --frequency daily --start-date 20110101 --end-date 20251231 --labels future_close_barrier_10d --date-batch-size 120
+cargo run --release --manifest-path factor_engine/Cargo.toml -- label-run --asset stock --frequency daily --start-date 20110101 --end-date 20251231 --labels future_hczq_triplebarrier_10d --date-batch-size 120
 ```
 
 The trainable inputs, labels, and fixed cross-sectional groups are prepared before the first epoch and retained in RAM. HDFS reads use the deployment IO policy. There are no model-specific prefetch budgets or disk caches. Checkpoints follow `data/model_workspace/<factor_id>/artifacts/annual_YYYY/`; the feature columns use the common daily ML partitions under `data/factors/stock/daily`.

@@ -607,3 +607,23 @@ model_class = "yq_ml_alpha.models.lstm_graph_model.LstmGraphAlphaModel"
 output = "data/factors/stock/daily"
 label = "future_vwap_return_10d"
 tags = ["e2e", "KYZQ", "lstm", "candlestick", "technical_states", "ic_loss"]
+
+[[factors]]
+factor_id = "v_fct_dbd"
+config = "factors/v_fct_dbd.toml"
+status = "active"
+display_name = "Kaiyuan Ideal Amplitude DBD-GRU"
+model_class = "yq_ml_alpha.models.dbd_gru_model.DbdGruAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_vwap_return_20d"
+tags = ["e2e", "KYZQ", "dbd_gru", "amplitude", "ic_loss"]
+
+[[factors]]
+factor_id = "act_dbd"
+config = "factors/act_dbd.toml"
+status = "active"
+display_name = "Kaiyuan Small-Order Imbalance DBD-GRU"
+model_class = "yq_ml_alpha.models.dbd_gru_model.DbdGruAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_vwap_return_20d"
+tags = ["e2e", "KYZQ", "dbd_gru", "moneyflow", "ic_loss"]

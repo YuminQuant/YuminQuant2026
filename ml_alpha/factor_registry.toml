@@ -577,3 +577,13 @@ model_class = "yq_ml_alpha.models.decomp_grn_model.DecompGrnAlphaModel"
 output = "data/factors/stock/daily"
 label = "future_vwap_return_10d"
 tags = ["e2e","HCZQ","decomp_grn","price_volume","size_grouped","bar_30m","ic_loss"]
+
+[[factors]]
+factor_id = "moneyflow_lfq_gat"
+config = "factors/moneyflow_lfq_gat.toml"
+status = "active"
+display_name = "Caitong Money Flow and Fundamental GAT"
+model_class = "yq_ml_alpha.models.moneyflow_lfq_gat_model.MoneyflowLfqGatAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_vwap_return_10d"
+tags = ["e2e", "CTZQ", "moneyflow", "fundamental", "astgnn", "gat"]

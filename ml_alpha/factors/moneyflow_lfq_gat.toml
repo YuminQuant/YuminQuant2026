@@ -1,0 +1,118 @@
+factor_id = "moneyflow_lfq_gat"
+tags = ["CTZQ", "moneyflow", "fundamental", "astgnn", "gat"]
+data_root = "data"
+data_version = "moneyflow_lfq_gat_v1"
+
+[output]
+kind = "factor"
+id = "moneyflow_lfq_gat"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
+
+[dates]
+train = [20110101, 20251231]
+predict = [20160101, 20260424]
+
+[sample]
+train_frequency = "5"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "yearly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_vwap_return_10d"
+lookahead_days = 11
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "none"
+feature_fill_value = 0.0
+
+[features]
+type = "moneyflow_lfq_gat"
+root = "data/chn_stock_data/daily/moneyflow"
+columns = [
+    "earnings_yield", "earnings_yield_z252", "dividend_yield", "book_to_market", "sales_yield", "operating_cash_yield", "free_cash_yield", "ebit_ev",
+    "roe", "roa", "roic", "gross_profit_to_assets", "gross_margin", "operating_margin", "net_margin", "deducted_net_margin",
+    "deducted_profit_yoy", "revenue_yoy", "operating_profit_yoy", "parent_profit_yoy", "operating_cash_yoy", "assets_yoy", "gross_margin_yoy_delta", "roe_yoy_delta",
+    "operating_cash_margin", "free_cash_margin", "operating_cash_to_profit", "accruals_to_assets", "cash_collection_ratio", "capex_to_sales", "rd_to_sales", "deducted_profit_share",
+    "liabilities_to_assets", "interest_debt_to_assets", "net_debt_to_equity", "current_ratio", "quick_ratio", "interest_coverage", "cash_to_assets", "short_debt_share",
+    "assets_turnover", "fixed_assets_turnover", "receivable_days", "inventory_days", "payable_days", "cash_conversion_days", "receivables_to_sales", "inventory_to_assets",
+    "sue", "fund_holding_ratio", "analyst_coverage", "analyst_dispersion", "analyst_growth", "analyst_revision_60d", "analyst_upgrade_share_60d", "fund_holding_qoq",
+]
+
+[features.params]
+lfq_root = "derived/stock/astgnn_lfq"
+industry_path = "index_data/member_ci/ci_members.parquet"
+history_start_date = 20100104
+normalization = "mad5_zscore"
+
+[materialize]
+predict_batch_size = 20
+
+[diagnostics]
+enabled = true
+print_epoch = true
+write_loss_history = true
+write_model_info = true
+write_window_summary = true
+
+[model]
+name = "moneyflow_lfq_gat"
+class = "yq_ml_alpha.models.moneyflow_lfq_gat_model.MoneyflowLfqGatAlphaModel"
+artifact_dir = "data/model_workspace/moneyflow_lfq_gat/artifacts"
+
+[model.params]
+sequence_length = 60
+lfq_sequence_length = 120
+astgnn_months = 36
+astgnn_valid_months = 3
+teacher_months = 9
+base_factors = 64
+hidden_size = 64
+gru_layers = 2
+lstm_layers = 1
+temporal_heads = 4
+graph_heads = 2
+graph_width = 32
+gat_negative_slope = 0.2
+dropout = 0.1
+batch_size = 5000
+graph_chunk_size = 512
+gradient_checkpointing = true
+epochs = 100
+patience = 10
+lr = 0.001
+seed = 42
+device = "auto"
+grad_clip = 5.0
+eps = 0.000001
+component_orthogonal_weight = 1.0
+distill_weight = 0.5
+smooth_l1_beta = 1.0
+
+[model.params.teacher]
+n_estimators = 400
+device = "cuda"
+tree_method = "hist"
+objective = "reg:squarederror"
+max_depth = 4
+learning_rate = 0.03
+subsample = 0.8
+colsample_bytree = 0.8
+nthread = 2
+seed = 42

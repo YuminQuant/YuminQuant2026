@@ -116,6 +116,7 @@ class DailyTensorSequence:
     time_major_batch = False
     cache_window_alignment = True
     prewarm_bundle_rows = True
+    daily_array_dtype = np.dtype("float32")
 
     def __init__(self, root, columns, shape, length=30):
         self.root = Path(root)
@@ -176,7 +177,7 @@ class DailyTensorSequence:
         if positions is not None and len(positions):
             if positions.max() >= len(frame) or not frame.index.take(positions).equals(self._symbols):
                 raise ValueError(f"source stock order changed while reading sequence date {date}")
-        if list(frame.columns) == self.columns and frame.dtypes.eq(np.dtype("float32")).all():
+        if list(frame.columns) == self.columns and frame.dtypes.eq(self.daily_array_dtype).all():
             values = np.ascontiguousarray(frame.to_numpy(copy=False))
             frame = pd.DataFrame(values, index=frame.index, columns=frame.columns, copy=False)
             self._arrays[date] = values

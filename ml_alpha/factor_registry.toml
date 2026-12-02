@@ -597,3 +597,13 @@ model_class = "yq_ml_alpha.models.gru_wls_loss_control_model.GruWlsLossControlAl
 output = "data/factors/stock/daily"
 label = "future_vwap_return_10d"
 tags = ["e2e", "XBZQ", "gru", "moneyflow", "bar_15m", "barra", "risk_loss"]
+
+[[factors]]
+factor_id = "lstm_graph"
+config = "factors/lstm_graph.toml"
+status = "active"
+display_name = "Kaiyuan LSTM Candlestick and Technical States"
+model_class = "yq_ml_alpha.models.lstm_graph_model.LstmGraphAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_vwap_return_10d"
+tags = ["e2e", "KYZQ", "lstm", "candlestick", "technical_states", "ic_loss"]

@@ -13,6 +13,7 @@ pub mod gsm_alpha;
 pub mod logsig;
 pub mod logsig_price;
 pub mod logsigrnn;
+pub mod lstm_graph;
 pub mod minute_logsig;
 mod minute_ohlcv;
 pub mod request;

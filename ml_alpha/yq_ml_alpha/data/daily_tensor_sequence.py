@@ -25,7 +25,8 @@ def training_sequence_rows(*bundles):
     try:
         for bundle in bundles:
             source = bundle.tensor_source
-            if isinstance(source, DailyTensorSequence) and type(source).get is DailyTensorSequence.get:
+            if (isinstance(source, DailyTensorSequence) and source.prewarm_bundle_rows
+                    and type(source).get is DailyTensorSequence.get):
                 for date, stocks in bundle.frame.groupby("trade_date", sort=False).ts_code:
                     source.prepare_window(int(date), stocks)
         yield
@@ -114,6 +115,7 @@ class DailyWindowTensor:
 class DailyTensorSequence:
     time_major_batch = False
     cache_window_alignment = True
+    prewarm_bundle_rows = True
 
     def __init__(self, root, columns, shape, length=30):
         self.root = Path(root)

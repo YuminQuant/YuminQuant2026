@@ -7,7 +7,7 @@ from time import perf_counter
 import numpy as np
 import pandas as pd
 
-from yq_ml_alpha.models.daily_sequence_model import DailySequenceAlphaModel
+from yq_ml_alpha.models.daily_sequence_model import DailySequenceAlphaModel, soft_cross_section_rank
 from yq_ml_alpha.models.torch_support import _cpu_state_dict, _device, _diagnostics, _set_seed, _torch_modules
 from yq_ml_alpha.output import artifact_io
 
@@ -40,20 +40,6 @@ def _network(nn, columns, params):
             return self.policy(self.state(trajectory)[0]).softmax(dim=-1)
 
     return RecurrentWeights()
-
-
-def _soft_rank(torch, scores, bins, scale, eps):
-    """Linearly deposit mass into adjacent bins and interpolate the histogram mid-CDF."""
-    centered = scores - scores.mean()
-    standardized = centered / centered.detach().square().mean().add(eps).sqrt()
-    position = (standardized / scale).tanh().add(1) * (bins - 1) / 2
-    lower = position.detach().long().clamp(0, bins - 2)
-    upper = lower + 1
-    fraction = position - lower
-    mass = torch.zeros(bins, device=scores.device, dtype=scores.dtype)
-    mass = mass.scatter_add(0, lower, 1 - fraction).scatter_add(0, upper, fraction)
-    cdf = mass.cumsum(0) - mass / 2
-    return torch.lerp(cdf[lower], cdf[upper], fraction) / scores.numel()
 
 
 def _corr(x, y, eps):
@@ -162,7 +148,7 @@ class RRLAlphaModel(DailySequenceAlphaModel):
                 rewards = []
                 for date, step in zip(ordered_paths[i], weights):
                     score, target = _score(training[date], step, params["eps"])
-                    rank = _soft_rank(torch, score, params["rank_bins"], params["rank_scale"], params["eps"])
+                    rank = soft_cross_section_rank(torch, score, params["rank_bins"], params["rank_scale"], params["eps"])
                     rewards.append(_corr(rank, target, params["eps"]))
                 rewards = torch.stack(rewards)
                 icir = rewards.mean() / rewards.var(unbiased=False).add(params["eps"]).sqrt()

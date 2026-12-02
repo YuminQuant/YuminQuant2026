@@ -1,0 +1,94 @@
+factor_id = "gru_wls_loss_control"
+tags = ["XBZQ", "gru", "moneyflow", "bar_15m", "barra", "risk_loss"]
+data_root = "data"
+data_version = "gru_wls_loss_control_market_cap_v1"
+
+[output]
+kind = "factor"
+id = "gru_wls_loss_control"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
+
+[dates]
+train = [20110101, 20251231]
+predict = [20160101, 20260424]
+
+[sample]
+train_frequency = "5"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "yearly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_vwap_return_10d"
+lookahead_days = 11
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "none"
+feature_fill_value = 0.0
+
+[features]
+type = "gru_wls_inputs"
+root = "data/chn_stock_data/daily/moneyflow"
+columns = ["imbalance_sm", "imbalance_md", "imbalance_lg", "imbalance_elg",
+           "share_sm", "share_md", "share_lg", "share_elg"]
+
+[features.params]
+bars_root = "derived/stock/bar/15m"
+bars_per_day = 16
+barra_root = "barra/stock/daily/CNE6"
+barra_columns = ["DIVIDEND_YIELD", "GROWTH", "LIQUIDITY", "MOMENTUM", "QUALITY",
+                 "SENTIMENT", "SIZE", "VALUE", "VOLATILITY"]
+market_cap_root = "chn_stock_data/daily/basic"
+market_cap_column = "total_mv"
+
+[materialize]
+predict_batch_size = 20
+
+[diagnostics]
+enabled = true
+print_epoch = true
+write_loss_history = true
+write_model_info = true
+write_window_summary = true
+
+[model]
+name = "gru_wls_loss_control"
+class = "yq_ml_alpha.models.gru_wls_loss_control_model.GruWlsLossControlAlphaModel"
+artifact_dir = "data/model_workspace/gru_wls_loss_control/artifacts"
+
+[model.params]
+sequence_length = 10
+hidden_size = 128
+num_layers = 2
+head_width = 10
+dropout = 0.2
+batch_size = 5000
+epochs = 100
+patience = 10
+lr = 0.0001
+seed = 42
+device = "auto"
+gradient_checkpointing = true
+grad_clip = 5.0
+rank_bins = 128
+rank_scale = 3.0
+eps = 0.00000001
+wls_rcond = 0.00000001
+risk_weight = 0.1
+risk_threshold = 0.2

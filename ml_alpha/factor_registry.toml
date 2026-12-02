@@ -587,3 +587,13 @@ model_class = "yq_ml_alpha.models.moneyflow_lfq_gat_model.MoneyflowLfqGatAlphaMo
 output = "data/factors/stock/daily"
 label = "future_vwap_return_10d"
 tags = ["e2e", "CTZQ", "moneyflow", "fundamental", "astgnn", "gat"]
+
+[[factors]]
+factor_id = "gru_wls_loss_control"
+config = "factors/gru_wls_loss_control.toml"
+status = "active"
+display_name = "Western Securities GRU WLS Loss Control"
+model_class = "yq_ml_alpha.models.gru_wls_loss_control_model.GruWlsLossControlAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_vwap_return_10d"
+tags = ["e2e", "XBZQ", "gru", "moneyflow", "bar_15m", "barra", "risk_loss"]

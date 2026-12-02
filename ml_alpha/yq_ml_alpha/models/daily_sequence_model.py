@@ -7,6 +7,20 @@ import pandas as pd
 from yq_ml_alpha.models.torch_support import TorchAlphaModel, _device, _torch_modules
 
 
+def soft_cross_section_rank(torch, scores, bins, scale, eps):
+    """Linearly deposit mass into adjacent bins and interpolate the histogram mid-CDF."""
+    centered = scores - scores.mean()
+    standardized = centered / centered.detach().square().mean().add(eps).sqrt()
+    position = (standardized / scale).tanh().add(1) * (bins - 1) / 2
+    lower = position.detach().long().clamp(0, bins - 2)
+    upper = lower + 1
+    fraction = position - lower
+    mass = torch.zeros(bins, device=scores.device, dtype=scores.dtype)
+    mass = mass.scatter_add(0, lower, 1 - fraction).scatter_add(0, upper, fraction)
+    cdf = mass.cumsum(0) - mass / 2
+    return torch.lerp(cdf[lower], cdf[upper], fraction) / scores.numel()
+
+
 def full_date_ic_loss(prediction, target, eps):
     if prediction.ndim != 1 or target.shape != prediction.shape or prediction.numel() < 2:
         raise ValueError("full-date IC requires equally sized one-dimensional vectors with at least two stocks")

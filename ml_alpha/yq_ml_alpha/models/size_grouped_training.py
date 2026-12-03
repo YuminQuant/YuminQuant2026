@@ -22,7 +22,7 @@ def demean_stock_groups(values, group_ids, group_counts):
 
 
 def _rank_unit(values):
-    ranked = pd.Series(values).rank(method="average").to_numpy(dtype=np.float64)
+    ranked = pd.Series(values).rank(method="average").to_numpy(dtype=np.float64, copy=True)
     ranked -= ranked.mean()
     norm = np.linalg.norm(ranked)
     return ranked / norm if norm else ranked

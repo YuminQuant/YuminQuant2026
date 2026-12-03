@@ -541,12 +541,12 @@ tags = ["e2e","HCZQ","decomp_gru","price_volume","size_grouped","daily_bar","ic_
 [[factors]]
 factor_id = "decomp_gru_daily_mse"
 config = "factors/decomp_gru_daily_mse.toml"
-status = "active"
+status = "deprecated"
 display_name = "Huachuang DecompGRU daily weighted MSE"
 model_class = "yq_ml_alpha.models.decomp_gru_model.DecompGruAlphaModel"
 output = "data/factors/stock/daily"
 label = "future_close_return_10d"
-tags = ["e2e","HCZQ","decomp_gru","price_volume","size_grouped","daily_bar","weighted_mse"]
+tags = ["e2e","HCZQ","decomp_gru","price_volume","size_grouped","daily_bar","weighted_mse", "deprecated"]
 
 [[factors]]
 factor_id = "decomp_grn_daily"
@@ -561,12 +561,12 @@ tags = ["e2e","HCZQ","decomp_grn","price_volume","size_grouped","daily_bar","ic_
 [[factors]]
 factor_id = "decomp_grn_daily_mse"
 config = "factors/decomp_grn_daily_mse.toml"
-status = "active"
+status = "deprecated"
 display_name = "Huachuang DecompGRN v1 daily weighted MSE"
 model_class = "yq_ml_alpha.models.decomp_grn_model.DecompGrnAlphaModel"
 output = "data/factors/stock/daily"
 label = "future_vwap_return_10d"
-tags = ["e2e","HCZQ","decomp_grn","price_volume","size_grouped","daily_bar","weighted_mse"]
+tags = ["e2e","HCZQ","decomp_grn","price_volume","size_grouped","daily_bar","weighted_mse", "deprecated"]
 
 [[factors]]
 factor_id = "decomp_grn_30m"

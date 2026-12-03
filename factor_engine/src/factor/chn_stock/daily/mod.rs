@@ -241,6 +241,8 @@ pub mod hazq_comp_sales2ev_weighted;
 pub mod hazq_comp_sales2ev_wgt;
 pub mod hazq_comp_sales2ev_wgt2;
 pub mod hf_resid_std;
+pub mod hf_return_vol_concurrent;
+pub mod hf_return_vol_feedback;
 pub mod hf_v_fct;
 pub mod high_low_volatility_composite;
 pub mod high_std_rtn_mean;

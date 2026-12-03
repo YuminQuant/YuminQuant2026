@@ -1,0 +1,88 @@
+run_id = "mdl_000041"
+alpha_id = "mdl_000041"
+data_root = "data"
+output_root = "data/models/stock_v2"
+data_version = "hazq_dam_gat_factor_groups_v1"
+
+[dates]
+train = [20160101, 20260331]
+predict = [20210101, 20260424]
+
+[sample]
+train_frequency = "5"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "quarterly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_vwap_return_5d"
+lookahead_days = 6
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "none"
+feature_fill_value = 0.0
+
+[features]
+type = "factor_sequence"
+root = "data/factors/stock/daily"
+columns = "__all__"
+
+[features.params]
+sequence_length = 30
+history_lag = 1
+include_model_generated = true
+
+[features.params.factor_groups.price_volume]
+include_tags_any = ["price_volume"]
+exclude_tags_any = ["fundamental", "analyst", "analyst_coverage", "events"]
+normalize = "center"
+
+[features.params.factor_groups.fundamental_analyst]
+include_tags_any = ["fundamental", "analyst", "analyst_coverage"]
+exclude_tags_any = ["price_volume", "events"]
+normalize = "zscore"
+
+[diagnostics]
+enabled = true
+print_epoch = true
+write_loss_history = true
+write_model_info = true
+write_window_summary = true
+
+[model]
+name = "hazq_dam_gat"
+class = "yq_ml_alpha.models.dam_gat_model.DamGatAlphaModel"
+artifact_dir = "data/model_workspace/mdl_000041/artifacts"
+
+[model.params]
+fusion_width = 4
+gru_width = 32
+graph_heads = 6
+graph_width = 16
+dropout = 0.2
+negative_slope = 0.2
+batch_size = 5000
+query_chunk_size = 64
+peer_chunk_size = 512
+gradient_checkpointing = true
+lr = 0.0003
+weight_decay = 0.0001
+epochs = 100
+patience = 10
+min_delta = 0.00000001
+eps = 0.00000001
+seed = 42
+device = "auto"

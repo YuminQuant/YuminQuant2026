@@ -14,7 +14,7 @@ import pandas as pd
 from yq_ml_alpha.calendar import TradingCalendar
 from yq_ml_alpha.config import MlAlphaConfig
 from yq_ml_alpha.data.filters import TradeFilters
-from yq_ml_alpha.data.column_catalog import FACTOR_FRAME_TYPES, factor_columns
+from yq_ml_alpha.data.column_catalog import FACTOR_FRAME_TYPES, factor_columns, factor_group_configs
 from yq_ml_alpha.data.future_pool import FutureLiquidityPool, future_products
 from yq_ml_alpha.data.stores import daily_path, read_daily, read_minute, require_hdfs_input
 from yq_ml_alpha.data.universe import Universe
@@ -26,7 +26,9 @@ from yq_ml_alpha.features.derived_logsigrnn import DerivedLogsigRnnProvider
 from yq_ml_alpha.features.bar_panel import BarPanelProvider, MultiBarPanelProvider
 from yq_ml_alpha.features.factor_frame import FactorFrameProvider, MinuteFactorFrameProvider
 from yq_ml_alpha.features.future_sector_ic import apply_future_sector_ic, fit_future_sector_ic
-from yq_ml_alpha.features.graph_factor_frame import FactorSequenceProvider, GraphFactorFrameProvider
+from yq_ml_alpha.features.graph_factor_frame import (
+    FactorSequenceProvider, GraphFactorFrameProvider, GroupedFactorSequenceProvider,
+)
 from yq_ml_alpha.features.analyst_factor_frame import AnalystFactorFrameProvider
 from yq_ml_alpha.features.derived_analyst_gat import DerivedAnalystGATProvider
 from yq_ml_alpha.features.stock_events import StockEventsProvider
@@ -685,6 +687,21 @@ def make_feature_provider(config: MlAlphaConfig) -> FeatureProvider:
     if config.features.type == "derived_logsig":
         return DerivedLogsigProvider(config.features.root)
     if config.features.type in FACTOR_FRAME_TYPES:
+        if config.features.type == "factor_sequence" and config.features.params.get("factor_groups"):
+            columns, groups = [], []
+            for name, selection in factor_group_configs(config):
+                selected = factor_columns(selection)
+                overlap = set(columns).intersection(selected)
+                if overlap:
+                    raise ValueError(f"factor group {name} overlaps earlier groups: {sorted(overlap)}")
+                transform = selection.features.params.get("normalize", "zscore")
+                if transform not in {"center", "zscore"}:
+                    raise ValueError(f"invalid normalization for factor group {name}: {transform}")
+                groups.append((name, len(columns), len(columns) + len(selected), transform))
+                columns.extend(selected)
+            return GroupedFactorSequenceProvider(
+                config, FactorFrameProvider(config.features.root, columns), groups,
+            )
         provider = FactorFrameProvider(config.features.root, factor_columns(config))
         if config.features.type == "rrl_factor_frame":
             from yq_ml_alpha.features.rrl_history import RRLFactorProvider

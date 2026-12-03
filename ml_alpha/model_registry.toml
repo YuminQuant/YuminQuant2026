@@ -648,6 +648,22 @@ components = ["mature RankIC and ICIR", "GRU", "softmax factor weights"]
 tags = ["DBZQ", "gru", "rrl", "factor_frame"]
 
 [[models]]
+model_id = "mdl_000041"
+alpha_id = "mdl_000041"
+run_id = "mdl_000041"
+config = "models/mdl_000041.toml"
+status = "active"
+display_name = "HAZQ DAM-GAT attribute-sensitive momentum spillover"
+description = "Bilinear fusion and a shared GRU encode price-volume and fundamental/analyst factor histories. A dynamic multi-head graph learns signed attribute spillovers across stocks."
+model_class = "yq_ml_alpha.models.dam_gat_model.DamGatAlphaModel"
+model_family = "dam_gat"
+label = "future_vwap_return_5d"
+preprocess = "daily_mad5_center_price_volume_zscore_fundamental_analyst_rank_zscore_label"
+train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
+features = "30 completed daily snapshots of price-volume factors and fundamental/analyst factors"
+tags = ["HAZQ", "dam_gat", "gru", "factor_combination", "ic_loss"]
+
+[[models]]
 model_id = "mdl_100000"
 alpha_id = "mdl_100000"
 run_id = "mdl_100000"

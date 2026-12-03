@@ -12,7 +12,7 @@ from yq_ml_alpha.data.universe import Universe
 from yq_ml_alpha.config import _project_path
 from yq_ml_alpha.data.stock_relations import StockRelations
 from yq_ml_alpha.features.daily_sequence import DailySequenceProvider
-from yq_ml_alpha.features.transforms import zscore_observed
+from yq_ml_alpha.features.transforms import normalize_observed, zscore_observed
 from yq_ml_alpha.output.parquet_reader import transient_parquet_tables
 
 
@@ -51,12 +51,16 @@ class FactorHistory(DailyTensorSequence):
         if not all(pd.api.types.is_numeric_dtype(dtype) for dtype in numeric.dtypes):
             numeric = numeric.apply(pd.to_numeric, errors="coerce")
         raw = numeric.to_numpy(dtype="float64", na_value=np.nan)
+        values = self._normalize_day(raw)
+        return pd.DataFrame(values, columns=self.columns, index=pd.Index(frame.ts_code), copy=False)
+
+    def _normalize_day(self, raw):
         clip = self.history_transform == "zscore_clip3"
         values = zscore_observed(raw, mad5=not clip, fill_value=self.fill_value)
         if clip:
             np.clip(values, -3.0, 3.0, out=values)
             values[~np.isfinite(raw)] = self.fill_value
-        return pd.DataFrame(values, columns=self.columns, index=pd.Index(frame.ts_code), copy=False)
+        return values
 
     def _filter_frame(self, frame, date):
         """Optional universe refinement before any cross-sectional normalization."""
@@ -93,6 +97,39 @@ class FactorSequenceProvider(DailySequenceProvider):
     def dataset_identity(self):
         transform = "mad5_zscore_v1" if self.sequence.history_transform == "mad5_zscore_rank_label" else "zscore_clip3_v1"
         return {"factor_history": transform, "membership": "complete_history_before_label_join"}
+
+
+class GroupedFactorHistory(FactorHistory):
+    """One daily read and stock alignment for all ordered factor branches."""
+
+    def __init__(self, config, provider, groups):
+        super().__init__(config, provider)
+        self.groups = groups
+        self.history_lag = config.features.params.get("history_lag", 0)
+        if type(self.history_lag) is not int or self.history_lag < 0:
+            raise ValueError("factor history_lag must be a nonnegative trading-session offset")
+
+    def window_dates(self, date):
+        end = self.positions[date] + 1 - self.history_lag
+        return self.dates[end - self.length:end] if end >= self.length else []
+
+    def _normalize_day(self, raw):
+        output = np.empty(raw.shape, dtype=np.float32)
+        for name, start, stop, transform in self.groups:
+            output[:, start:stop] = normalize_observed(
+                raw[:, start:stop], mad5=True, fill_value=self.fill_value,
+                standardize=transform == "zscore",
+            )
+        return output
+
+
+class GroupedFactorSequenceProvider(DailySequenceProvider):
+    def __init__(self, config, provider, groups):
+        super().__init__(GroupedFactorHistory(config, provider, groups))
+
+    def dataset_identity(self):
+        return {"factor_history": "grouped_mad5_observed_v1", "groups": self.sequence.groups,
+                "history_lag": self.sequence.history_lag, "membership": "complete_history_before_label_join"}
 
 
 class GraphFactorFrameProvider(FactorSequenceProvider):

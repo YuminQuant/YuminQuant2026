@@ -233,6 +233,12 @@ def _zscore_series(values: pd.Series) -> pd.Series:
 
 def zscore_observed(values: np.ndarray, *, mad5: bool = False, fill_value: float = 0.0) -> np.ndarray:
     """Cross-section columns, fitting statistics only on finite observations."""
+    return normalize_observed(values, mad5=mad5, fill_value=fill_value)
+
+
+def normalize_observed(values: np.ndarray, *, mad5: bool, fill_value: float,
+                       standardize: bool = True) -> np.ndarray:
+    """Center observed cross-sectional values and optionally scale their variance."""
     finite = np.isfinite(values)
     values = np.where(finite, values, np.nan).astype(np.float64, copy=False)
     if mad5:
@@ -245,11 +251,12 @@ def zscore_observed(values: np.ndarray, *, mad5: bool = False, fill_value: float
     count = np.maximum(finite.sum(axis=0), 1)
     mean = np.where(finite, values, 0).sum(axis=0) / count
     centered = np.where(finite, values - mean, 0)
-    scale = np.sqrt(np.square(centered).sum(axis=0) / count)
-    normalized = centered / np.where((scale > 0) & np.isfinite(scale), scale, np.inf)
+    if standardize:
+        scale = np.sqrt(np.square(centered).sum(axis=0) / count)
+        centered /= np.where((scale > 0) & np.isfinite(scale), scale, np.inf)
     if fill_value != 0.0:
-        normalized[~finite] = fill_value
-    return normalized.astype(np.float32)
+        centered[~finite] = fill_value
+    return centered.astype(np.float32)
 
 
 def scale_market_window(values: np.ndarray, *, price_columns: int, eps: float) -> None:

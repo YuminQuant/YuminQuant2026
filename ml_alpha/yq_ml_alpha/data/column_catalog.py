@@ -2,6 +2,7 @@
 from collections import OrderedDict
 from contextlib import contextmanager, redirect_stdout
 from contextvars import ContextVar
+from dataclasses import replace
 import json
 import os
 import sys
@@ -123,6 +124,18 @@ def factor_columns(config):
     return result
 
 
+def factor_group_configs(config):
+    """Use the ordinary factor selector for each explicitly configured branch."""
+    groups = config.features.params.get("factor_groups", {})
+    if not isinstance(groups, dict):
+        raise ValueError("features.params.factor_groups must be a table")
+    for name, group in groups.items():
+        if not isinstance(group, dict) or not group.get("include_tags_any"):
+            raise ValueError(f"factor group {name} requires include_tags_any")
+        features = replace(config.features, params={**config.features.params, **group})
+        yield name, replace(config, features=features)
+
+
 def _selected_columns(config, root, end, selector):
     snapshot = json.loads(os.environ.get(SUBMISSION_CATALOG_ENV) or "[]")
     for entry in snapshot:
@@ -138,12 +151,14 @@ def training_column_catalog(configs):
         for config in configs:
             if config.features.type not in FACTOR_FRAME_TYPES or artifact_io.backend(config.features.root) is None:
                 continue
-            selector = _selector(config)
-            root, end = _catalog_key(config.features.root, config.dates.train[1])
-            key = root, end, selector
-            if key not in entries:
-                entries[key] = dict(root=root, end_date=end, selector=selector,
-                                    columns=_selected_columns(config, root, end, selector))
+            grouped = [item for _, item in factor_group_configs(config)]
+            for selection in grouped or [config]:
+                selector = _selector(selection)
+                root, end = _catalog_key(selection.features.root, selection.dates.train[1])
+                key = root, end, selector
+                if key not in entries:
+                    entries[key] = dict(root=root, end_date=end, selector=selector,
+                                        columns=_selected_columns(selection, root, end, selector))
     return list(entries.values())
 
 

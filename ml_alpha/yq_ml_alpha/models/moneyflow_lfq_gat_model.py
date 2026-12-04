@@ -140,7 +140,7 @@ def _params(raw):
             or params["hidden_size"] % params["temporal_heads"]
             or not 0 <= params["dropout"] < 1 or not 0 <= params["distill_weight"] <= 1):
         raise ValueError("invalid MoneyFlow LFQ GAT split, attention width, dropout or distillation weight")
-    for key in ("lr", "grad_clip", "smooth_l1_beta", "eps", "gat_negative_slope"):
+    for key in ("lr", "grad_clip", "smooth_l1_beta", "eps"):
         if not np.isfinite(params[key]) or params[key] <= 0:
             raise ValueError(f"{key} must be positive and finite")
     if not np.isfinite(params["component_orthogonal_weight"]) or params["component_orthogonal_weight"] < 0:
@@ -189,6 +189,7 @@ def _branch_network(torch, nn, width, params):
 
 
 def _student_network(torch, nn, flow_width, lfq_width, params):
+    from torch.nn import functional as F
     from torch.utils.checkpoint import checkpoint
 
     class Student(nn.Module):
@@ -202,12 +203,8 @@ def _student_network(torch, nn, flow_width, lfq_width, params):
             self.attention = nn.MultiheadAttention(hidden, params["temporal_heads"],
                                                    dropout=params["dropout"], batch_first=True)
             self.temporal_norm = nn.LayerNorm(hidden)
-            self.graph_projection = nn.Linear(hidden + lfq_width, heads * width, bias=False)
-            self.attend_source = nn.Parameter(torch.empty(heads, width))
-            self.attend_target = nn.Parameter(torch.empty(heads, width))
-            nn.init.xavier_uniform_(self.attend_source)
-            nn.init.xavier_uniform_(self.attend_target)
-            self.score = nn.Sequential(nn.Linear(heads * width, hidden), nn.ReLU(),
+            self.graph_qkv = nn.Linear(hidden + lfq_width, 3 * heads * width, bias=False)
+            self.score = nn.Sequential(nn.Linear(hidden + lfq_width + heads * width, hidden), nn.ReLU(),
                                        nn.Dropout(params["dropout"]), nn.Linear(hidden, 1))
 
         def encode(self, flow):
@@ -218,36 +215,37 @@ def _student_network(torch, nn, flow_width, lfq_width, params):
 
         def forward(self, flow, fundamentals, groups):
             order, inverse, sizes = groups
-            device = self.attend_source.device
+            device = self.graph_qkv.weight.device
             encoded = torch.cat([self.encode(block.to(device)) for block in flow.split(params["batch_size"])])
             joined = torch.cat((encoded, fundamentals.to(device)), dim=1)
             known = sum(sizes)
-            nodes = self.graph_projection(joined.index_select(0, order.to(device)))
-            nodes = nodes.view(len(nodes), params["graph_heads"], params["graph_width"])
-            source = (nodes * self.attend_source).sum(-1).T
-            target = (nodes * self.attend_target).sum(-1).T
+            projected = self.graph_qkv(joined.index_select(0, order.to(device)))
+            query, key, value = projected.view(
+                len(projected), 3, params["graph_heads"], params["graph_width"],
+            ).permute(1, 2, 0, 3).unbind()
 
             def aggregate(query, keys, values):
-                logits = torch.nn.functional.leaky_relu(
-                    query.unsqueeze(-1) + keys.unsqueeze(-2), params["gat_negative_slope"])
-                return (logits.softmax(-1) @ values).transpose(0, 1)
+                # One query block still sees every same-industry neighbor, including itself.
+                return F.scaled_dot_product_attention(
+                    query.unsqueeze(0), keys.unsqueeze(0), values.unsqueeze(0),
+                ).squeeze(0).transpose(0, 1)
 
             messages = []
             start = 0
             for size in sizes:
                 stop = start + size
-                keys, values = target[:, start:stop], nodes[start:stop].transpose(0, 1)
-                for query in source[:, start:stop].split(params["graph_chunk_size"], dim=1):
+                keys, values = key[:, start:stop], value[:, start:stop]
+                for block in query[:, start:stop].split(params["graph_chunk_size"], dim=1):
                     if self.training and params["gradient_checkpointing"]:
-                        message = checkpoint(aggregate, query, keys, values, use_reentrant=False)
+                        message = checkpoint(aggregate, block, keys, values, use_reentrant=False)
                     else:
-                        message = aggregate(query, keys, values)
+                        message = aggregate(block, keys, values)
                     messages.append(message)
                 start = stop
             # Each stock with no known industry has only its self-loop.
-            messages.append(nodes[known:])
+            messages.append(value[:, known:].transpose(0, 1))
             merged = torch.cat(messages).flatten(1).index_select(0, inverse.to(device))
-            return self.score(torch.nn.functional.elu(merged)).squeeze(-1)
+            return self.score(torch.cat((joined, F.elu(merged)), dim=1)).squeeze(-1)
 
     return Student()
 
@@ -561,7 +559,7 @@ class MoneyflowLfqGatAlphaModel(DailySequenceAlphaModel):
     def save(self, path):
         path = Path(path)
         artifact_io.mkdir(path.parent, parents=True, exist_ok=True)
-        artifact_io.torch_save(dict(kind="moneyflow_lfq_gat", version=1, params=self.params,
+        artifact_io.torch_save(dict(kind="moneyflow_lfq_gat", version=2, params=self.params,
             feature_columns=self.feature_columns, state_dict=_cpu_state_dict(self.model),
             model_info=self.model_info, loss_history=self.loss_history), path)
 
@@ -569,7 +567,7 @@ class MoneyflowLfqGatAlphaModel(DailySequenceAlphaModel):
     def load(cls, path):
         torch, nn = _torch_modules()
         saved = artifact_io.torch_load(Path(path), map_location="cpu")
-        if saved.get("kind") != "moneyflow_lfq_gat" or saved.get("version") != 1:
+        if saved.get("kind") != "moneyflow_lfq_gat" or saved.get("version") != 2:
             raise ValueError("unsupported MoneyFlow LFQ GAT checkpoint")
         model = cls()
         model.params = saved["params"]

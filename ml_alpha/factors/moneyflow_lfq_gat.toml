@@ -89,7 +89,6 @@ lstm_layers = 1
 temporal_heads = 4
 graph_heads = 2
 graph_width = 32
-gat_negative_slope = 0.2
 dropout = 0.1
 batch_size = 5000
 graph_chunk_size = 512

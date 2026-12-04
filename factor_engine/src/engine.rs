@@ -26,6 +26,7 @@ use rayon::prelude::*;
 pub const DEFAULT_FACTOR_BATCH_SIZE: usize = 10;
 pub const DEFAULT_RUN_DATE_BATCH_SIZE: usize = 120;
 pub const DEFAULT_DATE_BATCH_SIZE: usize = 1;
+const INTRADAY_TARGETS_PER_BATCH: usize = 1;
 
 #[derive(Clone, Debug)]
 pub struct RunRequest {
@@ -277,7 +278,7 @@ impl Engine {
         let date_batch_size = request.date_batch_size.max(1);
         let raw_date_batch_count = raw_work
             .iter()
-            .map(|work| split_dates_by_chunk(&work.target_dates, date_batch_size).len())
+            .map(|work| work.target_dates.len())
             .sum::<usize>();
         let raw_factor_batch_count = raw_work.len();
         let raw_execution_batch_count = raw_date_batch_count;
@@ -891,7 +892,7 @@ fn materialize_intraday_raw_table(
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect::<Vec<_>>();
-        let date_batches = split_dates_by_chunk(&missing_dates, request.date_batch_size.max(1));
+        let date_batches = split_dates_by_chunk(&missing_dates, INTRADAY_TARGETS_PER_BATCH);
         let stage_name = if plans.len() == 1 {
             raw_materialize_stage_name(&plans[0].0.spec)
         } else {
@@ -1086,6 +1087,7 @@ fn materialize_intraday_raw_table(
                 Some(thread_pool) => thread_pool.install(compute_raw),
                 None => compute_raw(),
             };
+            drop(raw_pool);
             let mut chunk_series = Vec::new();
             let mut raw_profiles = Vec::new();
             let mut chunk_materialized_dates = Vec::new();
@@ -1222,127 +1224,113 @@ fn materialize_intraday_raw_table(
             let mut total_write_ms = 0u128;
             let mut raw_profiles = BTreeMap::<String, (usize, usize)>::new();
 
-            for dates in stream_dates.chunks(request.date_batch_size.max(1)) {
-                let batch_context = FactorContext {
+            for trade_date in stream_dates {
+                let raw_context = FactorContext {
                     asset_class: request.asset_class,
                     frequency: Frequency::Daily,
-                    start_date: dates[0],
-                    end_date: *dates.last().expect("nonempty raw date batch"),
-                    load_start_date: dates[0],
-                    load_dates: dates.to_vec(),
-                    target_dates: dates.to_vec(),
+                    start_date: trade_date,
+                    end_date: trade_date,
+                    load_start_date: trade_date,
+                    load_dates: vec![trade_date],
+                    target_dates: vec![trade_date],
                 };
+
                 let load_started = Instant::now();
-                let batch_pool = DataPool::load(loader, &batch_requests, &batch_context)?;
-                total_load_ms += load_started.elapsed().as_millis();
-                let mut pending_series = Vec::new();
-                for &trade_date in dates {
-                    let raw_context = FactorContext {
+                let mut raw_pool = DataPool::load(loader, &batch_requests, &raw_context)?;
+                let auxiliary_target_dates = auxiliary_target_dates(
+                    source_dataset,
+                    source_bar_size,
+                    &raw_pool,
+                    &[trade_date],
+                );
+                if !auxiliary_requirements.is_empty() && !auxiliary_target_dates.is_empty() {
+                    let auxiliary_load_start_date =
+                        calendar.warmup_start(trade_date, auxiliary_max_lookback);
+                    let auxiliary_context = FactorContext {
                         asset_class: request.asset_class,
                         frequency: Frequency::Daily,
                         start_date: trade_date,
                         end_date: trade_date,
-                        load_start_date: trade_date,
-                        load_dates: vec![trade_date],
-                        target_dates: vec![trade_date],
+                        load_start_date: auxiliary_load_start_date,
+                        load_dates: calendar
+                            .open_dates_between(auxiliary_load_start_date, trade_date),
+                        target_dates: auxiliary_target_dates,
                     };
-
-                    let load_started = Instant::now();
-                    let mut raw_pool = batch_pool.view_for_requests(&batch_requests, &raw_context);
-                    let auxiliary_target_dates = auxiliary_target_dates(
-                        source_dataset,
-                        source_bar_size,
-                        &raw_pool,
-                        &[trade_date],
-                    );
-                    if !auxiliary_requirements.is_empty() && !auxiliary_target_dates.is_empty() {
-                        let auxiliary_load_start_date =
-                            calendar.warmup_start(trade_date, auxiliary_max_lookback);
-                        let auxiliary_context = FactorContext {
-                            asset_class: request.asset_class,
-                            frequency: Frequency::Daily,
-                            start_date: trade_date,
-                            end_date: trade_date,
-                            load_start_date: auxiliary_load_start_date,
-                            load_dates: calendar
-                                .open_dates_between(auxiliary_load_start_date, trade_date),
-                            target_dates: auxiliary_target_dates,
-                        };
-                        let auxiliary_pool = DataPool::load(
-                            loader,
-                            &merge_requests(
-                                auxiliary_requirements
-                                    .iter()
-                                    .map(|request| request.request.clone()),
-                            ),
-                            &auxiliary_context,
-                        )?;
-                        raw_pool.extend(auxiliary_pool);
-                    }
-                    total_load_ms += load_started.elapsed().as_millis();
-
-                    let compute_started = Instant::now();
-                    let mut raw_series_list = factor.minute_compute_stateful_many(
-                        &raw_ids_vec,
-                        &raw_context,
-                        &raw_pool,
-                        state.as_mut(),
+                    let auxiliary_pool = DataPool::load(
+                        loader,
+                        &merge_requests(
+                            auxiliary_requirements
+                                .iter()
+                                .map(|request| request.request.clone()),
+                        ),
+                        &auxiliary_context,
                     )?;
-                    raw_series_list.retain(|series| raw_ids.contains(&series.spec.raw_id));
-                    for series in &mut raw_series_list {
-                        series
-                            .values
-                            .retain(|value| target_set.contains(&value.key.trade_date()));
-                    }
-                    total_compute_ms += compute_started.elapsed().as_millis();
+                    raw_pool.extend(auxiliary_pool);
+                }
+                total_load_ms += load_started.elapsed().as_millis();
 
-                    if !target_set.contains(&trade_date) {
-                        continue;
-                    }
+                let compute_started = Instant::now();
+                let mut raw_series_list = factor.minute_compute_stateful_many(
+                    &raw_ids_vec,
+                    &raw_context,
+                    &raw_pool,
+                    state.as_mut(),
+                )?;
+                drop(raw_pool);
+                raw_series_list.retain(|series| raw_ids.contains(&series.spec.raw_id));
+                for series in &mut raw_series_list {
+                    series
+                        .values
+                        .retain(|value| target_set.contains(&value.key.trade_date()));
+                }
+                total_compute_ms += compute_started.elapsed().as_millis();
 
-                    let returned = raw_series_list
+                if !target_set.contains(&trade_date) {
+                    continue;
+                }
+
+                let returned = raw_series_list
+                    .iter()
+                    .map(|series| series.spec.raw_id.clone())
+                    .collect::<BTreeSet<_>>();
+                let missing = raw_ids.difference(&returned).cloned().collect::<Vec<_>>();
+                if !missing.is_empty() {
+                    return Err(err(format!(
+                        "stateful intraday daily raw provider did not return requested raw(s): {}",
+                        missing.join(",")
+                    )));
+                }
+
+                for raw_series in &raw_series_list {
+                    let entry = raw_profiles
+                        .entry(raw_series.spec.raw_id.clone())
+                        .or_insert((0, 0));
+                    entry.0 += raw_series.values.len();
+                    entry.1 += raw_series
+                        .values
                         .iter()
-                        .map(|series| series.spec.raw_id.clone())
-                        .collect::<BTreeSet<_>>();
-                    let missing = raw_ids.difference(&returned).cloned().collect::<Vec<_>>();
-                    if !missing.is_empty() {
-                        return Err(err(format!(
-                            "stateful intraday daily raw provider did not return requested raw(s): {}",
-                            missing.join(",")
-                        )));
-                    }
-
-                    for raw_series in &raw_series_list {
-                        let entry = raw_profiles
-                            .entry(raw_series.spec.raw_id.clone())
-                            .or_insert((0, 0));
-                        entry.0 += raw_series.values.len();
-                        entry.1 += raw_series
-                            .values
-                            .iter()
-                            .filter(|item| item.value.is_some())
-                            .count();
-                    }
-
-                    progress.tick(format!(
-                        "stage={} date={} raw={}",
-                        stage_name,
-                        trade_date,
-                        raw_series_list.len()
-                    ));
-                    pending_series.extend(raw_series_list);
+                        .filter(|item| item.value.is_some())
+                        .count();
                 }
 
                 let write_started = Instant::now();
-                if !pending_series.is_empty() {
-                    storage.write_results(&pending_series)?;
+                if !raw_series_list.is_empty() {
+                    storage.write_results(&raw_series_list)?;
                 }
                 total_write_ms += write_started.elapsed().as_millis();
-                for series in &pending_series {
+
+                for series in &raw_series_list {
                     for value in &series.values {
-                        materialized_intraday_raw_dates.insert((series.spec.raw_id.clone(), value.key.trade_date()));
+                        materialized_intraday_raw_dates
+                            .insert((series.spec.raw_id.clone(), value.key.trade_date()));
                     }
                 }
+                progress.tick(format!(
+                    "stage={} date={} raw={}",
+                    stage_name,
+                    trade_date,
+                    raw_series_list.len()
+                ));
             }
 
             if request.profile && !raw_profiles.is_empty() {
@@ -1946,13 +1934,13 @@ fn execution_groups_for_specs(frequency: Frequency, specs: &[FactorSpec]) -> Vec
     let mut intraday_daily_postprocess: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
 
     for (idx, spec) in specs.iter().enumerate() {
-        if frequency == Frequency::Daily && spec_has_intraday_raw_dependency(spec) {
-            intraday_daily_postprocess
+        if frequency == Frequency::Daily && spec_has_minute_dependency(spec) {
+            intraday_daily
                 .entry(spec.lookback.trading_days)
                 .or_default()
                 .push(idx);
-        } else if frequency == Frequency::Daily && spec_has_minute_dependency(spec) {
-            intraday_daily
+        } else if frequency == Frequency::Daily && spec_has_intraday_raw_dependency(spec) {
+            intraday_daily_postprocess
                 .entry(spec.lookback.trading_days)
                 .or_default()
                 .push(idx);
@@ -1988,20 +1976,21 @@ fn execution_groups_for_specs(frequency: Frequency, specs: &[FactorSpec]) -> Vec
 }
 
 fn date_batches_for_stage(
-    _stage: &ExecutionStage,
+    stage: &ExecutionStage,
     target_dates: &[i32],
     date_batch_size: usize,
 ) -> Vec<Vec<i32>> {
-    split_dates_by_chunk(target_dates, date_batch_size.max(1))
+    let batch_size = match stage {
+        ExecutionStage::IntradayDaily { .. } => INTRADAY_TARGETS_PER_BATCH,
+        _ => date_batch_size.max(1),
+    };
+    split_dates_by_chunk(target_dates, batch_size)
 }
 
 fn spec_has_minute_dependency(spec: &FactorSpec) -> bool {
-    spec.dependencies.iter().any(|request| {
-        matches!(
-            request.dataset,
-            DatasetId::StockMinute1m | DatasetId::FutureMinute1m
-        )
-    })
+    spec.dependencies
+        .iter()
+        .any(|request| request.dataset.frequency() == Frequency::Minute1)
 }
 
 fn spec_has_intraday_raw_dependency(spec: &FactorSpec) -> bool {

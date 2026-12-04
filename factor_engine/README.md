@@ -282,6 +282,6 @@ emits a warning. A missing quote alone does not trigger an exit.
 
 ## Batch and I/O controls / 批量和 I/O
 
-日期批量和因子批量由 `--date-batch-size`、`--factor-batch-size` 控制。股票分钟派生、raw 物化沿用配置的日期批量。计算使用配置的 CPU 线程，默认使用可用 CPU。内存、合并、缓存与文件数量不施加额外预算。远端读取与写入各 50 并发，读取客户端操作每秒 1,000 次。期货评价 summary 按因子批次并发写出。
+日频因子及基于日频 raw 的后处理按 `--date-batch-size` 分批。日频因子若直接使用分钟数据，或需要从分钟数据生成 raw，则每次只处理一个目标交易日；跨日因子仍加载声明的回看窗口或推进状态机。独立的分钟衍生任务保留自己的日期批量。计算使用配置的 CPU 线程，默认使用可用 CPU。内存、合并、缓存与文件数量不施加额外预算。远端读取与写入各 50 并发，读取客户端操作每秒 1,000 次。期货评价 summary 按因子批次并发写出。
 
-Configured date and factor batch sizes control work batches. Stock minute derivation and raw materialization use the configured date batch size. Compute defaults to the available CPUs. Memory, merge, cache and file-count budgets are removed. Remote reads and writes each have 50 independent slots, and reads are paced at 1,000 client operations per second. Futures evaluation publishes factor summaries concurrently within each batch.
+Daily factors and postprocessing of daily raw use `--date-batch-size`. Daily factors that consume minute data directly or materialize raw process one target trading day at a time. Cross-day factors still load their declared lookback or advance their state. Standalone minute derivations keep their own date batches. Compute defaults to the available CPUs. Memory, merge, cache and file-count budgets are removed. Remote reads and writes each have 50 independent slots, and reads are paced at 1,000 client operations per second. Futures evaluation publishes factor summaries concurrently within each batch.

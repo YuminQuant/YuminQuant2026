@@ -37,6 +37,16 @@ requires an external terminal-task cleanup; shell traps alone cannot guarantee i
 显式 raw 目录落本地，原始数据和正式产物仍通过远程后端读取及写出。
 节点掉线或不可捕获强杀须由外部机制清理已结束任务残留，不能仅靠 shell trap 保证。
 
+## Minute Input and Daily Batches / 分钟输入与日频分批
+
+Minute raw is read, computed and written one target day at a time. Cross-day
+raw loads only its declared source window or advances a rolling state one day at a
+time. `--date-batch-size` applies to daily postprocessing, not to the number of
+minute tables loaded for separate target days.
+
+分钟 raw 按目标交易日逐日读取、计算、写出。跨日 raw 只读取声明的分钟回看窗口，
+或逐日推进滚动状态。`--date-batch-size` 控制日频后处理，不控制不同目标日的分钟表加载批量。
+
 ## Explicit Shared Preparation / 显式共享准备
 
 The existing `run` and `raw-run` commands keep their default behavior. Shared parallel

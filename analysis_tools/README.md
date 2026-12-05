@@ -66,11 +66,14 @@ python scripts/chn_stock_factor_analysis.py
 python scripts/chn_stock_factor_analysis.py --dry-run
 python scripts/chn_stock_factor_analysis.py --refresh some_factor
 python scripts/chn_stock_factor_analysis.py --remove some_factor
+python scripts/chn_stock_factor_analysis.py --classify-only
 ```
 
 `--remove` 只修改报告，并记住排除项；用 `--refresh` 可恢复。首次运行前刚覆盖的
-已有因子也可用 `--refresh` 强制结算。新因子可用 `--category "factor_id=分类"`
-指定展示分类。相关性仅重算本地收益与报告版本一致的因子对；数据不齐时，
+已有因子也可用 `--refresh` 强制结算。分类按 `data/factors/factor_metadata.parquet` 中股票日频因子 ID
+的标签自动生成；`--category "factor_id=分类"` 手动覆盖自动结果，并随报告保存。
+`--classify-only` 只更新分类和标签，不读取回测结果或重画曲线。
+相关性仅重算本地收益与报告版本一致的因子对；数据不齐时，
 报告会说明覆盖范围。默认曲线目录为 `analysis_tools/plots/factor_review_2016_2026`，
 原始和折叠曲线分别存入 `original/`、`folded/`。更新时覆盖对应因子的图片，
 不为每次运行另建目录；自定义报告可用 `--plots-root` 指定专用目录。
@@ -128,7 +131,7 @@ python -B scripts/chn_stock_factor_analysis.py --hdfs-config <cluster.toml>
 
 HDFS 输入复用部署的原生客户端、50并发和每秒1000次读取额度；没有额外限流、预读预算或数据落地缓存。绘图进程各自初始化客户端并继承认证环境。股票五类结果并发读取，文件哈希和相关性也直接读 HDFS。期货摘要、分布统计和元数据均从 HDFS 读取，缓存指纹使用远端文件大小与修改时间。可用 `--summary-root` / `--backtest-root` / `--metadata` 指定项目内相对 HDFS 路径或部署 HDFS 根路径下的绝对路径。
 
-HTML、图片和绘图临时文件在 xz336 生成；只把 HTML 与相应 `analysis_tools/plots/` 子目录拉回本地，保持相对目录结构即可离线查看。股票脚本需要现有股票总报告作为模板和分类基线；首次从本地源切换至 HDFS 时，会重算 HDFS 中齐全的已有因子，保留原分类与结算口径。本地模式仍可使用，省略 `--hdfs-config` 即可。
+HTML、图片和绘图临时文件在 xz336 生成；只把 HTML 与相应 `analysis_tools/plots/` 子目录拉回本地，保持相对目录结构即可离线查看。股票脚本需要现有股票总报告作为模板；首次从本地源切换至 HDFS 时，普通刷新会重算 HDFS 中结果齐全的已有因子。仅更新分类时使用 `--classify-only`，读取 HDFS 元数据，不切换回测来源。本地模式仍可使用，省略 `--hdfs-config` 即可。
 
 指标表的 `trade_num` 是每合约日均有效阈值触发数。全体、板块和品种均先将每日上下端合计触发数除以当日有阈值和有效配对的合约数，再对有效交易日等权平均。零触发的可统计合约计入分母，连续分钟触发分别计数。
 

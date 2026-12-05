@@ -22,6 +22,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_REPORT = ROOT / "data/reports/stock_factor_review.html"
 DEFAULT_PLOTS = ROOT / "analysis_tools/plots/factor_review_2016_2026"
+METADATA_PATH = "data/factors/factor_metadata.parquet"
 sys.path.insert(0, str(ROOT / "analysis_tools"))
 from yq_analysis.io import load_backtest_result
 from yq_analysis.metrics import annual_return
@@ -38,6 +39,25 @@ WINDOWS = [("2016\u20132020", 20160101, 20201231), ("2021\u20132026", 20210101, 
 OK, ADJ, BAD, NA = "达标", "调整后达标", "未达标", "指标不全"
 PAYLOAD = re.compile(r'<script type="application/json" id="report-data">([\s\S]*?)</script>')
 ID = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def stock_factor_tags(path):
+    columns = ["asset_class", "frequency", "factor_id", "tags_json"]
+    frame = read_parquet(path, columns=columns)
+    stock = frame[frame.asset_class.eq("stock") & frame.frequency.eq("daily")]
+    return {row.factor_id: json.loads(row.tags_json or "[]")
+            for row in stock.itertuples(index=False)}
+
+
+def report_category(id, tags, previous, overrides):
+    if id in overrides:
+        return overrides[id]
+    tags = {tag.strip().lower() for tag in tags}
+    if tags & {"e2e", "model_generated"} or (ROOT/"ml_alpha/factors"/f"{id}.toml").is_file():
+        return "端到端"
+    labels = [label for tag, label in (("analyst", "分析师"), ("fundamental", "基本面"),
+                                      ("price_volume", "量价")) if tag in tags]
+    return " + ".join(labels) if labels else previous or "未分类"
 
 
 def order_review_sections(html):
@@ -393,15 +413,18 @@ def main():
     parser.add_argument("--remove", nargs="+", default=[], metavar="ID", help="Remove from HTML only; remember the exclusion.")
     parser.add_argument("--refresh", nargs="+", default=[], metavar="ID", help="Replace or restore selected IDs from the current input source.")
     parser.add_argument("--category", action="append", default=[], metavar="ID=LABEL", help="Set a display category.")
+    parser.add_argument("--classify-only", action="store_true", help="Refresh categories and tags without reading backtest results.")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--hdfs-config", type=Path, help="Authenticated deployment config; read inputs directly from HDFS")
     args = parser.parse_args()
+    if args.classify_only and (args.remove or args.refresh):
+        parser.error("--classify-only cannot be combined with --remove or --refresh.")
     initialize_hdfs(args.hdfs_config)
     report = args.report.resolve()
     root = source_path(args.backtest_root if args.backtest_root != ROOT/"data/backtest/stock/daily" else "data/backtest/stock/daily") if args.hdfs_config else args.backtest_root.resolve()
     plot_root = (args.plots_root or (DEFAULT_PLOTS if report == DEFAULT_REPORT.resolve()
                  else report.parent / f"{report.stem}_plots")).resolve()
-    if not root.is_dir():
+    if not args.classify_only and not root.is_dir():
         parser.error(f"Backtest directory not found: {root}")
     text = report.read_text(encoding="utf-8")
     match = PAYLOAD.search(text)
@@ -410,33 +433,51 @@ def main():
     data = json.loads(match[1])
     old = {f["id"]:f for f in data["factors"]}
     state = data.get("local_refresh", {})
+    metadata_path = source_path(METADATA_PATH if args.hdfs_config else ROOT / METADATA_PATH)
+    if metadata_path.is_file():
+        catalog = stock_factor_tags(metadata_path)
+    elif args.classify_only:
+        parser.error(f"Factor metadata file not found: {metadata_path}")
+    else:
+        print(f"Factor metadata file not found: {metadata_path}; using saved tags.", file=sys.stderr)
+        catalog = {}
     migrating = bool(args.hdfs_config and state.get("root") != str(root))
-    if not args.hdfs_config and state.get("root", str(root)) != str(root):
+    if not args.classify_only and not args.hdfs_config and state.get("root", str(root)) != str(root):
         parser.error("Backtest root differs from the root previously registered in this report.")
     prev = state.get("files", {})
-    folders = {p.name:p for p in root.iterdir() if p.is_dir() and ID.fullmatch(p.name)}
-    with ThreadPoolExecutor(max_workers=50) as executor:
-        current = dict(executor.map(lambda item: (item[0],fingerprint(item[1])),folders.items()))
+    folders, current = {}, {}
+    if not args.classify_only:
+        folders = {p.name:p for p in root.iterdir() if p.is_dir() and ID.fullmatch(p.name)}
+        with ThreadPoolExecutor(max_workers=50) as executor:
+            current = dict(executor.map(lambda item: (item[0],fingerprint(item[1])),folders.items()))
     complete = {id for id, files in current.items() if set(files)==set(FILES)}
     remove, refresh = set(args.remove), set(args.refresh)
     if remove & refresh or not refresh <= complete or not all(ID.fullmatch(x) for x in remove|refresh):
         parser.error("Removal and refresh must be disjoint; refresh requires all five result files.")
-    removed = set(old) & (remove | (prev.keys() - folders.keys()))
+    removed = set() if args.classify_only else set(old) & (remove | (prev.keys() - folders.keys()))
     excluded = (set(state.get("excluded", [])) | remove) - refresh
     added = complete - old.keys() - excluded
     changed = added | refresh | {id for id in old.keys() & complete & prev.keys()
                                  if id not in excluded and current[id]!=prev[id]}
     if migrating:
         changed |= old.keys() & complete - excluded
-    categories = {}
+    overrides = dict(state.get("category_overrides", {}))
     for assignment in args.category:
         id, sep, label = assignment.partition("=")
         if not sep or not label.strip() or id not in ((old.keys() - removed) | changed):
             parser.error(f"Invalid category assignment: {assignment}")
-        categories[id] = label.strip()
+        overrides[id] = label.strip()
+    classes = {}
+    for id in (old.keys() - removed) | changed:
+        item = old.get(id, {})
+        tags = catalog.get(id, item.get("tags", []))
+        classes[id] = (report_category(id, tags, item.get("category"), overrides), tags)
+    reclassified = {id for id, (category, tags) in classes.items()
+                    if id in old and (category != old[id].get("category") or tags != old[id].get("tags"))}
     print("Add:", ", ".join(sorted(added)) or "-")
     print("Refresh:", ", ".join(sorted(changed-added)) or "-")
     print("Remove:", ", ".join(sorted(removed)) or "-")
+    print("Update metadata:", len(reclassified))
     incomplete = {id for id, files in current.items() if files and id not in complete and id not in excluded}
     if incomplete:
         print("Skipped incomplete results:", ", ".join(sorted(incomplete)), file=sys.stderr)
@@ -445,8 +486,11 @@ def main():
     current_state = dict(root=str(root), files={id:current[id] if id in complete else prev[id]
                          for id in (complete | (prev.keys() & folders.keys())) if id not in excluded},
                          excluded=sorted(excluded))
+    if args.classify_only:
+        current_state = dict(state)
+    current_state["category_overrides"] = overrides
     ordered_text = order_review_sections(text)
-    if not (changed or removed or categories) and state==current_state and ordered_text==text:
+    if not (changed or removed or reclassified) and state==current_state and ordered_text==text:
         print("No changes.")
         return
     data["local_refresh"] = current_state
@@ -461,38 +505,41 @@ def main():
         del old[id]
         del data["details"][id]
     # The first run registers the local baseline without replacing old metrics.
-    substantive = bool(changed or removed or categories)
+    metrics_changed = bool(changed or removed)
+    substantive = metrics_changed or bool(reclassified)
     tmp = ROOT/"tmp"
     tmp.mkdir(exist_ok=True)
     with TemporaryDirectory(prefix="stock-factor-review-", dir=tmp) as directory:
         stage = Path(directory)
         os.environ.setdefault("MPLCONFIGDIR", str(stage/"mpl"))
         ctx = dict(staged=stage/"plots", plots=plot_root, report=report)
-        if substantive:
+        if metrics_changed:
             import matplotlib
             matplotlib.use("Agg")
             for mode in ("original", "folded"):
                 (ctx["staged"]/mode).mkdir(parents=True, exist_ok=True)
             for id in sorted(changed):
                 item = old.get(id, {})
-                fallback = "端到端" if (ROOT/"ml_alpha/factors"/f"{id}.toml").is_file() else "未分类"
-                category = categories.get(id, item.get("category", fallback))
+                category, _ = classes[id]
                 f, d = settle(root,id,item,data["details"].get(id,{}),category,ctx)
                 if fingerprint(folders[id])!=current[id]:
                     raise RuntimeError(f"{id}: backtest files changed while reading")
                 old[id], data["details"][id] = f, d
-            for id, category in categories.items():
-                old[id]["category"] = category
+        if substantive:
+            for id, (category, tags) in classes.items():
+                old[id].update(category=category, tags=tags)
             data["factors"] = sorted(old.values(), key=lambda f:f["id"])
             data["added"] = sorted(added) if changed else [id for id in data["added"] if id in old]
             summarize(data)
-            correlations(data,root,changed)
+            if metrics_changed:
+                correlations(data,root,changed)
             data["generated"] = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M")
-            data["source"] = data["source"].split(" | 本地增量",1)[0].split(" | HDFS增量",1)[0] + (" | HDFS增量：直接读取HDFS回测产物，未重新回测" if args.hdfs_config else " | 本地增量：使用本地回测产物，未重新回测")
+            if metrics_changed:
+                data["source"] = data["source"].split(" | 本地增量",1)[0].split(" | HDFS增量",1)[0] + (" | HDFS增量：直接读取HDFS回测产物，未重新回测" if args.hdfs_config else " | 本地增量：使用本地回测产物，未重新回测")
         payload = json.dumps(data,ensure_ascii=False,separators=(",",":"),allow_nan=False).replace("<","\\u003c")
         out = text[:match.start(1)]+payload+text[match.end(1):]
         out = order_review_sections(out)
-        if substantive:
+        if metrics_changed:
             chart = r'(src="data:image/png;base64,)[^"]+(" alt="全库因子覆盖率与多空年化收益散点图，以及多空年化收益分布直方图")'
             out, count = re.subn(chart,lambda m:m[1]+overview(data)+m[2],out)
             if count!=1:
@@ -506,8 +553,11 @@ if(lc && lc.verified<lc.total) document.getElementById('local-correlation-scope'
 '''
                 out = out.replace("window.__reportQA=",js+"window.__reportQA=",1)
             out = out.replace("发现${S.corr_count}对因子","报告记录${S.corr_count}对因子")
-            out = out.replace("类别按回测快照元数据标签做互斥归类；带 e2e 或 model_generated 的因子归入“端到端”，其他混合因子保留“分析师+基本面/量价”。",
-                              "已有因子沿用原分类；新增因子默认未分类，项目端到端因子归入“端到端”，可在更新时指定分类。")
+        for label in (
+            "类别按回测快照元数据标签做互斥归类；带 e2e 或 model_generated 的因子归入“端到端”，其他混合因子保留“分析师+基本面/量价”。",
+            "已有因子沿用原分类；新增因子默认未分类，项目端到端因子归入“端到端”，可在更新时指定分类。",
+        ):
+            out = out.replace(label, "按因子元数据标签自动分类，手动指定优先；无可识别标签时沿用已有分类。")
         assert set(data["details"])=={f["id"] for f in data["factors"]}
         assert json.loads(PAYLOAD.search(out)[1])==data
         if report.read_text(encoding="utf-8")!=text:

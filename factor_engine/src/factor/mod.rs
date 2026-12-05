@@ -40,6 +40,11 @@ pub trait Factor: Send + Sync {
         FactorUpdatePolicy::Daily
     }
 
+    /// Optional shorter source lookback after this provider has retained its own history.
+    fn warmup_with_state(&self, _state: &(dyn Any + Send), _start_date: i32) -> Option<usize> {
+        None
+    }
+
     fn requirements(&self) -> Vec<DataRequest> {
         self.spec().dependencies
     }

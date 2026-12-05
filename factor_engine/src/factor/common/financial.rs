@@ -1687,6 +1687,20 @@ impl<'a> FinancialPitReader<'a> {
             .copied()
     }
 
+    pub(crate) fn first_disclosure_for_end_date(
+        &self, ts_code: &str, trade_date: i32, end_date: i32,
+    ) -> Option<i32> {
+        let cutoff = trade_date.min(self.index.max_disclosure_date.unwrap_or(i32::MAX));
+        self.index.leaves().flat_map(|part| {
+            self.preference.order.iter().filter_map(move |&report_type| {
+                // Versions are ordered newest first, so the last one is the first release.
+                let &index = part.versions(ts_code, end_date, report_type).last()?;
+                let date = part.records[index].disclosure_date;
+                (date <= cutoff).then_some(date)
+            })
+        }).min()
+    }
+
     pub fn latest_quarter_end_date(&self, ts_code: &str, trade_date: i32) -> Option<i32> {
         for end_date in self.end_dates(ts_code).into_iter().rev() {
             if self

@@ -437,11 +437,6 @@ impl Engine {
                 .iter()
                 .map(|idx| factors[*idx].as_ref())
                 .collect::<Vec<_>>();
-            let group_max_lookback = group_specs
-                .iter()
-                .map(spec_calendar_lookback_days)
-                .max()
-                .unwrap_or(0);
             let group_dates = &target_dates;
             let date_batches =
                 date_batches_for_stage(&group.stage, &group_dates, request.date_batch_size);
@@ -456,6 +451,9 @@ impl Engine {
                 let batch_end_date = *date_batch
                     .last()
                     .expect("date batches are never empty after split");
+                let group_max_lookback = group_factors.iter().zip(&group_specs)
+                    .map(|(factor, spec)| retained_lookback(*factor, spec, batch_start_date, &compute_states))
+                    .max().unwrap_or(0);
                 let batch_load_start_date = calendar.warmup_start(
                     batch_start_date,
                     group_max_lookback,
@@ -479,6 +477,7 @@ impl Engine {
                     &group_specs,
                     &context,
                     &calendar,
+                    &compute_states,
                 );
                 let group_requests = merge_requests(group_contextual_requirements.all.clone());
                 let group_disclosure_windows = disclosure_windows_for_requests(
@@ -535,6 +534,7 @@ impl Engine {
                         &batch_specs,
                         &context,
                         &calendar,
+                        &compute_states,
                     );
                     let batch_requests = merge_requests(contextual_requirements.all.clone());
                     let load_started = Instant::now();
@@ -1741,10 +1741,11 @@ fn contextual_requirements_for_factor_batch<'a>(
     specs: &[FactorSpec],
     context: &FactorContext,
     calendar: &TradingCalendar,
+    states: &BTreeMap<String, Box<dyn Any + Send>>,
 ) -> ContextualRequirements {
     let mut output = ContextualRequirements::default();
     for (factor, spec) in factors.iter().zip(specs.iter()) {
-        let lookback = spec_calendar_lookback_days(spec);
+        let lookback = retained_lookback(*factor, spec, context.start_date, states);
         let load_start_date = calendar.warmup_start(context.start_date, lookback);
         let factor_context = FactorContext {
             asset_class: context.asset_class,
@@ -1769,6 +1770,17 @@ fn contextual_requirements_for_factor_batch<'a>(
         output.all.extend(requirements);
     }
     output
+}
+
+fn retained_lookback(
+    factor: &dyn Factor,
+    spec: &FactorSpec,
+    start_date: i32,
+    states: &BTreeMap<String, Box<dyn Any + Send>>,
+) -> usize {
+    states.get(&factor.compute_provider_key())
+        .and_then(|state| factor.warmup_with_state(state.as_ref(), start_date))
+        .unwrap_or_else(|| spec_calendar_lookback_days(spec))
 }
 
 fn disclosure_windows_for_requests(

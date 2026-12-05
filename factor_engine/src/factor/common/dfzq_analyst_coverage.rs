@@ -172,6 +172,12 @@ fn valid_rating(rating: Option<&str>) -> bool {
     .any(|sentinel| rating.eq_ignore_ascii_case(sentinel))
 }
 
+pub(crate) fn publication_dates(
+    table: crate::data::SourceRowsReader<'_>,
+) -> Result<HashMap<&str, Vec<i32>>> {
+    Ok(report_index(table, true, false)?.dates)
+}
+
 fn report_index<'a>(table: impl Into<crate::data::SourceRowsReader<'a>>, need_counts: bool, need_first: bool) -> Result<CoverageIndex<'a>> {
     let table = table.into();
     let codes = table.required_utf8("ts_code")?;

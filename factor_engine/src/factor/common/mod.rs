@@ -32,6 +32,7 @@ pub mod gfzq_jump_vol_5min;
 pub mod hazq_analyst_report_lag;
 pub mod hazq_comparable_value;
 pub mod hazq_equity_composition;
+pub mod hazq_nonlinear;
 pub mod hazq_return_volatility;
 pub mod hazq_turnover_acceleration;
 pub mod htzq_analyst;

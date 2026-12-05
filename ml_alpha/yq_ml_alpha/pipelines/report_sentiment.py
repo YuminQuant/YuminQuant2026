@@ -6,6 +6,7 @@ from dataclasses import replace
 import numpy as np
 import pandas as pd
 
+from yq_ml_alpha.data.report_aggregation import RollingBrokerScores
 from yq_ml_alpha.data.report_events import AnalystReportDataset
 from yq_ml_alpha.models.base import AlphaModel, load_model_class
 from yq_ml_alpha.output import artifact_io
@@ -149,32 +150,33 @@ class _ReportPrediction:
             scored["score"] = model.predict(events, context).to_numpy(dtype=np.float32)
             parts.append(scored.loc[np.isfinite(scored.score)])
             print(f"ml-alpha reports scored window={window.window_id} reports={len(events)}", flush=True)
-        self.scored = (pd.concat(parts, ignore_index=True) if parts else
-                       pd.DataFrame(columns=["trade_date", "report_date", "ts_code", "org_name", "score"]))
-        self.session = self.scored.trade_date.to_numpy(dtype=np.int64)
+        scored = (pd.concat(parts, ignore_index=True) if parts else
+                  pd.DataFrame(columns=["trade_date", "report_date", "ts_code", "org_name", "score"]))
+        self.rolling = RollingBrokerScores(scored)
+        self.empty = scored.iloc[:0][["trade_date", "ts_code", "score"]]
 
     def _start(self, date):
         return self.dates[max(0, self.positions[date] - self.lookback + 1)]
 
-    def _daily(self, date):
-        from yq_ml_alpha.data.stores import daily_path
-
-        start = self._start(date)
-        first = self.session.searchsorted(start, side="left")
-        stop = self.session.searchsorted(date, side="right")
-        if (start < self.first_oos and not self.allow_partial) or first == stop:
-            return self.scored.iloc[:0][["trade_date", "ts_code", "score"]]
-        eligible = self.scored.iloc[first:stop]
-        latest = eligible.groupby(["ts_code", "org_name"]).report_date.transform("max")
-        broker = eligible.loc[eligible.report_date.eq(latest)].groupby(["ts_code", "org_name"]).score.mean()
-        daily = broker.groupby(level="ts_code").mean().rename("score").reset_index()
-        daily["trade_date"] = date
-        daily = self.dataset.filter(daily, date)
-        # The rolling report window can include stocks no longer trading on this date.
-        base = daily_path(self.config.output.base_root, date)
-        codes = artifact_io.read_parquet(base, columns=["ts_code"])["ts_code"]
-        return daily.loc[daily.ts_code.isin(codes), ["trade_date", "ts_code", "score"]]
-
     def __call__(self, dates):
-        return pd.concat(list(artifact_io.ordered_io_map(self._daily, dates, root=self.config.output.base_root)),
-                         ignore_index=True)
+        if not dates:
+            return self.empty.copy()
+
+        def daily_scores():
+            # Advance the rolling state on the caller; stock-universe IO is independent.
+            for date in dates:
+                start = self._start(date)
+                daily = (self.empty if start < self.first_oos and not self.allow_partial
+                         else self.rolling.window(start, date))
+                yield date, daily
+
+        def restrict(item):
+            date, daily = item
+            if daily.empty:
+                return daily
+            pool = self.dataset.prediction_stock_pool(date)
+            return daily.loc[daily.ts_code.isin(pool)]
+
+        return pd.concat(list(artifact_io.ordered_io_map(
+            restrict, daily_scores(), root=self.config.output.base_root,
+        )), ignore_index=True)

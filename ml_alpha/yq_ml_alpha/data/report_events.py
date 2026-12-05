@@ -11,22 +11,23 @@ import numpy as np
 import pandas as pd
 
 from yq_ml_alpha.data.filters import TradeFilters
+from yq_ml_alpha.data.stores import daily_path
 from yq_ml_alpha.data.universe import Universe
 
 
 EVENT_KEY = ["report_date", "ts_code", "org_name", "report_title"]
 TEXT_COLUMNS = [*EVENT_KEY, "name", "report_type"]
-_prediction_frames = ContextVar("report_prediction_frames", default=None)
+_prediction_inputs = ContextVar("report_prediction_inputs", default=None)
 
 
 @contextmanager
 def report_prediction_inputs():
-    """Share read-only report events among models preparing the same prediction dates."""
-    token = _prediction_frames.set({})
+    """Share read-only events and eligible stocks for the current prediction batch."""
+    token = _prediction_inputs.set(({}, {}))
     try:
         yield
     finally:
-        _prediction_frames.reset(token)
+        _prediction_inputs.reset(token)
 
 
 def clean_report_titles(frame):
@@ -75,13 +76,29 @@ class AnalystReportDataset:
         }
 
     def prediction_events(self, dates):
-        frames = _prediction_frames.get()
-        if frames is None:
+        inputs = _prediction_inputs.get()
+        if inputs is None:
             return self.load(dates, include_label=False, split_name="predict")
+        frames, _ = inputs
         key = (self.config.features.root, tuple(dates))
         if key not in frames:
             frames[key] = self.load(dates, include_label=False, split_name="predict")
         return frames[key]
+
+    def prediction_stock_pool(self, date):
+        inputs = _prediction_inputs.get()
+        if inputs is None:
+            return self._prediction_stock_pool(date)
+        _, pools = inputs
+        key = (self.config.output.base_root, self.config.data_root, self.config.universe, self.config.filters, date)
+        if key not in pools:
+            pools[key] = self._prediction_stock_pool(date)
+        return pools[key]
+
+    def _prediction_stock_pool(self, date):
+        base = daily_path(self.config.output.base_root, date)
+        listed = data_io.read_parquet(base, columns=["ts_code"])
+        return frozenset(self.filter(listed, date)["ts_code"])
 
     def load(self, dates, *, include_label, split_name):
         started = perf_counter()

@@ -1,0 +1,95 @@
+factor_id = "price_fingerprint_purealpha"
+tags = ["GSZQ", "price_volume", "minute", "fingerprint"]
+data_root = "data"
+
+[output]
+kind = "factor"
+id = "price_fingerprint_purealpha"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
+
+[dates]
+train = [20110101, 20251231]
+predict = [20160101, 20260424]
+
+[sample]
+train_frequency = "5"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "yearly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_close_return_5d"
+lookahead_days = 6
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "none"
+feature_fill_value = 0.0
+
+[features]
+type = "rawbar_sequence"
+root = "data/chn_stock_data/daily/pv"
+columns = ["open", "high", "low", "close", "vol", "amount"]
+
+[materialize]
+predict_batch_size = 20
+
+[diagnostics]
+enabled = true
+print_epoch = true
+write_loss_history = true
+write_model_info = true
+write_window_summary = true
+
+[model]
+name = "price_fingerprint_purealpha"
+class = "yq_ml_alpha.models.price_fingerprint_purealpha_model.PriceFingerprintPureAlpha"
+artifact_dir = "data/model_workspace/price_fingerprint_purealpha/artifacts"
+
+[model.params]
+encoder_width = 128
+encoder_layers = 4
+attention_heads = 4
+encoder_ffn = 512
+encoder_dropout = 0.2
+encoder_epochs = 100
+encoder_patience = 5
+encoder_lr = 0.0001
+encoder_warmup = 5
+encoder_grad_clip = 5.0
+encoder_batch_size = 128
+encoder_valid_fraction = 0.1
+return_hidden = 64
+epochs = 100
+patience = 10
+lr = 0.0001
+batch_size = 5000
+seed = 42
+device = "auto"
+return_warmup = 0
+room_width = 24
+beta_axes = 8
+alpha_init_gain = 0.1
+activity_thresholds = [0.8, 1.2]
+behavior_weights = [0.5, 0.3, 0.2]
+behavior_bandwidth = 0.5
+consistency_weight = 0.3
+orthogonal_weight = 0.01
+distillation_temperature = 0.3
+distillation_weight = 0.01
+previous_encoder_share = 0.3

@@ -452,15 +452,20 @@ def main():
             current = dict(executor.map(lambda item: (item[0],fingerprint(item[1])),folders.items()))
     complete = {id for id, files in current.items() if set(files)==set(FILES)}
     remove, refresh = set(args.remove), set(args.refresh)
+    deprecated = {id for id, tags in catalog.items()
+                  if any(tag.strip().lower() == "deprecated" for tag in tags)}
+    if refresh & deprecated:
+        parser.error("Cannot refresh deprecated factors: " + ", ".join(sorted(refresh & deprecated)))
     if remove & refresh or not refresh <= complete or not all(ID.fullmatch(x) for x in remove|refresh):
         parser.error("Removal and refresh must be disjoint; refresh requires all five result files.")
-    removed = set() if args.classify_only else set(old) & (remove | (prev.keys() - folders.keys()))
+    removed = set() if args.classify_only else set(old) & (remove | deprecated | (prev.keys() - folders.keys()))
     excluded = (set(state.get("excluded", [])) | remove) - refresh
-    added = complete - old.keys() - excluded
+    hidden = excluded | deprecated
+    added = complete - old.keys() - hidden
     changed = added | refresh | {id for id in old.keys() & complete & prev.keys()
-                                 if id not in excluded and current[id]!=prev[id]}
+                                 if id not in hidden and current[id]!=prev[id]}
     if migrating:
-        changed |= old.keys() & complete - excluded
+        changed |= old.keys() & complete - hidden
     overrides = dict(state.get("category_overrides", {}))
     for assignment in args.category:
         id, sep, label = assignment.partition("=")
@@ -478,13 +483,13 @@ def main():
     print("Refresh:", ", ".join(sorted(changed-added)) or "-")
     print("Remove:", ", ".join(sorted(removed)) or "-")
     print("Update metadata:", len(reclassified))
-    incomplete = {id for id, files in current.items() if files and id not in complete and id not in excluded}
+    incomplete = {id for id, files in current.items() if files and id not in complete and id not in hidden}
     if incomplete:
         print("Skipped incomplete results:", ", ".join(sorted(incomplete)), file=sys.stderr)
     if args.dry_run:
         return
     current_state = dict(root=str(root), files={id:current[id] if id in complete else prev[id]
-                         for id in (complete | (prev.keys() & folders.keys())) if id not in excluded},
+                         for id in (complete | (prev.keys() & folders.keys())) if id not in hidden},
                          excluded=sorted(excluded))
     if args.classify_only:
         current_state = dict(state)

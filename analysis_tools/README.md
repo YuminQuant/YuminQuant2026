@@ -69,7 +69,9 @@ python scripts/chn_stock_factor_analysis.py --remove some_factor
 python scripts/chn_stock_factor_analysis.py --classify-only
 ```
 
-`--remove` 只修改报告，并记住排除项；用 `--refresh` 可恢复。首次运行前刚覆盖的
+`--remove` 只修改报告，并记住手动排除项；用 `--refresh` 可恢复。普通更新会根据元数据自动移除
+`deprecated` 因子，不改手动排除名单或删除回测；取消弃用后，有完整回测的因子可自动加入。
+首次运行前刚覆盖的
 已有因子也可用 `--refresh` 强制结算。分类按 `data/factors/factor_metadata.parquet` 中股票日频因子 ID
 的标签自动生成；`--category "factor_id=分类"` 手动覆盖自动结果，并随报告保存。
 `--classify-only` 只更新分类和标签，不读取回测结果或重画曲线。

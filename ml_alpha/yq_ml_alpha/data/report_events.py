@@ -2,6 +2,9 @@
 from __future__ import annotations
 from yq_ml_alpha.output import artifact_io as data_io
 
+from contextlib import contextmanager
+from contextvars import ContextVar
+import re
 from time import perf_counter
 
 import numpy as np
@@ -13,6 +16,32 @@ from yq_ml_alpha.data.universe import Universe
 
 EVENT_KEY = ["report_date", "ts_code", "org_name", "report_title"]
 TEXT_COLUMNS = [*EVENT_KEY, "name", "report_type"]
+_prediction_frames = ContextVar("report_prediction_frames", default=None)
+
+
+@contextmanager
+def report_prediction_inputs():
+    """Share read-only report events among models preparing the same prediction dates."""
+    token = _prediction_frames.set({})
+    try:
+        yield
+    finally:
+        _prediction_frames.reset(token)
+
+
+def clean_report_titles(frame):
+    for title, name, code in frame[["report_title", "name", "ts_code"]].itertuples(index=False, name=None):
+        text = str(title)
+        if name:
+            text = text.replace(str(name), "")
+        text = text.replace(str(code), "").replace(str(code).split(".")[0], "")
+        yield re.sub(r"[\x00-\x1f]+", " ", text).strip(" ：:，,（）()")
+
+
+def revision_quantiles(target):
+    """Empirical CDF with midpoint ranks for duplicate revisions."""
+    values, counts = np.unique(target, return_counts=True)
+    return values, (np.cumsum(counts) - counts / 2) / counts.sum()
 
 
 class AnalystReportDataset:
@@ -44,6 +73,15 @@ class AnalystReportDataset:
             "ambiguous_previous_day": "missing_label",
             "event_key": EVENT_KEY,
         }
+
+    def prediction_events(self, dates):
+        frames = _prediction_frames.get()
+        if frames is None:
+            return self.load(dates, include_label=False, split_name="predict")
+        key = (self.config.features.root, tuple(dates))
+        if key not in frames:
+            frames[key] = self.load(dates, include_label=False, split_name="predict")
+        return frames[key]
 
     def load(self, dates, *, include_label, split_name):
         started = perf_counter()

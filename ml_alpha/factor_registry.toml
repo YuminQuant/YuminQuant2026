@@ -429,6 +429,16 @@ label = "report_np_revision_current_fy"
 tags = ["e2e", "DFZQ", "analyst", "text", "rptf", "title_only", "daily_rolling"]
 
 [[factors]]
+factor_id = "report_asas_title"
+config = "factors/report_asas_title.toml"
+status = "active"
+display_name = "Report title ASAS sentiment with Transformer and CNN"
+model_class = "yq_ml_alpha.models.report_asas_model.ReportASASTitleAlphaModel"
+output = "data/factors/stock/daily"
+label = "report_np_revision_current_fy"
+tags = ["e2e", "DFZQ", "analyst", "text", "asas", "title_only", "daily_rolling"]
+
+[[factors]]
 factor_id = "kd_ensemble"
 config = "factors/kd_ensemble.toml"
 status = "active"

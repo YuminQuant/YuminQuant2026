@@ -16,6 +16,7 @@ from yq_ml_alpha.calendar import TradingCalendar
 from yq_ml_alpha.data.dataset import DatasetBuilder
 from yq_ml_alpha.data.column_catalog import column_discovery_scope
 from yq_ml_alpha.data.daily_tensor_sequence import prediction_day_scope
+from yq_ml_alpha.data.report_events import report_prediction_inputs
 from yq_ml_alpha.output import artifact_io
 from yq_ml_alpha.output.artifacts import validate_manifest, window_artifact_path
 from yq_ml_alpha.output.factor_metadata import write_factor_metadata_many
@@ -271,7 +272,7 @@ def _predict_group(configs, options, target_dates):
             by_input = defaultdict(list)
             for unit in wave:
                 by_input[_input_key(configs[unit[0]], unit[2], unit[0])].append(unit)
-            with parquet_input_snapshot(), projected_inputs(requests), prediction_day_scope():
+            with parquet_input_snapshot(), projected_inputs(requests), prediction_day_scope(), report_prediction_inputs():
                 for compatible in by_input.values():
                     index, window, dates = compatible[0]
                     if index in prepare:

@@ -1,0 +1,85 @@
+factor_id = "report_asas_title"
+tags = ["DFZQ", "analyst", "text", "asas", "title_only", "daily_rolling"]
+data_root = "data"
+data_version = "report_rc_title_v2"
+
+[output]
+kind = "factor"
+id = "report_asas_title"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
+
+[dates]
+train = [20110101, 20251231]
+predict = [20160101, 20260424]
+
+[sample]
+# Every report event, including weekend publications mapped to the next session.
+train_frequency = "daily"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "yearly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "report_np_revision_current_fy"
+lookahead_days = 0
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "none"
+
+[features]
+type = "analyst_report_events"
+root = "data/chn_stock_data/analyst_report"
+columns = ["report_title"]
+
+[features.params]
+revision_lookback_months = 12
+aggregation_months = 3
+# Use available OOS reports during the first year's 60-session warm-up.
+allow_partial_prediction_lookback = true
+
+[materialize]
+predict_batch_size = 20
+prediction_lookback_sessions = 60
+
+[diagnostics]
+enabled = true
+write_model_info = true
+print_epoch = true
+write_loss_history = true
+
+[model]
+name = "report_asas_title"
+class = "yq_ml_alpha.models.report_asas_model.ReportASASTitleAlphaModel"
+artifact_dir = "data/model_workspace/report_asas_title/artifacts"
+
+[model.params]
+max_title_chars = 64
+embedding_width = 64
+attention_heads = 4
+feedforward_width = 96
+conv_channels = 32
+kernel_size = 5
+dropout = 0.2
+batch_size = 512
+prediction_batch_size = 1024
+epochs = 100
+patience = 10
+lr = 0.0003
+seed = 42
+device = "auto"

@@ -1,5 +1,6 @@
 pub mod chip;
 pub mod cross_section;
+pub(crate) mod symmetric_eigen;
 pub mod price_state_signals;
 pub mod daily;
 pub mod dbzq_5min_risk;

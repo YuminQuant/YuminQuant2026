@@ -355,6 +355,7 @@ pub mod pafr_zscore;
 pub mod patv;
 pub mod payroll_payable_oth_pay_yoy_gauss_resid;
 pub mod pb_roe_gauss_spread;
+pub mod pca_idiosyncratic_composite;
 pub mod pcf;
 pub mod pct_turn20;
 pub mod pct_turn20_turbo;

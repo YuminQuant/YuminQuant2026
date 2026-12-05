@@ -18,6 +18,8 @@ pub enum FinancialStatementDataset {
 }
 
 const IMPLEMENTED_DIV_PROC: &str = "\u{5b9e}\u{65bd}";
+const PROPOSED_DIV_PROC: &str = "\u{9884}\u{6848}";
+const APPROVED_DIV_PROC: &str = "\u{80a1}\u{4e1c}\u{5927}\u{4f1a}\u{901a}\u{8fc7}";
 
 fn next_index_generation() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -379,6 +381,7 @@ pub struct DividendIndex {
     by_ts_code: HashMap<String, Vec<usize>>,
     event_dates: BTreeSet<i32>,
     stock_event_dates: HashMap<String, Vec<i32>>,
+    annual_cash_plans: HashMap<String, BTreeMap<i32, Vec<(i32, bool)>>>,
 }
 
 #[derive(Clone, Debug)]
@@ -403,10 +406,36 @@ impl DividendIndex {
             .contains_key("end_date")
             .then(|| table.required_i32_date_cast("end_date"))
             .transpose()?;
+        let implementation_dates = table
+            .columns
+            .contains_key("imp_ann_date")
+            .then(|| table.required_i32_date_cast("imp_ann_date"))
+            .transpose()?;
 
         let mut records = Vec::new();
         let mut event_dates = BTreeSet::new();
+        let mut annual_cash_plans = HashMap::<String, BTreeMap<i32, Vec<(i32, bool)>>>::new();
         for idx in 0..table.len {
+            if let (Some(dates), Some(code), Some(end), Some(ann), Some(cash), Some(status)) = (
+                implementation_dates.as_ref(),
+                ts_codes[idx].as_ref(),
+                end_dates.as_ref().and_then(|dates| dates[idx]),
+                ann_dates[idx],
+                clean_f64(cash_div_tax[idx]),
+                div_proc[idx].as_deref().map(str::trim),
+            ) {
+                if end % 10_000 == 1231 && ann > 0 && cash >= 0.0
+                    && matches!(status, IMPLEMENTED_DIV_PROC | PROPOSED_DIV_PROC | APPROVED_DIV_PROC)
+                {
+                    let visible = if status == IMPLEMENTED_DIV_PROC {
+                        ann.max(dates[idx].unwrap_or(0))
+                    } else {
+                        ann
+                    };
+                    annual_cash_plans.entry(code.clone()).or_default()
+                        .entry(end).or_default().push((visible, cash > 0.0));
+                }
+            }
             if !div_proc[idx]
                 .as_deref()
                 .is_some_and(|value| value.trim() == IMPLEMENTED_DIV_PROC)
@@ -463,6 +492,15 @@ impl DividendIndex {
                     expiry,
                 ]);
         }
+        for (code, years) in &mut annual_cash_plans {
+            for (&end, plans) in years {
+                plans.sort_unstable();
+                plans.dedup();
+                let maturity = (end / 10_000 + 2) * 10_000 + 101;
+                stock_event_dates.entry(code.clone()).or_default()
+                    .extend(plans.iter().map(|&(date, _)| date.max(maturity)));
+            }
+        }
         for dates in stock_event_dates.values_mut() {
             dates.sort_unstable();
             dates.dedup();
@@ -473,6 +511,7 @@ impl DividendIndex {
             event_dates,
             generation: next_index_generation(),
             stock_event_dates,
+            annual_cash_plans,
         })
     }
 
@@ -491,6 +530,17 @@ pub struct DividendReader<'a> {
 }
 
 impl<'a> DividendReader<'a> {
+    /// No-cash plans are usable only for mature fiscal years; a visible positive
+    /// plan supersedes zero rather than being treated as an implemented payment.
+    pub(crate) fn has_mature_zero_cash_plan(&self, code: &str, end: i32, date: i32) -> bool {
+        if date < (end / 10_000 + 2) * 10_000 + 101 {
+            return false;
+        }
+        self.index.annual_cash_plans.get(code).and_then(|years| years.get(&end))
+            .and_then(|plans| plans[..plans.partition_point(|&(effective, _)| effective <= date)].last())
+            .is_some_and(|&(_, positive_cash)| !positive_cash)
+    }
+
     /// Positive implemented cash payouts (ten thousand yuan) in the ex-date window,
     /// grouped by report period. Repeated records for the same payout count once.
     pub(crate) fn implemented_cash_by_report(

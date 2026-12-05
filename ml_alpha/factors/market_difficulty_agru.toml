@@ -1,0 +1,85 @@
+factor_id = "market_difficulty_agru"
+tags = ["GFZQ", "market_difficulty", "rawbar", "agru", "ic_loss"]
+data_root = "data"
+
+[output]
+kind = "factor"
+id = "market_difficulty_agru"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
+
+[dates]
+train = [20110101, 20251231]
+predict = [20160101, 20260424]
+
+[sample]
+train_frequency = "5"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "yearly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_vwap_return_10d"
+lookahead_days = 11
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "none"
+feature_fill_value = 0.0
+
+[features]
+type = "rawbar"
+root = "data/chn_stock_data/daily/pv"
+columns = ["open", "high", "low", "close", "vwap", "volume"]
+
+[features.params]
+source_frequency = "daily"
+bar_size = 1
+lookback_sessions = 30
+time_series_scale = "none"
+strict = true
+reuse_daily_tensor_sessions = true
+
+[materialize]
+predict_batch_size = 20
+
+[diagnostics]
+enabled = true
+print_epoch = true
+write_loss_history = true
+write_model_info = true
+write_window_summary = true
+
+[model]
+name = "market_difficulty_agru"
+class = "yq_ml_alpha.models.market_difficulty_agru_model.MarketDifficultyAGRU"
+artifact_dir = "data/model_workspace/market_difficulty_agru/artifacts"
+
+[model.params]
+sequence_length = 30
+panel_clip_sigma = 5.0
+input_size = 6
+hidden_size = 30
+num_layers = 1
+dropout = 0.0
+epochs = 100
+batch_size = 5000
+lr = 0.001
+weight_decay = 0.0
+seed = 42
+device = "auto"
+patience = 10

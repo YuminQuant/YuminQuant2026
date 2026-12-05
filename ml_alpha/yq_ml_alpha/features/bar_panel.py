@@ -117,7 +117,10 @@ class BarPanelProvider(FeatureProvider):
             frame = frame.assign(turnover=derived_minute_free_float_turnover(frame, basic))
             return _derived_minute_session_to_wide(frame, self.steps_per_session, self.strict,
                                                    features=self.output_features)
-        frame = read_daily(self.root, date, DAILY_REQUIRED_COLUMNS).rename(columns={"vol": "volume"})
+        return self._prepare_daily_bar_columns(read_daily(self.root, date, DAILY_REQUIRED_COLUMNS))
+
+    def _prepare_daily_bar_columns(self, source):
+        frame = source.rename(columns={"vol": "volume"})
         volume = pd.to_numeric(frame["volume"], errors="coerce")
         frame["vwap"] = pd.to_numeric(frame["amount"], errors="coerce") * 10.0 / volume.where(volume > 0)
         present = ["ts_code", *self.output_features]

@@ -14,6 +14,7 @@ pub mod logsig;
 pub mod logsig_price;
 pub mod logsigrnn;
 pub mod lstm_graph;
+pub mod market_difficulty;
 pub mod minute_logsig;
 mod minute_ohlcv;
 pub mod request;

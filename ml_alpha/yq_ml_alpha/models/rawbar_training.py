@@ -43,13 +43,18 @@ class _RawBarAlphaModel(DatewiseICBarAlphaModel):
             del self._panel_stats
 
 
-def _prepare_panel(frame, columns, params, tensor, stats):
+def _prepare_panel(frame, columns, params, tensor, stats, *, date_groups=None):
     if frame.empty:
         return tensor
     lower, upper, mean, std = (np.asarray(value, dtype=np.float32) for value in stats)
     chunks = []
-    for start in range(0, len(frame), int(params["batch_size"])):
-        rows = np.arange(start, min(start + int(params["batch_size"]), len(frame)))
+    batch_size = int(params["batch_size"])
+    batches = (np.arange(start, min(start + batch_size, len(frame)))
+               for start in range(0, len(frame), batch_size))
+    if date_groups is not None:
+        batches = (rows[start:start + batch_size] for rows in date_groups.values()
+                   for start in range(0, len(rows), batch_size))
+    for rows in batches:
         values = _bar_tensor_batch(frame, columns, rows, params, tensor)
         np.clip(values, lower, upper, out=values)
         values -= mean

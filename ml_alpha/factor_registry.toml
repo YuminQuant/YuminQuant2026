@@ -219,6 +219,16 @@ label = "future_vwap_return_10d"
 tags = ["e2e", "DFZQ", "rawbar", "agru", "ic_loss"]
 
 [[factors]]
+factor_id = "market_difficulty_agru"
+config = "factors/market_difficulty_agru.toml"
+status = "active"
+display_name = "Dual attention GRU trained on market difficulty states"
+model_class = "yq_ml_alpha.models.market_difficulty_agru_model.MarketDifficultyAGRU"
+output = "data/factors/stock/daily"
+label = "future_vwap_return_10d"
+tags = ["e2e", "GFZQ", "market_difficulty", "rawbar", "agru", "ic_loss"]
+
+[[factors]]
 factor_id = "rawbar_lstm"
 config = "factors/rawbar_lstm.toml"
 status = "active"

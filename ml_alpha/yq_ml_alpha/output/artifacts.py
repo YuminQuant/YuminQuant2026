@@ -85,11 +85,12 @@ def _canonical(value) -> str:
     return json.dumps(value, sort_keys=True, default=str, separators=(",", ":"))
 
 
-def _without_history_cache_budget(identity: dict) -> dict:
+def _without_history_runtime_options(identity: dict) -> dict:
     features = identity["features"]
     params = {key: value for key, value in features["params"].items()
               if key not in {"memory_budget_mb", "future_memory_budget_mb", "max_cache_sessions",
-                             "max_cache_days", "cache_days", "history_read_workers", "history_prefetch_mb"}}
+                             "max_cache_days", "cache_days", "history_read_workers", "history_prefetch_mb",
+                             "reuse_daily_tensor_sessions"}}
     return {**identity, "features": {**features, "params": params}}
 
 
@@ -124,13 +125,13 @@ def validate_manifest(path: Path, config, window, dataset) -> None:
     identity = artifact_identity(config, window, dataset, future_sector_ic=sector_ic)
     expected = hashlib.sha256(_canonical(identity).encode()).hexdigest()
     if payload.get("fingerprint") != expected:
-        # Existing weights remain compatible when only history cache and prefetch settings change.
+        # History loading options do not change the input schema of an existing checkpoint.
         if not (isinstance(saved, dict)
                 and isinstance(saved.get("features"), dict)
                 and isinstance(saved["features"].get("params"), dict)
                 and payload.get("fingerprint") == hashlib.sha256(_canonical(saved).encode()).hexdigest()
-                and _canonical(_without_history_cache_budget(saved)) ==
-                    _canonical(_without_history_cache_budget(identity))):
+                and _canonical(_without_history_runtime_options(saved)) ==
+                    _canonical(_without_history_runtime_options(identity))):
             raise ValueError(f"model config/features/data version changed; retrain: {path}")
     if config.preprocess.future_sector_ic_align:
         dataset.future_sector_ic = sector_ic

@@ -62,16 +62,13 @@ class BarPanelProvider(FeatureProvider):
         self.strict = bool(params.get("strict", True))
         self.requires_full_cross_section = bool(params.get("full_cross_section", False))
         self.output_features = BAR_FEATURES if is_all_column_request(columns) else list(columns)
-        self.reuse_daily_tensor_sessions = bool(params.get("reuse_daily_tensor_sessions", False))
+        self._daily = self.source_frequency in {"daily", "day", "1d"}
+        self._single_daily_bar = self._daily and self.bar_size == 1
         self.uses_turnover = "turnover" in self.output_features
         if self.uses_turnover:
             if self.source_frequency not in {"minute_bar", "derived_minute"}:
                 raise ValueError("interval turnover requires derived minute bars")
             self.daily_basic_root = _project_path(params["daily_basic_root"])
-        if self.reuse_daily_tensor_sessions and (
-            self.source_frequency not in {"daily", "day", "1d"} or self.bar_size != 1
-        ):
-            raise ValueError("daily tensor session reuse requires one bar per daily source session")
         _validate_features(self.output_features, extra=("turnover",) if self.uses_turnover else ())
         self.steps_per_session = _steps_per_session(
             self.source_frequency,
@@ -79,13 +76,13 @@ class BarPanelProvider(FeatureProvider):
             self.lookback_sessions,
         )
         self.total_steps = self.lookback_sessions * self.steps_per_session
-        if self.source_frequency in {"daily", "day", "1d"}:
+        if self._daily:
             self.total_steps = self.steps_per_session
         self.feature_columns = _feature_columns(self.output_features, self.total_steps)
         self._session_cache: OrderedDict[Any, pd.DataFrame] = OrderedDict()
         self._tensor_blocks = OrderedDict()
         self._tensor_symbols = {}
-        if self.reuse_daily_tensor_sessions or self.uses_turnover:
+        if self._single_daily_bar or self.uses_turnover:
             self.prefetch_sessions = self._prefetch_prepared_sessions
 
     def load(self, trade_date: int) -> pd.DataFrame:
@@ -144,8 +141,10 @@ class BarPanelProvider(FeatureProvider):
             return self.empty_frame(trade_date)
         if self.source_frequency in {"minute", "1m", "minute_bar", "derived_minute"}:
             return self._load_minute_window(trade_date, history, exclude_bj, st_symbols_by_date or {}, progress)
-        if self.source_frequency in {"daily", "day", "1d"}:
-            return self._load_daily_window(trade_date, history, progress)
+        if self._daily:
+            if self._single_daily_bar:
+                return self._tensor_window_to_frame(self._load_daily_tensor_window(trade_date, history, "bar", progress))
+            return self._load_aggregated_daily_window(trade_date, history, progress)
         raise ValueError(f"unsupported bar_panel source_frequency: {self.source_frequency}")
 
     def empty_frame(self, trade_date: int | None = None) -> pd.DataFrame:
@@ -182,7 +181,7 @@ class BarPanelProvider(FeatureProvider):
                 st_symbols_by_date or {},
                 progress,
             )
-        elif self.source_frequency in {"daily", "day", "1d"}:
+        elif self._daily:
             output = self._load_daily_tensor_window(trade_date, history, tensor_key, progress)
         else:
             raise ValueError(f"unsupported bar_panel source_frequency: {self.source_frequency}")
@@ -237,15 +236,12 @@ class BarPanelProvider(FeatureProvider):
                 sessions.append(session)
         return self._sessions_to_tensor_window(trade_date, sessions, tensor_key)
 
-    def _load_daily_window(
+    def _load_aggregated_daily_window(
         self,
         trade_date: int,
         history: list[int],
         progress: ProgressCallback | None = None,
     ) -> pd.DataFrame:
-        if self.reuse_daily_tensor_sessions:
-            window = self._load_daily_tensor_window(trade_date, history, "bar", progress)
-            return self._tensor_window_to_frame(window)
         frames = []
         if progress is not None:
             progress(f"daily source_days={len(history)} step=read")
@@ -287,9 +283,9 @@ class BarPanelProvider(FeatureProvider):
         tensor_key: str,
         progress: ProgressCallback | None = None,
     ) -> BarTensorWindow:
-        if self.reuse_daily_tensor_sessions:
+        if self._single_daily_bar:
             return self._prepared_tensor_window(trade_date, self._prepared_sessions(history), tensor_key)
-        wide = self._load_daily_window(trade_date, history, progress)
+        wide = self._load_aggregated_daily_window(trade_date, history, progress)
         if wide.empty:
             return self.empty_tensor_window(trade_date, tensor_key=tensor_key)
         return self._wide_to_tensor_window(trade_date, wide, tensor_key)
@@ -297,7 +293,7 @@ class BarPanelProvider(FeatureProvider):
     def _prepared_tensor_window(self, date, sessions, tensor_key, exclude_bj=False, st_by_date=None, history=None):
         if self.strict and any(session.empty for session in sessions):
             return self.empty_tensor_window(date, tensor_key=tensor_key)
-        steps = 1 if self.reuse_daily_tensor_sessions else self.steps_per_session
+        steps = 1 if self._single_daily_bar else self.steps_per_session
         output = self._sessions_to_tensor_window(date, sessions, tensor_key, steps=steps)
         if exclude_bj or st_by_date:
             symbols = output.frame["ts_code"]

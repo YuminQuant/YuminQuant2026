@@ -52,7 +52,6 @@ bar_size = 1
 lookback_sessions = 30
 time_series_scale = "none"
 strict = true
-reuse_daily_tensor_sessions = true
 
 [materialize]
 predict_batch_size = 20

@@ -47,7 +47,6 @@ full_cross_section = true
 source_frequency = "daily"
 bar_size = 1
 lookback_sessions = 90
-reuse_daily_tensor_sessions = true
 
 [materialize]
 tensor_storage = "memory"

@@ -61,6 +61,7 @@ class DatasetBundle:
     supervision_lookahead_days: int = 0
     training_start_date: int | None = None
     release_tensor_source: bool = False
+    training_plan: object | None = None
 
     def close(self) -> None:
         if self.storage is not None:

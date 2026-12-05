@@ -329,7 +329,9 @@ def _load_train_valid(config, dataset, calendar, window, progress):
         window = replace(window, train_dates=train, valid_dates=valid)
     prepare = getattr(dataset.feature_provider, "training_window", None)
     with prepare(window) if prepare is not None else nullcontext():
-        return _load_window_splits(config, dataset, calendar, window, progress)
+        train, valid = _load_window_splits(config, dataset, calendar, window, progress)
+    train.training_plan = getattr(dataset.feature_provider, "training_plan", None)
+    return train, valid
 
 
 def _load_window_splits(config, dataset, calendar, window, progress):

@@ -15,7 +15,7 @@ train = [20110101, 20251231]
 predict = [20160101, 20260424]
 
 [sample]
-train_frequency = "5"
+train_frequency = "daily"
 predict_frequency = "daily"
 
 [train_scheme]
@@ -82,3 +82,7 @@ weight_decay = 0.0
 seed = 42
 device = "auto"
 patience = 10
+sample_stride = 5
+min_state_train_dates = 8
+min_state_valid_dates = 3
+allow_validation_backfill = true

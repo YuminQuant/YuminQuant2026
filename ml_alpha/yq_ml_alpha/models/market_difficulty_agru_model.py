@@ -5,47 +5,18 @@ from dataclasses import replace
 import numpy as np
 import pandas as pd
 
-from yq_ml_alpha.calendar import TradingCalendar
+from yq_ml_alpha.data.tensor_storage import ChunkedTensor
+from yq_ml_alpha.features.market_difficulty import (
+    STATES, MarketDifficultyProvider, market_difficulty_plan,
+)
 from yq_ml_alpha.features.transforms import zscore_observed
 from yq_ml_alpha.models.bar_panel_model import (
     BarPanelAlphaModel, _bar_tensor_batch, _date_groups, _negative_ic_loss,
-    normalize_bar_params,
+    _require_bar_bundle_tensor, normalize_bar_params,
 )
 from yq_ml_alpha.models.bar_training import fit_bar_panel
 from yq_ml_alpha.models.rawbar_training import RawBarRecurrentRegressor, _fit_panel_stats, _prepare_panel
 from yq_ml_alpha.models.torch_support import _device, _release_torch_memory, _torch_modules
-from yq_ml_alpha.output import artifact_io
-
-
-_STATES = ("easy", "difficult")
-
-
-def _regime_split(data_root, train_dates, valid_dates):
-    calendar = np.asarray(TradingCalendar.load(data_root).dates)
-    start, end = np.searchsorted(calendar, [min(train_dates), max(train_dates)], side="left")
-    if not start:
-        raise ValueError("market difficulty requires a prior trading session")
-    sampled = np.asarray([*train_dates, *valid_dates], dtype=np.int64)
-    positions = np.searchsorted(calendar, sampled)
-    if (positions >= len(calendar)).any() or not np.array_equal(calendar[positions], sampled):
-        raise ValueError("market difficulty needs trading calendar dates")
-    threshold_dates = calendar[start - 1:end]
-    previous = calendar[positions - 1]
-    needed = np.union1d(threshold_dates, previous)
-    frames = []
-    root = data_root / "derived" / "stock" / "market_difficulty" / "v1"
-    for year in np.unique(needed // 10000):
-        frame = artifact_io.read_projected_frame(root / f"{year}.parquet", ["trade_date", "difficulty"],
-                                                  required=["trade_date", "difficulty"])
-        frames.append(frame.set_index("trade_date", verify_integrity=True)["difficulty"])
-    daily = pd.concat(frames, verify_integrity=True).reindex(needed)
-    values = daily.to_numpy(dtype=np.float64, na_value=np.nan)
-    if not np.isfinite(values).all():
-        missing = needed[~np.isfinite(values)]
-        raise ValueError(f"missing market difficulty on {len(missing)} required sessions: {missing[:8].tolist()}")
-    threshold = float(daily.loc[threshold_dates].median())
-    difficult = daily.loc[previous].to_numpy() > threshold
-    return dict(zip(sampled, difficult)), threshold, len(threshold_dates)
 
 
 def _agru(nn, params, stats=None):
@@ -92,8 +63,15 @@ class _StateAGRU(BarPanelAlphaModel):
 class MarketDifficultyAGRU(BarPanelAlphaModel):
     """Independent AGRUs trained on easy and difficult trading sessions."""
 
+    @staticmethod
+    def make_feature_provider(config):
+        return MarketDifficultyProvider(config)
+
     def _normalize_params(self, raw):
-        params = normalize_bar_params(raw)
+        params = normalize_bar_params({
+            "sample_stride": 5, "min_state_train_dates": 8, "min_state_valid_dates": 3,
+            "allow_validation_backfill": True, **raw,
+        })
         sigma = float(params["panel_clip_sigma"])
         if params["input_size"] != 6 or not np.isfinite(sigma) or sigma <= 0:
             raise ValueError("market difficulty AGRU requires six inputs and a positive panel_clip_sigma")
@@ -101,51 +79,79 @@ class MarketDifficultyAGRU(BarPanelAlphaModel):
         return params
 
     def _build_regressor(self, nn):
-        return nn.ModuleDict({state: _agru(nn, self.params) for state in _STATES})
+        return nn.ModuleDict({state: _agru(nn, self.params) for state in STATES})
 
-    def _fit(self, train_data, valid_data, context, *, train_tensor, valid_tensor):
+    def fit_bundle(self, train, valid, context):
+        self._fit(train.frame, valid.frame, context, train_tensor=_require_bar_bundle_tensor(train),
+                  valid_tensor=_require_bar_bundle_tensor(valid), plan=train.training_plan)
+
+    def _fit(self, train_data, valid_data, context, *, train_tensor, valid_tensor, plan=None):
         if train_data.empty or valid_data.empty or context.data_root is None or context.model_search:
             raise ValueError("market difficulty AGRU requires training and validation dates and fixed parameters")
         self.params = self._normalize_params(context.model_params)
         params_context = replace(context, model_params=self.params)
-        train_groups, valid_groups = _date_groups(train_data), _date_groups(valid_data)
-        by_date, threshold, threshold_count = _regime_split(context.data_root, train_groups, valid_groups)
+        if plan is None:
+            plan = market_difficulty_plan(
+                context.data_root, sorted(train_data.trade_date.unique()), sorted(valid_data.trade_date.unique()),
+                {**self.params, "sample_stride": 1},
+            )
+        split = plan.split
+        frame = pd.concat((train_data, valid_data), ignore_index=True)
+        tensor = None if train_tensor is None else ChunkedTensor(
+            (*getattr(train_tensor, "chunks", (train_tensor,)), *getattr(valid_tensor, "chunks", (valid_tensor,)))
+        )
+        labels = frame[context.label_column].to_numpy(dtype=np.float64, na_value=np.nan)
+        sections = {}
+        for date, rows in _date_groups(frame).items():
+            rows = rows[np.isfinite(labels[rows])]
+            if len(rows) >= 2 and np.ptp(labels[rows]) > 0:
+                sections[date] = rows
         _, nn = _torch_modules()
         self.model = nn.ModuleDict()
         self.loss_history = []
         self.model_info = {
-            "difficulty_threshold": threshold, "threshold_observations": threshold_count, "states": {},
+            "difficulty_threshold": plan.threshold, "threshold_observations": plan.threshold_count, "states": {},
         }
-        splits = []
-        for difficult, state in enumerate(_STATES):
-            groups = [{day: rows for day, rows in source.items() if by_date[day] == bool(difficult)}
-                      for source in (train_groups, valid_groups)]
-            if not all(any(len(rows) >= 2 for rows in sections.values()) for sections in groups):
-                raise ValueError(f"{state} AGRU needs at least one usable train and validation section")
-            splits.append((state, groups))
 
-        for state, (training, validation) in splits:
-            columns = ["trade_date", context.label_column]
-            train_columns = columns if train_tensor is not None else [*columns, *context.feature_columns]
-            valid_columns = columns if valid_tensor is not None else [*columns, *context.feature_columns]
-            train = train_data.loc[np.concatenate(list(training.values())), train_columns]
-            valid = valid_data.loc[np.concatenate(list(validation.values())), valid_columns]
-            stats = _fit_panel_stats(train, context.feature_columns, self.params, train_tensor)
-            normalized_train = _prepare_panel(
-                train, context.feature_columns, self.params, train_tensor, stats, date_groups=training,
-            )
-            normalized_valid = _prepare_panel(
-                valid, context.feature_columns, self.params, valid_tensor, stats, date_groups=validation,
-            )
+        def usable(dates):
+            return {date: sections[date] for date in dates if date in sections}
+
+        def fit_state(state, training, validation):
+            if not training or not validation:
+                raise ValueError(f"{state} AGRU requires usable training and validation dates")
+            keys = ["trade_date", context.label_column]
+            columns = keys if tensor is not None else [*keys, *context.feature_columns]
+            train = frame.loc[np.concatenate(list(training.values())), columns]
+            valid = frame.loc[np.concatenate(list(validation.values())), columns]
+            stats = _fit_panel_stats(train, context.feature_columns, self.params, tensor)
+            normalized_train = _prepare_panel(train, context.feature_columns, self.params, tensor,
+                                              stats, date_groups=training)
+            normalized_valid = _prepare_panel(valid, context.feature_columns, self.params, tensor,
+                                              stats, date_groups=validation)
             trainer = _StateAGRU(state, stats)
             trainer.fit_state(
-                train[columns].reset_index(drop=True), valid[columns].reset_index(drop=True),
+                train[keys].reset_index(drop=True), valid[keys].reset_index(drop=True),
                 params_context, normalized_train, normalized_valid,
             )
-            self.model[state] = trainer.model
             self.loss_history.extend(dict(row, state=state) for row in trainer.loss_history)
-            self.model_info["states"][state] = trainer.model_info
-            del normalized_train, normalized_valid, train, valid
+            return trainer.model, trainer.model_info
+
+        base = None
+        for state, (train_dates, valid_dates) in zip(STATES, split.specialists):
+            training, validation = usable(train_dates), usable(valid_dates)
+            active = (len(training) >= self.params["min_state_train_dates"]
+                      and len(validation) >= self.params["min_state_valid_dates"])
+            info = dict(split.counts[state], train_usable=len(training), valid_usable=len(validation),
+                        fallback_to_base=not active)
+            print(f"market-difficulty state={state} {info}", flush=True)
+            if active:
+                network, metrics = fit_state(state, training, validation)
+            else:
+                if base is None:
+                    base = fit_state("base", usable(split.base_train), usable(split.base_valid))
+                network, metrics = base
+            self.model[state] = network
+            self.model_info["states"][state] = {**metrics, **info}
 
     def predict(self, data, context):
         return self._predict_tensor(data, None, context)
@@ -156,7 +162,7 @@ class MarketDifficultyAGRU(BarPanelAlphaModel):
         torch, _ = _torch_modules()
         device = _device(torch, self.params["device"])
         self.model.to(device).eval()
-        scores = np.empty((len(data), len(_STATES)), dtype=np.float32)
+        scores = np.empty((len(data), len(STATES)), dtype=np.float32)
         rows = data.index.to_numpy()
         batch_size = self.params["batch_size"]
         try:
@@ -165,7 +171,7 @@ class MarketDifficultyAGRU(BarPanelAlphaModel):
                     batch = rows[start:start + batch_size]
                     values = _bar_tensor_batch(data, context.feature_columns, batch, self.params, tensor)
                     x = torch.from_numpy(values).to(device)
-                    predictions = torch.stack([self.model[state](x) for state in _STATES], dim=1)
+                    predictions = torch.stack([self.model[state](x) for state in STATES], dim=1)
                     scores[start:start + len(batch)] = predictions.cpu().numpy()
         finally:
             if not getattr(self, "_prediction_active", False):

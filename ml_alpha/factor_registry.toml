@@ -229,6 +229,16 @@ label = "future_vwap_return_20d"
 tags = ["e2e", "GFZQ", "rawbar", "kline_image", "cnn", "classification", "neutralized"]
 
 [[factors]]
+factor_id = "visibility_graph_cnn_60d"
+config = "factors/visibility_graph_cnn_60d.toml"
+status = "active"
+display_name = "60-session natural visibility graph CNN"
+model_class = "yq_ml_alpha.models.visibility_graph_cnn_model.VisibilityGraphCNN"
+output = "data/factors/stock/daily"
+label = "future_vwap_return_20d"
+tags = ["e2e", "GFZQ", "rawbar", "visibility_graph", "cnn", "classification"]
+
+[[factors]]
 factor_id = "market_difficulty_agru"
 config = "factors/market_difficulty_agru.toml"
 status = "active"

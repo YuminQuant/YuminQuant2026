@@ -9,14 +9,7 @@ from yq_ml_alpha.features.kline_coordinates import (
 from yq_ml_alpha.features.neutralization import CiticSizeNeutralizer
 from yq_ml_alpha.models.bar_panel_model import BarPanelAlphaModel, normalize_bar_params
 from yq_ml_alpha.models.bar_training import fit_bar_panel
-
-
-def _terciles(frame, label):
-    values = frame[label].replace([np.inf, -np.inf], np.nan)
-    by_date = values.groupby(frame["trade_date"], sort=False)
-    ranks = (by_date.rank(method="average") - 0.5) / by_date.transform("count")
-    labels = np.floor(ranks * 3).where(values.notna())
-    return frame.assign(**{label: labels.astype(np.float32)})
+from yq_ml_alpha.models.return_classification import return_terciles, tercile_cross_entropy
 
 
 def _rasterize(torch, coordinates, rows, phase):
@@ -93,23 +86,16 @@ class KlineCNN20d(BarPanelAlphaModel):
 
         return ImageCNN()
 
-    @staticmethod
-    def _classification_loss(torch, logits, labels):
-        # Ignore invalid return labels, including rows retained by a direct caller.
-        target = labels.nan_to_num(nan=-100, posinf=-100, neginf=-100).long()
-        losses = torch.nn.functional.cross_entropy(logits, target, reduction="sum", ignore_index=-100)
-        return losses / (target != -100).sum().clamp_min(1)
-
     def _training_loss(self, torch, inputs, target):
-        return self._classification_loss(torch, self.model.logits(inputs), target)
+        return tercile_cross_entropy(torch, self.model.logits(inputs), target)
 
     def _fit(self, train_data, valid_data, context, *, train_tensor, valid_tensor):
         if valid_data.empty:
             raise ValueError("K-line CNN requires an independent validation set")
         fit_bar_panel(
-            self, _terciles(train_data, context.label_column), _terciles(valid_data, context.label_column), context,
+            self, return_terciles(train_data, context.label_column), return_terciles(valid_data, context.label_column), context,
             train_tensor=train_tensor, valid_tensor=valid_tensor, prepared_inputs=train_tensor is not None,
-            validation_loss=self._classification_loss, validation_forward=lambda model: model.logits,
+            validation_loss=tercile_cross_entropy, validation_forward=lambda model: model.logits,
             loss_name="return_tercile_cross_entropy", train_loss_log_key="kline_cross_entropy",
             missing_loss_error="K-line CNN requires usable validation cross-sections", require_valid_loss=True,
         )

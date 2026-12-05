@@ -57,7 +57,8 @@ class ChunkedTensor:
 class MemoryTensorSpool:
     """Retain prepared date tensors in RAM for all epochs in the window."""
 
-    def __init__(self):
+    def __init__(self, preserve_dtype=()):
+        self.preserve_dtype = frozenset(preserve_dtype)
         self.chunks = {}
         self.maps = {}
 
@@ -65,10 +66,10 @@ class MemoryTensorSpool:
         if self.chunks and set(tensors) != set(self.chunks):
             raise ValueError("tensor branches changed within a bundle")
         for key, values in tensors.items():
-            array = np.asarray(values, dtype="float32")
+            array = np.asarray(values, dtype=None if key in self.preserve_dtype else "float32")
             chunks = self.chunks.setdefault(key, [])
-            if chunks and chunks[0].shape[1:] != array.shape[1:]:
-                raise ValueError(f"tensor shape changed for {key}")
+            if chunks and (chunks[0].shape[1:] != array.shape[1:] or chunks[0].dtype != array.dtype):
+                raise ValueError(f"tensor shape or dtype changed for {key}")
             chunks.append(array)
 
     def finish(self):

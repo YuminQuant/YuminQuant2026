@@ -83,13 +83,16 @@ class BarPanelAlphaModel(AlphaModel):
         with torch.no_grad():
             for start in range(0, len(row_index), batch_size):
                 batch_rows = row_index[start : start + batch_size]
-                x_np = _bar_tensor_from_array(tensor, batch_rows, self.params)
+                x_np = self._prediction_tensor_batch(tensor, batch_rows)
                 pred = self.model(torch.from_numpy(x_np).to(device))
                 scores[start : start + len(batch_rows)] = pred.detach().cpu().numpy().astype("float32")
         if not getattr(self, "_prediction_active", False):
             self.model.to("cpu")
             _release_torch_memory(torch)
         return pd.Series(scores, index=data.index, dtype="float32")
+
+    def _prediction_tensor_batch(self, tensor, rows):
+        return _bar_tensor_from_array(tensor, rows, self.params)
 
     def save(self, path: str | Path) -> None:
         if self.model is None:

@@ -1,0 +1,78 @@
+factor_id = "visibility_graph_cnn_60d"
+tags = ["GFZQ", "rawbar", "visibility_graph", "cnn", "classification"]
+data_root = "data"
+
+[output]
+kind = "factor"
+id = "visibility_graph_cnn_60d"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
+
+[dates]
+train = [20110101, 20251231]
+predict = [20160101, 20260424]
+
+[sample]
+train_frequency = "5"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "yearly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_vwap_return_20d"
+lookahead_days = 21
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = true
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "none"
+feature_fill_value = 0.0
+
+[features]
+type = "bar_panel"
+root = "data/chn_stock_data/daily/pv"
+columns = ["open", "high", "low", "close", "vol", "amount"]
+
+[features.params]
+lookback_sessions = 60
+min_listed_sessions = 60
+
+[materialize]
+predict_batch_size = 20
+
+[diagnostics]
+enabled = true
+print_epoch = true
+write_loss_history = true
+write_model_info = true
+write_window_summary = true
+
+[model]
+name = "visibility_graph_cnn_60d"
+class = "yq_ml_alpha.models.visibility_graph_cnn_model.VisibilityGraphCNN"
+artifact_dir = "data/model_workspace/visibility_graph_cnn_60d/artifacts"
+
+[model.params]
+sequence_length = 60
+input_size = 6
+channels = [16, 32, 64, 64]
+epochs = 100
+batch_size = 512
+lr = 0.00001
+weight_decay = 0.0
+seed = 42
+device = "auto"
+patience = 10

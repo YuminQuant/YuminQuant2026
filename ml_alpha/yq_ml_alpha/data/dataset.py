@@ -388,7 +388,7 @@ class DatasetBuilder:
             return
         histories = {date: _bar_history(calendar, date, provider.lookback_sessions) for date in dates}
         started = perf_counter()
-        if self.config.filters.exclude_st:
+        if self.config.filters.exclude_st and getattr(provider, "filter_history_st", True):
             st_dates = sorted({source for history in histories.values() for source in history if source >= 20160101})
             missing = self._load_source_st_symbols(st_dates)
             split = "labeled" if include_label else "predict"
@@ -416,7 +416,7 @@ class DatasetBuilder:
         if storage_mode not in {"indexed", "mmap", "memory"}:
             raise ValueError("materialize.tensor_storage must be indexed, mmap or memory")
         # Legacy storage names remain readable. All panels use prepared RAM tensors.
-        spool = MemoryTensorSpool()
+        spool = MemoryTensorSpool(getattr(self.feature_provider, "packed_tensor_keys", ()))
         self._building_storage = spool
         tensor_columns: dict[str, list[str]] | None = None
         total_dates = len(dates)
@@ -440,7 +440,8 @@ class DatasetBuilder:
                 source_dates = self.feature_provider.required_history_dates(history_dates)
             progress = _bar_panel_progress(split_name, date_idx, total_dates, trade_date)
             started = perf_counter()
-            source_st = self._source_st_symbols_by_date(source_dates)
+            source_st = (self._source_st_symbols_by_date(source_dates)
+                         if getattr(provider, "filter_history_st", True) else {})
             if resnet_panel:
                 progress(f"st_lookup_s={perf_counter() - started:.3f}")
             window = provider.load_window_tensor(
@@ -586,9 +587,12 @@ class DatasetBuilder:
     ) -> tuple[pd.DataFrame, dict[str, np.ndarray]]:
         transform = self.config.preprocess.cross_section_transform.strip().lower()
         label_frame = self._preprocess_labels(frame) if include_label else frame.copy()
+        packed = getattr(self.feature_provider, "packed_tensor_keys", ())
+        if packed and transform not in {"", "none"}:
+            raise ValueError("packed tensor inputs do not support numeric cross-sectional transforms")
         if transform in {"", "none"}:
             return label_frame, {
-                key: _fill_tensor_features(value, self.config.preprocess.feature_fill_value)
+                key: value if key in packed else _fill_tensor_features(value, self.config.preprocess.feature_fill_value)
                 for key, value in tensors.items()
             }
         if transform in {"zscore", "cs_zscore"}:

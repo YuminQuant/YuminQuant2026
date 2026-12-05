@@ -79,6 +79,9 @@ impl Factor for Output {
             "pit",
             "daily",
         ];
+        if matches!(self, Self::Centrality | Self::Complexity) {
+            tags.push("deprecated");
+        }
         if self.needs_industry() {
             dependencies.push(DataRequest::new(
                 DatasetId::StockCiClassification,

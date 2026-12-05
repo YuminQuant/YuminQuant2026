@@ -351,7 +351,7 @@ fn update_factor_cross_section_state(
 
         if rebalance_lookup.contains_key(date) {
             let decile_values = (request.asset_class == AssetClass::Stock && request.groups == 10)
-                .then(|| standardize_and_fill_deciles(&processed, eligible_mask_ref));
+                .then(|| standardize_and_fill_groups(&processed, eligible_mask_ref));
             let weights = build_portfolio_weights(
                 decile_values.as_deref().unwrap_or(&processed),
                 &processed,
@@ -534,11 +534,11 @@ fn benchmark_return(
     }
 }
 
-fn standardize_and_fill_deciles(
-    values: &[Option<f64>],
+fn standardize_and_fill_groups(
+    masked_values: &[Option<f64>],
     eligible_mask: Option<&[bool]>,
 ) -> Vec<Option<f64>> {
-    zscore(values)
+    zscore(masked_values)
         .into_iter()
         .enumerate()
         .map(|(idx, value)| {
@@ -592,22 +592,19 @@ fn build_index_group_weights(
     processed: &[Option<f64>],
     eligible_mask: Option<&[bool]>,
 ) -> BTreeMap<String, Vec<f64>> {
-    let mut values = vec![None; processed.len()];
     let index_weights = index.weights_for(date);
-    for idx in 0..processed.len() {
-        if eligible_mask.is_some_and(|mask| !mask.get(idx).copied().unwrap_or(false)) {
-            continue;
-        }
-        let in_index = index_weights
-            .and_then(|weights| weights.get(idx))
-            .copied()
-            .flatten()
-            .is_some_and(|value| value.is_finite() && value > 0.0);
-        if !in_index {
-            continue;
-        }
-        values[idx] = processed[idx].filter(|value| value.is_finite());
-    }
+    let index_eligible = (0..processed.len())
+        .map(|idx| {
+            eligible_mask.is_none_or(|mask| mask.get(idx).copied().unwrap_or(false))
+                && index_weights
+                    .and_then(|weights| weights.get(idx))
+                    .copied()
+                    .flatten()
+                    .is_some_and(|value| value.is_finite() && value > 0.0)
+        })
+        .collect::<Vec<_>>();
+    let masked_values = apply_universe_mask(processed, Some(&index_eligible));
+    let values = standardize_and_fill_groups(&masked_values, Some(&index_eligible));
     let assignments = group_assignments(&values, INDEX_GROUP_COUNT);
     let group_weights = equal_group_weights(&assignments, INDEX_GROUP_COUNT);
     group_weights

@@ -157,9 +157,9 @@ cargo run --release --manifest-path factor_engine/Cargo.toml -- strategy-run --c
 
 Backtests support configurable factor roots, labels, universes, benchmarks and neutralization. Verify that required labels, constituents, indexes and exposures exist. See [strategy configuration](../strategy_config/README.md) for simulation settings.
 
-股票十分组（`--groups 10`）在可选中性化之后，先用有限值做截面 z-score，再将合资格股票的缺失值填为 0，最后排序分组。未进入信号截面的股票不补入。补值不计入 `factor_stats.parquet` 的覆盖率、样本数或分布统计，也不改变独立多空组合、指数内五分组或 IC。
+股票十分组（`--groups 10`）和指数内五分组在可选中性化之后，先用各自合资格截面的有限值做 z-score，再将该截面内的缺失值填为 0，最后排序分组。指数五分组只使用各自指数的合资格成分股。补值不计入 `factor_stats.parquet` 的覆盖率、样本数、分布统计或 IC。独立多空组合、指数基准及涨跌停处理不变。
 
-Stock deciles (`--groups 10`) z-score finite signals after optional neutralization, fill missing eligible signals with zero, and then rank into groups. Stocks outside the eligible signal cross-section stay excluded. Filled values do not count toward coverage, sample counts, or distributions in `factor_stats.parquet`. The separate long-short portfolio, five-group index backtests, and IC are unchanged.
+Stock deciles (`--groups 10`) and five-group index backtests z-score finite signals within their own eligible cross-section after optional neutralization, fill missing eligible signals with zero, and then rank into groups. Only eligible constituents enter each index grouping. Filled values do not enter IC or the coverage, sample counts, and distributions in `factor_stats.parquet`. The separate long-short portfolio, index benchmark, and price-limit handling are unchanged.
 
 默认 `--exclude-limit true --limit-side both`：先用 T 日信号、股票池和 ST 标记分组并确定权重，再将 T+1 收盘涨跌停股票的目标权重置零。其余权重不变，不补选，空余仓位按零收益现金计至下次调仓。各基准每日将涨跌停股票的收益贡献置零，保留筛选前的有效收益样本作为归一化基数。末日缺少 T+1 过滤表时跳过涨跌停筛选；区间内缺表仍报错。这是事后筛选，不模拟实际成交，不改变策略执行规则。
 

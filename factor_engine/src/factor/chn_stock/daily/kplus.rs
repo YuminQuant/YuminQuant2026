@@ -9,6 +9,7 @@ use crate::factor::Factor;
 use crate::operators::ts_mean;
 
 const WINDOW: usize = 20;
+const MIN_PERIODS: usize = 1;
 const PRICE_FIELDS: &[&str] = &["open", "high", "low", "close", "pre_close"];
 
 pub struct StockDailyKplus;
@@ -30,7 +31,7 @@ impl Factor for StockDailyKplus {
                 .into_iter()
                 .map(str::to_owned)
                 .collect(),
-            description: "Daily rolling mean of the Williams lower-minus-upper shadow less the overnight return, both scaled by daily pre_close. Requires 20 valid sessions; excludes BJ and neutralizes SW L1 and Barra SIZE. Lower values are favored.".into(),
+            description: "20-session rolling mean of the Williams lower-minus-upper shadow less the overnight return, both scaled by daily pre_close. Uses at least one valid session; excludes BJ and neutralizes SW L1 and Barra SIZE. Lower values are favored.".into(),
             dependencies: vec![
                 DataRequest::new(DatasetId::StockDailyPv, PRICE_FIELDS).with_panel_only(),
                 DataRequest::new(DatasetId::StockBarraDaily, &["SIZE"]).with_panel_only(),
@@ -63,7 +64,7 @@ impl Factor for StockDailyKplus {
             .collect();
         let raw = panel
             .column_from_values(daily)?
-            .ts(|values| ts_mean(values, WINDOW, WINDOW))?;
+            .ts(|values| ts_mean(values, WINDOW, MIN_PERIODS))?;
         let raw = mask_bj(&raw, panel)?;
         let factor = neutralize_size_sector(&raw, panel, data)?;
         Ok(factor.to_factor_series(self.spec()))

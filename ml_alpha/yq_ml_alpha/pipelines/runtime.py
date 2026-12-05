@@ -845,6 +845,7 @@ def _context(config: MlAlphaConfig, window_id: str, feature_columns: list[str] |
         diagnostics=config.diagnostics.__dict__,
         label_columns=config.label.columns,
         data_root=config.data_root,
+        label_lookahead_days=config.label.lookahead_days,
     )
 
 

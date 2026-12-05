@@ -249,6 +249,16 @@ label = "future_vwap_return_20d"
 tags = ["e2e", "GFZQ", "price_volume", "multimodal", "cnn", "gru", "multitask"]
 
 [[factors]]
+factor_id = "LSTM_DA"
+config = "factors/LSTM_DA.toml"
+status = "active"
+display_name = "Daily-bar LSTM with DoubleAdapt online learning"
+model_class = "yq_ml_alpha.models.lstm_da_model.LSTMDoubleAdaptAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_vwap_return_10d"
+tags = ["e2e", "MSZQ", "rawbar", "lstm", "doubleadapt", "online_learning"]
+
+[[factors]]
 factor_id = "struct_learning"
 config = "factors/struct_learning.toml"
 status = "active"

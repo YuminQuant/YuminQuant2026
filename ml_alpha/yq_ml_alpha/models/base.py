@@ -30,6 +30,7 @@ class ModelContext:
     diagnostics: dict[str, Any] = field(default_factory=dict)
     label_columns: list[str] = field(default_factory=list)
     data_root: Path | None = None
+    label_lookahead_days: int | None = None
 
 
 class AlphaModel:

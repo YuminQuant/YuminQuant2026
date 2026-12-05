@@ -64,9 +64,21 @@ def all_metadata(
 @column_discovery_scope()
 def run_config(config: MlAlphaConfig, *, resume: bool = False) -> list[Path]:
     _ensure_factor_config(config)
-    workflow = getattr(_model_class(config.model.class_path), "run_factor_workflow", None)
+    cls = _model_class(config.model.class_path)
+    workflow = getattr(cls, "run_factor_workflow", None)
     if callable(workflow):
         return workflow(config, train=True, predict=True, resume=resume)
+    if callable(getattr(cls, "prepare_prediction", None)):
+        from yq_ml_alpha.pipelines.grouped_predict import predict_many_configs
+
+        paths = train_config(config, resume=resume)
+        targets = None
+        if resume:
+            calendar = TradingCalendar.for_config(config)
+            targets = _new_writer(config).dates_missing_output_column(_predict_dates(config, calendar))
+            if not targets:
+                return paths
+        return paths + predict_many_configs([config], target_dates=targets)
     calendar = TradingCalendar.for_config(config)
     dataset = DatasetBuilder(config)
     writer = _new_writer(config)
@@ -196,11 +208,15 @@ def train_config(config: MlAlphaConfig, *, resume: bool = False, window_ids=None
 @column_discovery_scope()
 def predict_config(config: MlAlphaConfig) -> list[Path]:
     _ensure_factor_config(config)
-    workflow = getattr(_model_class(config.model.class_path), "run_factor_workflow", None)
+    cls = _model_class(config.model.class_path)
+    workflow = getattr(cls, "run_factor_workflow", None)
     if callable(workflow):
         return workflow(config, train=False, predict=True)
     if config.dates.predict is None:
         return []
+    if callable(getattr(cls, "prepare_prediction", None)):
+        from yq_ml_alpha.pipelines.grouped_predict import predict_many_configs
+        return predict_many_configs([config])
     calendar = TradingCalendar.for_config(config)
     dataset = DatasetBuilder(config)
     writer = _new_writer(config)

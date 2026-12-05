@@ -16,20 +16,22 @@ from yq_ml_alpha.output.parquet_reader import transient_parquet_tables
 
 
 RAWBAR_COLUMNS = ["open", "high", "low", "close", "vwap", "volume"]
+RAWBAR_AMOUNT_COLUMNS = [*RAWBAR_COLUMNS, "amount"]
 
 
 class AdjustedRawBarHistory(DailyTensorSequence):
-    def __init__(self, config):
+    def __init__(self, config, *, columns=RAWBAR_COLUMNS, filter_history=True):
         params = config.features.params
-        if config.features.columns != RAWBAR_COLUMNS:
-            raise ValueError("rawbar_sequence requires open, high, low, close, vwap, volume in order")
-        super().__init__(config.features.root, RAWBAR_COLUMNS, (6,),
-                         length=int(params["sequence_length"]))
+        if config.features.columns != columns:
+            raise ValueError(f"adjusted daily history requires {columns} in order")
+        super().__init__(config.features.root, columns, (len(columns),), length=int(params["sequence_length"]))
         self.adj_root = _project_path(params.get("adj_root", self.root.parent / "adj_factor"))
+        self.filter_history = filter_history
         self.filters = TradeFilters(config.filters, config.data_root)
         self.early_filters = TradeFilters(replace(config.filters, exclude_st=False), config.data_root)
         self.universe = Universe(config.universe.id, config.data_root)
-        self.day_key = (self.root, self.adj_root, config.data_root, config.universe.id, repr(config.filters))
+        self.day_key = (self.root, self.adj_root, config.data_root, config.universe.id, repr(config.filters),
+                        tuple(columns), filter_history)
         self.read_workers = artifact_io.io_options(self.root)["workers"]
 
     def _read(self, root, date, columns):
@@ -50,8 +52,9 @@ class AdjustedRawBarHistory(DailyTensorSequence):
         market = self._read(self.root, date, ["open", "high", "low", "close", "vol", "amount"])
         adjustment = self._read(self.adj_root, date, ["adj_factor"])
         frame = market.merge(adjustment, on=["trade_date", "ts_code"], how="left", validate="one_to_one")
-        filters = self.filters if date >= 20160101 else self.early_filters
-        frame = filters.apply(self.universe.filter(frame, date), date)
+        if self.filter_history:
+            filters = self.filters if date >= 20160101 else self.early_filters
+            frame = filters.apply(self.universe.filter(frame, date), date)
         numeric = ["open", "high", "low", "close", "vol", "amount", "adj_factor"]
         frame[numeric] = frame[numeric].astype("float64")
         valid = np.isfinite(frame[numeric]).all(axis=1)

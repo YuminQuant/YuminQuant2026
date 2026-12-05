@@ -1,0 +1,85 @@
+factor_id = "LSTM_DA"
+tags = ["MSZQ", "rawbar", "lstm", "doubleadapt", "online_learning"]
+data_root = "data"
+
+[output]
+kind = "factor"
+id = "LSTM_DA"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
+
+[dates]
+train = [20110101, 20251231]
+predict = [20160101, 20260424]
+
+[sample]
+train_frequency = "5"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "yearly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_vwap_return_10d"
+lookahead_days = 11
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "none"
+feature_fill_value = 0.0
+
+[features]
+type = "bar_panel"
+root = "data/chn_stock_data/daily/pv"
+columns = ["open", "high", "low", "close", "vwap", "volume", "amount"]
+
+[features.params]
+sequence_length = 60
+
+[materialize]
+predict_batch_size = 20
+
+[diagnostics]
+enabled = true
+print_epoch = true
+write_loss_history = true
+write_model_info = true
+write_window_summary = true
+
+[model]
+name = "LSTM_DA"
+class = "yq_ml_alpha.models.lstm_da_model.LSTMDoubleAdaptAlphaModel"
+artifact_dir = "data/model_workspace/LSTM_DA/artifacts"
+
+[model.params]
+sequence_length = 60
+input_size = 7
+hidden_size = 64
+dropout = 0.1
+adapter_heads = 8
+label_key_width = 16
+adapter_temperature = 10.0
+label_regularization = 0.5
+task_sessions = 20
+sample_stride = 5
+batch_size = 5000
+epochs = 100
+patience = 10
+inner_lr = 0.001
+outer_lr = 0.001
+online_lr = 0.0005
+seed = 42
+device = "auto"

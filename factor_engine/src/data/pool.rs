@@ -477,6 +477,11 @@ impl DataPool {
 
         let mut pool = Self::default();
         let panel_only = panel_only_datasets(requests);
+        // Exclusive panel ownership controls table retention, not whether a panel is needed.
+        let panel_requested: BTreeSet<_> = requests.iter()
+            .filter(|request| request.panel_only)
+            .map(|request| request.dataset)
+            .collect();
         pool.financial_context = financial_context;
         if grouped
             .keys()
@@ -557,7 +562,7 @@ impl DataPool {
             if dataset == DatasetId::StockBarraDaily {
                 let table =
                     loader.load_barra_daily(context.asset_class, "CNE6", &columns, &load_dates)?;
-                if !defer_raw_panels || panel_only.contains(&dataset) {
+                if !defer_raw_panels || panel_requested.contains(&dataset) {
                     let panel = DailyPanel::from_table(&table, context)?;
                     pool.daily_panels.insert(dataset, panel);
                 }
@@ -573,7 +578,7 @@ impl DataPool {
                     let row_dates = row_requests.iter().flat_map(|request| request.resolved_dates(context)).collect::<BTreeSet<_>>();
                     let row_columns = row_requests.iter().flat_map(|request| request.columns.iter().cloned()).collect::<BTreeSet<_>>();
                     let narrow_rows = row_dates.len() < load_dates.len() || row_columns.len() < columns.len();
-                    if should_build_daily_panel(dataset) && (!defer_raw_panels || panel_only.contains(&dataset) || narrow_rows) {
+                    if should_build_daily_panel(dataset) && (!defer_raw_panels || panel_requested.contains(&dataset) || narrow_rows) {
                         let panel = DailyPanel::from_table(&table, context)?;
                         pool.daily_panels.insert(dataset, panel);
                     }

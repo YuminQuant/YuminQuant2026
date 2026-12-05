@@ -1,5 +1,6 @@
 """Shared report-period snapshots and the seven DWZQ input transforms."""
 from dataclasses import dataclass
+from contextlib import contextmanager
 from pathlib import Path
 from time import perf_counter
 
@@ -170,50 +171,15 @@ class _Snapshot:
     market: np.ndarray
 
 
-class _RatioWindow:
-    """Cache compact numerators, denominators and fixed cross-sectional statistics."""
-
-    def __init__(self, metrics, denominators):
-        self.metrics = np.ascontiguousarray(metrics)
-        self.denominators = np.ascontiguousarray(denominators)
-        self.stats = []
-        for base in np.moveaxis(self.denominators, -1, 0):
-            values = _ratio(self.metrics, base[..., None])
-            keep = np.isfinite(values)
-            clip_min = np.full(values.shape[1:], -np.inf, dtype=np.float32)
-            clip_max = np.full(values.shape[1:], np.inf, dtype=np.float32)
-            present = keep.any(axis=0)
-            observed = np.where(keep, values, np.nan)[:, present]
-            median = np.nanmedian(observed, axis=0)
-            mad = np.nanmedian(np.abs(observed - median), axis=0)
-            clip_min[present], clip_max[present] = median - 5 * mad, median + 5 * mad
-            np.clip(values, clip_min, clip_max, out=values)
-            count = np.maximum(keep.sum(axis=0), 1)
-            mean = np.where(keep, values, 0).sum(axis=0, dtype=np.float64) / count
-            centered = np.where(keep, values - mean, 0)
-            scale = np.sqrt(np.square(centered).sum(axis=0) / count)
-            scale = np.where(scale > 0, scale, np.inf)
-            self.stats.append((clip_min, clip_max, mean, scale))
-
-    @property
-    def nbytes(self):
-        return self.metrics.nbytes + self.denominators.nbytes + sum(
-            array.nbytes for fields in self.stats for array in fields
-        )
-
-    def __len__(self):
-        return len(self.metrics)
-
-    def __getitem__(self, rows):
-        metrics = self.metrics[rows]
-        denominators = self.denominators[rows]
-        result = np.empty((*metrics.shape, len(self.stats)), dtype=np.float32)
-        for i, (low, high, mean, scale) in enumerate(self.stats):
-            values = _ratio(metrics, denominators[..., i, None])
-            finite = np.isfinite(values)
-            np.clip(values, low, high, out=values)
-            result[..., i] = np.where(finite, (values - mean) / scale, 0)
-        return result.reshape(*metrics.shape[:-1], -1)
+def _normalized_ratios(metrics, denominators):
+    """Fill the final tensor a denominator at a time, before entering the epoch loop."""
+    shape = metrics.shape
+    result = np.empty((*shape, denominators.shape[-1]), dtype=np.float32)
+    for i, denominator in enumerate(np.moveaxis(denominators, -1, 0)):
+        ratios = _ratio(metrics, denominator[..., None])
+        scaled = normalize_observed(ratios.reshape(len(metrics), -1), mad5=True, fill_value=0)
+        result[..., i] = scaled.reshape(shape)
+    return result.reshape(*shape[:-1], -1)
 
 
 class QuarterlyMarket:
@@ -251,7 +217,7 @@ class QuarterlyFinancialHistory:
         self.config = config
         self.market_root = config.data_root / "chn_stock_data" / "daily" / "basic"
         self.first_year = int(config.features.params["first_event_year"])
-        self.end_year = max(config.dates.train[1], config.dates.predict[1]) // 10000
+        self.index_end_year = None
         self.universe = Universe(config.universe.id, config.data_root)
         self.filters = TradeFilters(config.filters, config.data_root)
         self.index = None
@@ -275,15 +241,23 @@ class QuarterlyFinancialHistory:
     def set_calendar_dates(self, dates):
         self.dates = np.asarray(dates, dtype=np.int32)
 
-    def _sources(self):
-        if self.index is None:
-            self.index = discovery_resource(("quarterly_financial", self.root, self.first_year, self.end_year),
-                                            lambda: FinancialQuarterlyIndex.load(self.root, self.first_year, self.end_year))
+    def _sources(self, end_year):
+        if self.index_end_year is None or self.index_end_year < end_year:
+            self.index = discovery_resource(("quarterly_financial", self.root, self.first_year, end_year),
+                                            lambda: FinancialQuarterlyIndex.load(self.root, self.first_year, end_year))
+            self.index_end_year = end_year
+        if self.market is None:
             self.market = discovery_resource(("quarterly_financial_market", self.market_root),
                                              lambda: QuarterlyMarket(self.market_root))
 
+    @contextmanager
+    def prefetch_targets(self, dates):
+        if dates:
+            self._sources(max(dates) // 10000)
+        yield
+
     def _snapshot(self, date):
-        self._sources()
+        self._sources(date // 10000)
         def load():
             cap = self.market.day(date)
             frame = cap.index.to_frame(index=False)
@@ -294,7 +268,7 @@ class QuarterlyFinancialHistory:
             symbols = symbols[keep]
             return _Snapshot(symbols, quarters[keep], values[keep], dates[keep],
                              cap.reindex(symbols).to_numpy(dtype=np.float32))
-        key = ("quarterly_pit", self.root, self.market_root, self.first_year, self.end_year,
+        key = ("quarterly_pit", self.root, self.market_root, self.first_year,
                self.config.universe.id, repr(self.config.filters), date)
         return shared_prediction_day(key, load)
 
@@ -372,7 +346,7 @@ class QuarterlyFinancialHistory:
             symbols, values, bases = self._feature_inputs(date) if inputs is None else inputs
             shape = (len(symbols), self.length, len(self.columns))
             if bases is not None:
-                values = _RatioWindow(values, bases)
+                values = _normalized_ratios(values, bases)
             else:
                 flat = normalize_observed(values.reshape(len(values), -1), mad5=True, fill_value=0)
                 values = np.ascontiguousarray(flat.reshape(shape))
@@ -383,8 +357,6 @@ class QuarterlyFinancialHistory:
         positions = symbols.get_indexer(stocks)
         if (positions < 0).any():
             raise ValueError(f"financial PIT stock universe changed on {date}")
-        if isinstance(values, _RatioWindow):
-            return _SelectedRatios(values, positions)
         return values if len(positions) == len(symbols) and pd.Index(stocks).equals(symbols) else values[positions]
 
     def close(self):
@@ -392,6 +364,7 @@ class QuarterlyFinancialHistory:
         self.raw_inputs.clear()
         self.snapshots.clear()
         self.index = self.market = None
+        self.index_end_year = None
 
 
 class QuarterlyFinancialProvider(DailySequenceProvider):
@@ -401,15 +374,3 @@ class QuarterlyFinancialProvider(DailySequenceProvider):
     def dataset_identity(self):
         return {"financial_pit": VERSION, "variant": self.sequence.variant,
                 "scaling": "daily_mad5_zscore_missing_zero", "periods": self.sequence.length}
-
-
-@dataclass
-class _SelectedRatios:
-    ratios: _RatioWindow
-    positions: np.ndarray
-
-    def __len__(self):
-        return len(self.positions)
-
-    def __getitem__(self, rows):
-        return self.ratios[self.positions[rows]]

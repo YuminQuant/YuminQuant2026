@@ -704,14 +704,3 @@ description = "Learns from year-over-year quarterly financial growth using 59 po
 output = "data/factors/stock/daily"
 label = "future_vwap_return_20d"
 tags = ["e2e", "DWZQ", "fundamental", "quarterly_financial", "gru"]
-
-[[factors]]
-factor_id = "fund_quarterly_ensemble"
-config = "factors/fund_quarterly_ensemble.toml"
-status = "active"
-display_name = "Equal-weight quarterly financial ensemble"
-model_class = "yq_ml_alpha.models.quarterly_financial_model.QuarterlyFinancialEnsemble"
-description = "Mean of seven daily winsorized and standardized quarterly financial predictions on their common stock universe."
-output = "data/factors/stock/daily"
-label = "future_vwap_return_20d"
-tags = ["e2e", "DWZQ", "fundamental", "quarterly_financial", "ensemble"]

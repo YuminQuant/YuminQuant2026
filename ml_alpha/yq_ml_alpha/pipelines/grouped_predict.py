@@ -182,26 +182,16 @@ def _predict_group(configs, options, target_dates):
         raise ValueError('Duplicate model output in one prediction group')
     first = configs[0]
     classes = [_model_class(c.model.class_path) for c in configs]
-    combinations = {i: cls.combine_predictions for i, cls in enumerate(classes)
-                    if callable(getattr(cls, 'combine_predictions', None))}
-    component_ids = {i: set(classes[i].prediction_components(configs[i])) for i in combinations}
-    model_ids = {config.output.id for i, config in enumerate(configs) if i not in combinations}
-    for i, required in component_ids.items():
-        if not required or required - model_ids:
-            raise ValueError(f'{configs[i].output.id} requires prediction configs: {sorted(required - model_ids)}')
     prepare = {i: cls.prepare_prediction for i, cls in enumerate(classes)
                if callable(getattr(cls, 'prepare_prediction', None))}
-    if any(callable(getattr(cls, "run_factor_workflow", None)) and i not in prepare and i not in combinations
+    if any(callable(getattr(cls, "run_factor_workflow", None)) and i not in prepare
            for i, cls in enumerate(classes)):
         raise ValueError("A model in this group requires its single-factor prediction workflow")
     calendar = TradingCalendar.for_config(first)
     coverage = {c.output.id: set(_predict_dates(c, calendar)) for c in configs}
-    for i, required in component_ids.items():
-        if any(coverage[configs[i].output.id] - coverage[name] for name in required):
-            raise ValueError(f'{configs[i].output.id} requires component coverage on every prediction date')
     all_dates = sorted(set.union(*coverage.values()))
     owned = set(all_dates if target_dates is None else target_dates) & set(all_dates)
-    units = [(i, window, dates) for i, config in enumerate(configs) if i not in combinations
+    units = [(i, window, dates) for i, config in enumerate(configs)
              for window, dates in prediction_units(config, calendar) if owned.intersection(dates)]
     units.sort(key=lambda u: (u[2][-1], tuple(u[2]), u[0]))
     unique = set()
@@ -214,8 +204,6 @@ def _predict_group(configs, options, target_dates):
     pending = defaultdict(dict)
     computed = {i: {d for mi, _, dates in units if mi == i for d in dates} for i in range(len(configs))}
     for i, config in enumerate(configs):
-        if i in combinations:
-            continue
         for date in (coverage[config.output.id] & owned) - computed[i]:
             pending[date][config.output.id] = _empty_prediction_frame(config.key_columns)
     if options.model_predict_workers > 1:
@@ -249,11 +237,6 @@ def _predict_group(configs, options, target_dates):
 
     def flush_ready():
         nonlocal completed_dates
-        for date, columns in pending.items():
-            for i, combine in combinations.items():
-                name = configs[i].output.id
-                if name in expected[date] and name not in columns and component_ids[i] <= columns.keys():
-                    columns[name] = combine({key: columns[key] for key in sorted(component_ids[i])})
         ready = sorted(d for d in pending if expected[d] <= set(pending[d]))
         if not ready:
             return

@@ -7,7 +7,6 @@ import pandas as pd
 
 from yq_ml_alpha.features.quarterly_financial import VARIANTS, QuarterlyFinancialProvider
 from yq_ml_alpha.features.transforms import normalize_observed
-from yq_ml_alpha.models.base import AlphaModel
 from yq_ml_alpha.models.daily_sequence_model import DailySequenceAlphaModel, full_date_ic_loss
 from yq_ml_alpha.models.torch_support import _cpu_state_dict, _device, _diagnostics, _set_seed, _torch_modules
 from yq_ml_alpha.output import artifact_io as io
@@ -157,26 +156,3 @@ class QuarterlyFinancialAlphaModel(DailySequenceAlphaModel):
         model.model.eval()
         model.loss_history, model.model_info = saved["loss_history"], saved["model_info"]
         return model
-
-
-class QuarterlyFinancialEnsemble(AlphaModel):
-    prediction_replay_safe = True
-    prediction_cpu_parallel = True
-
-    @staticmethod
-    def prediction_components(config):
-        return tuple(f"fund_{variant}" for variant in VARIANTS)
-
-    @classmethod
-    def run_factor_workflow(cls, config, **options):
-        raise ValueError("Supply the seven DWZQ component configs together with the ensemble to factor-predict")
-
-    @staticmethod
-    def combine_predictions(components):
-        keys = ["trade_date", "ts_code"]
-        frame = pd.concat([
-            values.set_index(keys)["score"].rename(name) for name, values in components.items()
-        ], axis=1, join="inner")
-        frame = frame.loc[np.isfinite(frame.to_numpy()).all(axis=1)]
-        scaled = normalize_observed(frame.to_numpy(), mad5=True, fill_value=0)
-        return pd.Series(scaled.mean(axis=1), name="score", index=frame.index).reset_index()

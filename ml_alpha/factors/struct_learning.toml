@@ -1,10 +1,10 @@
-factor_id = "visibility_darnn_daily"
+factor_id = "struct_learning"
 tags = ["MSZQ", "rawbar", "visibility_graph", "darnn", "caan", "classification"]
 data_root = "data"
 
 [output]
 kind = "factor"
-id = "visibility_darnn_daily"
+id = "struct_learning"
 root = "data/factors"
 asset = "stock"
 frequency = "daily"
@@ -61,9 +61,9 @@ write_model_info = true
 write_window_summary = true
 
 [model]
-name = "visibility_darnn_daily"
+name = "struct_learning"
 class = "yq_ml_alpha.models.visibility_darnn_model.VisibilityDARNNAlphaModel"
-artifact_dir = "data/model_workspace/visibility_darnn_daily/artifacts"
+artifact_dir = "data/model_workspace/struct_learning/artifacts"
 
 [model.params]
 sequence_length = 20

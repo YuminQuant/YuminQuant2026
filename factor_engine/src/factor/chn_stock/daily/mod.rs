@@ -276,6 +276,7 @@ pub mod id_vovar90_rt;
 pub mod id_vovar95;
 pub mod id_vovar95_rt;
 pub mod income_tax_ebit_yoy_gauss_resid;
+pub mod industry_joint_momentum;
 pub mod industry_mom_spillover;
 pub mod intra_ds2_rtn_by_t;
 pub mod intra_ds2_rtn_by_v;

@@ -255,6 +255,7 @@ pub mod holding_ret_adj;
 pub mod holding_ret_adj_minus_2pct;
 pub mod holding_ret_enhanced;
 pub mod icc;
+pub mod icv;
 pub mod id_cvar90_rt_week;
 pub mod id_cvar90_week;
 pub mod id_cvar95_rt_week;

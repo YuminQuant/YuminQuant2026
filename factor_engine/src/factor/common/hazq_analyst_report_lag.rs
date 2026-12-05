@@ -69,7 +69,7 @@ impl Factor for AnalystReportLag {
             asset_class: AssetClass::Stock,
             frequency: Frequency::Daily,
             version: "0.1.0".into(),
-            tags: ["HAZQ", "analyst", "fundamental", "pit", "earnings_announcement", "monthly_update", "daily", "neutralize", "barra", "size", "sector"]
+            tags: ["HAZQ", "analyst", "fundamental", "pit", "earnings_announcement", "monthly_update", "daily", "neutralize", "barra", "size", "sector", "deprecated"]
                 .into_iter().map(str::to_owned).collect(),
             description: format!("HAZQ report publication timing. At each trading month-end use unique analyst reports in (anchor minus 90 calendar days, anchor], keyed by stock/date/organization/author/title across fiscal-year rows. For each report measure calendar days since the latest date on or before report_date among consolidated regular income PIT disclosures (f_ann_date with ann_date fallback), earnings express, and profit forecast publication dates. Use report_date, not the sometimes backfilled ingestion time. Raw is minus the square root of the {statistic} matched lag. No matched reports, missing SIZE or missing SW L1 remain null. Excludes BJ; neutralize on SW L1 and Barra SIZE at month-end, then hold the final cross-section daily."),
             dependencies,

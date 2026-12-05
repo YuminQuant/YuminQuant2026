@@ -18,6 +18,7 @@ pub mod earnings_reaction_gaussian;
 pub mod financial;
 pub mod financial_profit_trend;
 pub mod financial_similarity;
+pub mod business_similarity;
 pub mod fzzq_pafr;
 pub mod gaussian_financial;
 pub mod gaussian_financial_ext;

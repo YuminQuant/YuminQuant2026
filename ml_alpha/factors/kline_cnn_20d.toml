@@ -82,4 +82,4 @@ seed = 42
 device = "auto"
 patience = 10
 industry_path = "index_data/member_ci/ci_members.parquet"
-barra_root = "barra/stock/daily/cne6"
+barra_root = "barra/stock/daily/CNE6"

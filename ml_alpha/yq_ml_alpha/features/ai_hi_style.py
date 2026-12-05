@@ -4,7 +4,7 @@ from pathlib import Path
 
 from yq_ml_alpha.data.daily_tensor_sequence import shared_prediction_day
 from yq_ml_alpha.data.stores import read_keyed_daily
-from yq_ml_alpha.features.industry_membership import IndustryMembership
+from yq_ml_alpha.features.industry_membership import read_citic_membership as read_citic_membership
 from yq_ml_alpha.output import artifact_io
 from yq_ml_alpha.output.parquet_reader import transient_parquet_tables
 
@@ -38,9 +38,3 @@ class BarraStyleSource:
 
     def close(self):
         self.days.clear()
-
-
-def read_citic_membership(path):
-    columns = ["ts_code", "l1_code", "in_date", "out_date"]
-    frame = artifact_io.read_projected_frame(Path(path), columns, required=columns)
-    return IndustryMembership(frame, sorted(frame["l1_code"].dropna().unique()))

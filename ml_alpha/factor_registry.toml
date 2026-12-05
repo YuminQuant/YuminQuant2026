@@ -219,6 +219,16 @@ label = "future_vwap_return_10d"
 tags = ["e2e", "DFZQ", "rawbar", "agru", "ic_loss"]
 
 [[factors]]
+factor_id = "kline_cnn_20d"
+config = "factors/kline_cnn_20d.toml"
+status = "active"
+display_name = "K-line image CNN for 20-day return tercile"
+model_class = "yq_ml_alpha.models.kline_cnn_model.KlineCNN20d"
+output = "data/factors/stock/daily"
+label = "future_vwap_return_20d"
+tags = ["e2e", "GFZQ", "rawbar", "kline_image", "cnn", "classification", "neutralized"]
+
+[[factors]]
 factor_id = "market_difficulty_agru"
 config = "factors/market_difficulty_agru.toml"
 status = "active"

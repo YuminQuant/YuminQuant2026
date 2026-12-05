@@ -1,0 +1,85 @@
+factor_id = "kline_cnn_20d"
+tags = ["GFZQ", "rawbar", "kline_image", "cnn", "classification", "neutralized"]
+data_root = "data"
+
+[output]
+kind = "factor"
+id = "kline_cnn_20d"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
+
+[dates]
+train = [20110101, 20251231]
+predict = [20160101, 20260424]
+
+[sample]
+train_frequency = "5"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "yearly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_vwap_return_20d"
+lookahead_days = 21
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "none"
+feature_fill_value = 0.0
+
+[features]
+type = "rawbar"
+root = "data/chn_stock_data/daily/pv"
+columns = ["open", "high", "low", "close", "vwap", "volume"]
+
+[features.params]
+source_frequency = "daily"
+bar_size = 1
+warmup_sessions = 80
+macd_fast = 12
+macd_slow = 26
+macd_signal = 9
+
+[materialize]
+predict_batch_size = 20
+
+[diagnostics]
+enabled = true
+print_epoch = true
+write_loss_history = true
+write_model_info = true
+write_window_summary = true
+
+[model]
+name = "kline_cnn_20d"
+class = "yq_ml_alpha.models.kline_cnn_model.KlineCNN20d"
+artifact_dir = "data/model_workspace/kline_cnn_20d/artifacts"
+
+[model.params]
+sequence_length = 20
+input_size = 10
+channels = [64, 128, 256, 512]
+dropout = 0.5
+epochs = 100
+batch_size = 128
+lr = 0.00001
+weight_decay = 0.0
+seed = 42
+device = "auto"
+patience = 10
+industry_path = "index_data/member_ci/ci_members.parquet"
+barra_root = "barra/stock/daily/cne6"

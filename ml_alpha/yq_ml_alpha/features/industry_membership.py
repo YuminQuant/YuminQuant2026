@@ -1,8 +1,11 @@
 """Point-in-time industry membership shared by models and neutralization."""
 from bisect import bisect_right
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+from yq_ml_alpha.output import artifact_io
 
 
 class IndustryMembership:
@@ -38,3 +41,9 @@ class IndustryMembership:
                     result[i] = codes[j]
                     break
         return result
+
+
+def read_citic_membership(path):
+    columns = ["ts_code", "l1_code", "in_date", "out_date"]
+    frame = artifact_io.read_projected_frame(Path(path), columns, required=columns)
+    return IndustryMembership(frame, sorted(frame["l1_code"].dropna().unique()))

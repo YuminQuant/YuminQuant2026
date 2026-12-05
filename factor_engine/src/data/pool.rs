@@ -113,6 +113,7 @@ impl FinancialBatchContext {
                         &columns,
                         context.load_start_date,
                         context.end_date,
+                        financial_quarters.unwrap_or(0),
                     )?;
                     profile.source_rows += table.len;
                     profile.source_columns += table.columns.len();

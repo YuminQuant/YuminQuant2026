@@ -491,6 +491,37 @@ pub struct DividendReader<'a> {
 }
 
 impl<'a> DividendReader<'a> {
+    /// Positive implemented cash payouts (ten thousand yuan) in the ex-date window,
+    /// grouped by report period. Repeated records for the same payout count once.
+    pub(crate) fn implemented_cash_by_report(
+        &self,
+        ts_code: &str,
+        start_date: i32,
+        trade_date: i32,
+    ) -> impl Iterator<Item = (i32, i32, f64)> {
+        let mut payouts = BTreeMap::new();
+        for record in self.index.by_ts_code.get(ts_code).into_iter().flatten() {
+            let record = &self.index.records[*record];
+            let Some(end) = record.end_date.filter(|end| *end <= trade_date) else {
+                continue;
+            };
+            if record.ann_date > trade_date
+                || record.ex_date < start_date
+                || record.ex_date > trade_date
+                || !record.cash_amount.is_finite()
+                || record.cash_amount <= 0.0
+            {
+                continue;
+            }
+            let payout = (record.ann_date, record.cash_amount);
+            let latest = payouts.entry((end, record.ex_date)).or_insert(payout);
+            if payout.0 >= latest.0 {
+                *latest = payout;
+            }
+        }
+        payouts.into_iter().map(|((end, ex), (_, cash))| (end, ex, cash))
+    }
+
     /// Fiscal-year sums in one pass, preserving the per-stock summation order.
     pub fn implemented_annual_sums_by_stock(
         &self,

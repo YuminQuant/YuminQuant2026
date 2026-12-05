@@ -167,6 +167,13 @@ impl DataCatalog {
                 .join("stock")
                 .join("consensus")
                 .join(format!("{}.parquet", trade_date)),
+            DatasetId::StockDailySt => self
+                .data_root
+                .join("chn_stock_data")
+                .join("daily")
+                .join("st_list")
+                .join(year.to_string())
+                .join(format!("{}.parquet", trade_date)),
             DatasetId::FutureDaily => self
                 .data_root
                 .join("future_data")

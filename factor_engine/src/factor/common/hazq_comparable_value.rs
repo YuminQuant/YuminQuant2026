@@ -462,7 +462,7 @@ impl ComparableRequestPlan {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum LifecycleStage {
+pub(crate) enum LifecycleStage {
     Introduction,
     Growth,
     Mature,
@@ -471,7 +471,7 @@ enum LifecycleStage {
 }
 
 impl LifecycleStage {
-    fn idx(self) -> usize {
+    pub(crate) fn idx(self) -> usize {
         match self {
             Self::Introduction => 0,
             Self::Growth => 1,
@@ -1700,7 +1700,7 @@ fn dividend_sums_by_date<'a>(
         .collect()
 }
 
-fn lifecycle_stage(cfo: Option<f64>, cfi: Option<f64>, cff: Option<f64>) -> Option<LifecycleStage> {
+pub(crate) fn lifecycle_stage(cfo: Option<f64>, cfi: Option<f64>, cff: Option<f64>) -> Option<LifecycleStage> {
     let cfo_positive = clean(cfo)? >= 0.0;
     let cfi_positive = clean(cfi)? >= 0.0;
     let cff_positive = clean(cff)? >= 0.0;

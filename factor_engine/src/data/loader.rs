@@ -605,6 +605,7 @@ impl MarketDataLoader {
         requested_columns: &[String],
         start_date: i32,
         end_date: i32,
+        financial_quarters: usize,
     ) -> Result<Table> {
         let columns = with_required_columns(
             requested_columns,
@@ -621,7 +622,7 @@ impl MarketDataLoader {
         );
         let files = self.catalog.daily_year_files(
             DatasetId::StockDividend,
-            prior_year_start(start_date),
+            (start_date / 10_000 - (financial_quarters.div_ceil(4) as i32).max(1)) * 10_000 + 101,
             end_date,
         );
         let mut table = Table::empty();

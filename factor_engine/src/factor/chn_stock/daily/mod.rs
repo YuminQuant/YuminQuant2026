@@ -441,6 +441,7 @@ pub mod t_compr_income_mv_gauss_resid;
 pub mod t_fct_25;
 pub mod tail_chasing;
 pub mod taylorret_spillover;
+pub mod td_m;
 pub mod te_r2v;
 pub mod te_v2r;
 pub mod team_coin_reversal;

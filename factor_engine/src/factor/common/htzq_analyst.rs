@@ -118,7 +118,6 @@ impl Factor for HtzqAnalyst {
             dependencies.push(DataRequest::new(DatasetId::StockConsensus, &FORECASTS));
         }
         let mut tags = vec![
-            "deprecated",
             "HTZQ",
             "analyst",
             "daily",

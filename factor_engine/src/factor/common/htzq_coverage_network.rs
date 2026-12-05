@@ -66,16 +66,6 @@ impl Output {
         }
     }
 
-    fn is_deprecated(self) -> bool {
-        matches!(
-            self.0,
-            Kind::IndirectReturn
-                | Kind::MultilayerReturn
-                | Kind::DirectReversal
-                | Kind::IndirectReversal
-                | Kind::RawReversal
-        )
-    }
 }
 
 pub const OUTPUTS: [Output; 9] = [
@@ -125,10 +115,7 @@ impl Factor for CoverageNetwork {
             Kind::IndirectReversal => "CF2_REV=Z(CF2_RET)-Z(own return); uses unadjusted indirect return",
             Kind::MultilayerReversal => "CF_REV=[Z(CF1_RET)-Z(own return)]+[Z(CF2_RET)-Z(own return)]",
         };
-        let mut tags: Vec<String> = ["HTZQ", "analyst", "price_volume", "cs_network", "daily", "quarterly_network", "neutralize", "size", "sector"].into_iter().map(str::to_string).collect();
-        if output.is_deprecated() {
-            tags.push("deprecated".into());
-        }
+        let tags = ["HTZQ", "analyst", "price_volume", "cs_network", "daily", "quarterly_network", "neutralize", "size", "sector"].into_iter().map(str::to_string).collect();
         FactorSpec {
             id: output.id(), aliases: vec![output.id().to_ascii_uppercase()], name: output.id(),
             asset_class: AssetClass::Stock, frequency: Frequency::Daily, version: "0.1.0".into(),

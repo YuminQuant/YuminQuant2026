@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from contextlib import ExitStack, contextmanager
+from dataclasses import asdict
 from itertools import groupby
 from pathlib import Path
 
@@ -111,9 +112,11 @@ BRANCH_WIDTHS = (
     len(COORDINATES),
     len(COORDINATES),
 )
+DAY_FEATURES = (*MINUTE_FEATURES, *("daily_" + name for name in DAILY_FEATURES))
+DERIVED_ROOT = "derived/stock/gfzq_intraday_daily/v2"
+LEGACY_ROOT = "derived/stock/gfzq_intraday_daily/v1"
 FEATURES = (
-    *MINUTE_FEATURES,
-    *("daily_" + name for name in DAILY_FEATURES),
+    *DAY_FEATURES,
     *("day_chart_" + name for name in COORDINATES),
     *("week_chart_" + name for name in COORDINATES),
 )
@@ -125,36 +128,6 @@ def _divide(value, base):
         base,
         out=np.full(np.broadcast_shapes(np.shape(value), np.shape(base)), np.nan),
         where=base > 0,
-    )
-
-
-def daily_features(bars):
-    """Compute the 21 features at the last session of a 21-session window."""
-    close = bars[:, :, 3]
-    current = bars[:, -1]
-    log_volume = np.log1p(current[:, 5])
-    prices = _divide(current[:, :5], close[:, :-1].mean(axis=1, keepdims=True))
-    returns = close[:, 1:] / close[:, :-1] - 1
-    horizons = [close[:, -1] / close[:, -1 - lag] - 1 for lag in (1, 5, 10, 20)]
-    vols = [returns[:, -lag:].std(axis=1) for lag in (5, 10, 20)]
-    opening, high, low, closing = current[:, :4].T
-    activities = [
-        _divide(current[:, col], bars[:, -lag - 1 : -1, col].mean(axis=1))
-        for col in (5, 6)
-        for lag in (5, 20)
-    ]
-    return np.column_stack(
-        (
-            prices,
-            log_volume,
-            *horizons,
-            *vols,
-            opening / close[:, -2] - 1,
-            closing / opening - 1,
-            high / low - 1,
-            _divide(closing - low, high - low),
-            *activities,
-        )
     )
 
 
@@ -190,16 +163,24 @@ class _MarketHistory(DailyTensorSequence):
         )
 
 
-class _IntradayHistory(DailyTensorSequence):
+class _DerivedHistory(DailyTensorSequence):
     def _load_day(self, date):
-        frame = read_keyed_daily(self.root, date, MINUTE_FEATURES).set_index("ts_code")
-        values = frame[list(MINUTE_FEATURES)].to_numpy(
+        frame = read_keyed_daily(
+            self.root, date, (*DAY_FEATURES, "has_intraday", "has_daily")
+        ).set_index("ts_code")
+        minute = frame.loc[frame.has_intraday, list(MINUTE_FEATURES)]
+        values = minute.to_numpy(
             dtype=np.float64, na_value=np.nan
         )
+        # Fit minute statistics before restricting to stocks present in both branches.
+        normalized = zscore_observed(values, mad5=True)
+        eligible = frame.loc[minute.index, "has_daily"].to_numpy(dtype=bool)
+        stocks = minute.index[eligible]
+        daily = frame.loc[stocks, list(DAY_FEATURES[len(MINUTE_FEATURES):])]
         return pd.DataFrame(
-            zscore_observed(values, mad5=True),
-            index=frame.index,
-            columns=MINUTE_FEATURES,
+            np.column_stack((normalized[eligible], daily.to_numpy(dtype=np.float32))),
+            index=stocks,
+            columns=DAY_FEATURES,
         )
 
 
@@ -220,6 +201,7 @@ class MultimodalMarketProvider(FeatureProvider):
     filter_history_st = False
 
     def __init__(self, config):
+        self.feature_config = config.features
         self.root = Path(config.features.root)
         params = config.features.params
         self.day_sessions = CHART_DAYS + int(params["daily_chart_warmup"])
@@ -238,12 +220,9 @@ class MultimodalMarketProvider(FeatureProvider):
             )
         self.lookback_sessions = self.day_sessions
         self.market = _MarketHistory(self.root, MARKET, (len(MARKET),), CHART_DAYS)
-        minute_root = config.data_root / params["intraday_root"]
-        self.minute = _IntradayHistory(
-            minute_root, MINUTE_FEATURES, (len(MINUTE_FEATURES),), CHART_DAYS
-        )
-        self.daily = DailyTensorSequence(
-            self.root, DAILY_FEATURES, (len(DAILY_FEATURES),), CHART_DAYS
+        self.derived = _DerivedHistory(
+            config.data_root / params["derived_features_root"],
+            DAY_FEATURES, (len(DAY_FEATURES),), CHART_DAYS,
         )
         self.week = DailyTensorSequence(
             self.root, MARKET, (len(MARKET),), self.week_sessions
@@ -255,7 +234,7 @@ class MultimodalMarketProvider(FeatureProvider):
         self.feature_columns = _feature_columns(list(FEATURES), CHART_DAYS)
 
     def set_calendar_dates(self, dates):
-        for series in (self.market, self.minute, self.daily):
+        for series in (self.market, self.derived):
             series.set_calendar_dates(dates)
         self.weeks = completed_trading_weeks(dates)
         self.week_ends = list(self.weeks)
@@ -284,26 +263,10 @@ class MultimodalMarketProvider(FeatureProvider):
         plans = [plan for date in dates if (plan := self._plan(date)) is not None]
         with ExitStack() as stack:
             daily = sorted({day for plan in plans for day in plan[0]})
-            intraday = sorted({day for plan in plans for day in plan[1]})
+            features = sorted({day for plan in plans for day in plan[1]})
             stack.enter_context(self.market.prefetch_sources(daily))
-            stack.enter_context(self.minute.prefetch_sources(intraday))
+            stack.enter_context(self.derived.prefetch_sources(features))
             yield
-
-    def _normalized_day(self, date):
-        if date in self.daily.cache:
-            return self.daily.day(date)
-        end = self.market.positions[date] + 1
-        sources = self.market.dates[end - 21 : end]
-        symbols = self.market.day(date).index
-        bars = self.market.align_days(sources, symbols)
-        all_valid = np.isfinite(bars[:, :, [0, 1, 2, 3, 5, 6]]).all(axis=(1, 2))
-        values = daily_features(bars[all_valid])
-        frame = pd.DataFrame(
-            zscore_observed(values, mad5=True),
-            index=symbols[all_valid],
-            columns=DAILY_FEATURES,
-        )
-        return self.daily._remember(date, frame)
 
     def _week_bar(self, date):
         if date in self.week.cache:
@@ -378,14 +341,11 @@ class MultimodalMarketProvider(FeatureProvider):
         days, features, weeks = plan
         for _ in self.market._days(days):
             pass
-        for _ in self.minute._days(features):
-            pass
         stocks = self._listed(self.market.day(trade_date).index, trade_date)
         if exclude_bj:
             stocks = stocks[~stocks.str.endswith(".BJ")]
-        for day in features:
-            stocks = stocks.intersection(self.minute.day(day).index, sort=False)
-            stocks = stocks.intersection(self._normalized_day(day).index, sort=False)
+        for _, frame in self.derived._days(features):
+            stocks = stocks.intersection(frame.index, sort=False)
         weekly_names, weekly_coords = self._weekly_chart(weeks)
         stocks = stocks.intersection(weekly_names, sort=False)
         chart_days = days[-self.day_sessions :]
@@ -397,8 +357,7 @@ class MultimodalMarketProvider(FeatureProvider):
             return self.empty_tensor_window(trade_date)
         values = np.concatenate(
             (
-                self.minute.align_days(features, stocks),
-                self.daily.align_days(features, stocks),
+                self.derived.align_days(features, stocks),
                 day_coords,
                 weekly_coords[weekly_names.get_indexer(stocks)],
             ),
@@ -406,6 +365,14 @@ class MultimodalMarketProvider(FeatureProvider):
         )
         frame = pd.DataFrame({"trade_date": trade_date, "ts_code": stocks})
         return BarTensorWindow(frame, {"bar": values}, {"bar": self.feature_columns})
+
+    def feature_config_identity(self):
+        identity = asdict(self.feature_config)
+        params = identity["params"]
+        root = params.pop("derived_features_root")
+        # The default layout migration preserves feature semantics and checkpoint compatibility.
+        params["intraday_root"] = LEGACY_ROOT if str(root) == DERIVED_ROOT else root
+        return identity
 
     def dataset_identity(self):
         return {
@@ -415,6 +382,6 @@ class MultimodalMarketProvider(FeatureProvider):
         }
 
     def close(self):
-        for sequence in (self.market, self.minute, self.daily, self.week):
+        for sequence in (self.market, self.derived, self.week):
             sequence.close()
         self.week_charts.clear()

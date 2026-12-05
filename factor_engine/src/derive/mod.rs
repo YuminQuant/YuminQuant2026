@@ -11,6 +11,7 @@ pub mod future_main_oi;
 pub mod future_main_pool;
 pub mod gsm_alpha;
 pub mod gfzq_intraday;
+mod gfzq_daily_features;
 pub mod logsig;
 pub mod logsig_price;
 pub mod logsigrnn;

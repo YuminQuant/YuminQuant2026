@@ -47,7 +47,7 @@ root = "data/chn_stock_data/daily/pv"
 columns = ["open", "high", "low", "close", "vol", "amount"]
 
 [features.params]
-intraday_root = "derived/stock/gfzq_intraday_daily/v1"
+derived_features_root = "derived/stock/gfzq_intraday_daily/v2"
 daily_chart_warmup = 80
 weekly_chart_warmup = 60
 macd_fast = 12

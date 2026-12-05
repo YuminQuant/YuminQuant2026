@@ -69,6 +69,7 @@ use crate::data::parquet_io::read_parquet;
 use crate::data::read_ahead::{read_filtered_inputs, visit_filtered_inputs, write_files};
 use crate::data::{ColumnData, DataCatalog, Table};
 use crate::derive::bar::minute_index;
+use crate::derive::gfzq_daily_features as daily;
 use crate::derive::storage::write_derived_parquet;
 use crate::error::{err, Result};
 use crate::progress::ProgressBar;
@@ -76,7 +77,8 @@ use crate::progress::ProgressBar;
 const MINUTES: usize = 240;
 const HALF: usize = MINUTES / 2;
 const SEGMENT: usize = MINUTES / 4;
-pub const ROOT: &str = "derived/stock/gfzq_intraday_daily/v1";
+const LEGACY_ROOT: &str = "derived/stock/gfzq_intraday_daily/v1";
+pub const ROOT: &str = "derived/stock/gfzq_intraday_daily/v2";
 
 #[derive(Clone, Copy)]
 struct Minute {
@@ -395,15 +397,70 @@ fn derive_day(path: &Path) -> Result<StockRows> {
     Ok(rows)
 }
 
-fn output_path(root: &Path, date: i32) -> PathBuf {
+pub(super) fn output_path(root: &Path, date: i32) -> PathBuf {
     root.join((date / 10000).to_string())
         .join(format!("{date}.parquet"))
 }
 
-fn write_day(path: &Path, date: i32, rows: StockRows, overwrite: bool) -> Result<usize> {
+fn read_minute_features(path: &Path, date: i32) -> Result<StockRows> {
+    let columns = ["trade_date", "ts_code"]
+        .into_iter()
+        .chain(MINUTE_FEATURES)
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let table = read_parquet(path, Some(&columns))?;
+    let codes = table.required_utf8("ts_code")?;
+    if table
+        .required_i32_date_cast("trade_date")?
+        .iter()
+        .any(|day| *day != Some(date))
+        || codes.iter().any(Option::is_none)
+        || codes.windows(2).any(|pair| pair[0] >= pair[1])
+    {
+        return Err(err(format!(
+            "invalid legacy GFZQ stock keys: {}",
+            path.display()
+        )));
+    }
+    let fields = MINUTE_FEATURES
+        .iter()
+        .map(|&name| match table.columns.get(name) {
+            Some(ColumnData::F32(values)) => Ok(values),
+            _ => Err(err(format!(
+                "invalid legacy GFZQ column {name}: {}",
+                path.display()
+            ))),
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(codes
+        .iter()
+        .enumerate()
+        .map(|(i, code)| {
+            (
+                code.as_ref().unwrap().clone(),
+                std::array::from_fn(|j| fields[j][i]),
+            )
+        })
+        .collect())
+}
+
+fn write_day(
+    path: &Path,
+    date: i32,
+    minute_rows: StockRows,
+    daily_rows: Vec<(String, daily::Features)>,
+    overwrite: bool,
+) -> Result<usize> {
     let _lock = artifact_io::lock(path)?;
     if !overwrite && path.storage_exists() {
         return Ok(0);
+    }
+    let mut rows = BTreeMap::new();
+    for (code, row) in minute_rows {
+        rows.entry(code).or_insert((None, None)).0 = Some(row);
+    }
+    for (code, row) in daily_rows {
+        rows.entry(code).or_insert((None, None)).1 = Some(row);
     }
     let count = rows.len();
     let mut columns = BTreeMap::from([
@@ -413,63 +470,149 @@ fn write_day(path: &Path, date: i32, rows: StockRows, overwrite: bool) -> Result
         ),
         (
             "ts_code".to_owned(),
-            ColumnData::Utf8(rows.iter().map(|(code, _)| Some(code.clone())).collect()),
+            ColumnData::Utf8(rows.keys().cloned().map(Some).collect()),
+        ),
+        (
+            "has_intraday".to_owned(),
+            ColumnData::Bool(rows.values().map(|row| Some(row.0.is_some())).collect()),
+        ),
+        (
+            "has_daily".to_owned(),
+            ColumnData::Bool(rows.values().map(|row| Some(row.1.is_some())).collect()),
         ),
     ]);
     for (i, name) in MINUTE_FEATURES.iter().enumerate() {
         columns.insert(
             name.to_string(),
-            ColumnData::F32(rows.iter().map(|(_, row)| row[i]).collect()),
+            ColumnData::F32(
+                rows.values()
+                    .map(|(row, _)| row.as_ref().and_then(|row| row[i]))
+                    .collect(),
+            ),
+        );
+    }
+    for (i, name) in daily::NAMES.iter().enumerate() {
+        columns.insert(
+            name.to_string(),
+            ColumnData::F32(
+                rows.values()
+                    .map(|(_, row)| row.as_ref().map(|row| row[i]))
+                    .collect(),
+            ),
         );
     }
     write_derived_parquet(path, &Table::new(columns)?)?;
     Ok(count)
 }
 
+enum MinuteSource {
+    Legacy(PathBuf),
+    Raw(PathBuf),
+}
+
+impl MinuteSource {
+    fn read(&self, date: i32) -> Result<StockRows> {
+        match self {
+            Self::Legacy(path) => read_minute_features(path, date),
+            Self::Raw(path) => derive_day(path),
+        }
+    }
+}
+
 pub fn derive(config: &EngineConfig, request: &Request) -> Result<()> {
     if request.start_date > request.end_date || request.date_batch_size == 0 {
-        return Err(err(
-            "invalid multimodal minute date interval or date-batch-size",
-        ));
+        return Err(err("invalid multimodal date interval or date-batch-size"));
     }
     let root = &config.data_root;
     let output = root.join(ROOT);
+    let legacy = root.join(LEGACY_ROOT);
+    let daily_root = root.join("chn_stock_data/daily");
     let calendar = TradingCalendar::load(root, &config.stock_calendar_exchange)?;
     let dates = calendar.open_dates_between(request.start_date, request.end_date);
+    let Some(first) = dates.first().copied() else {
+        return Ok(());
+    };
+    let warmup =
+        calendar.open_dates_between(calendar.warmup_start(first, daily::LOOKBACK - 1), first);
+    if warmup.len() < daily::LOOKBACK {
+        return Err(err(
+            "GFZQ daily features require 20 trading days before the first target",
+        ));
+    }
+    let history = calendar.open_dates_between(warmup[0], *dates.last().unwrap());
     let catalog = DataCatalog::new(root.clone());
     let progress = ProgressBar::new("derive-gfzq-intraday-daily", dates.len(), true);
+    let mut plans = BTreeMap::new();
+    let mut required = vec![false; history.len()];
     for batch in dates.chunks(request.date_batch_size) {
         let planned = read_filtered_inputs(root, batch, |&date| {
             let destination = output_path(&output, date);
             if !request.overwrite && destination.storage_exists() {
                 return Ok(None);
             }
-            let input = catalog
-                .minute_file(DatasetId::StockMinute1m, date)
-                .ok_or_else(|| err(format!("missing one-minute bars for {date}")))?;
+            let cached = output_path(&legacy, date);
+            let input = if !request.overwrite && cached.storage_exists() {
+                MinuteSource::Legacy(cached)
+            } else {
+                MinuteSource::Raw(
+                    catalog
+                        .minute_file(DatasetId::StockMinute1m, date)
+                        .ok_or_else(|| err(format!("missing one-minute bars for {date}")))?,
+                )
+            };
             Ok(Some((date, input, destination)))
         })?;
-        let mut inputs = Vec::new();
-        for item in planned {
-            if let Some(input) = item {
-                inputs.push(input);
-            } else {
-                progress.tick("skipped existing".to_owned());
-            }
+        for (date, input, destination) in planned.into_iter().flatten() {
+            let index = history.binary_search(&date).unwrap();
+            required[index + 1 - daily::LOOKBACK..=index].fill(true);
+            plans.insert(date, (input, destination));
         }
+    }
+    for _ in 0..dates.len() - plans.len() {
+        progress.tick("skipped existing".to_owned());
+    }
+    let history = history
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| required[*i])
+        .collect::<Vec<_>>();
+    let mut rolling = daily::RollingDaily::default();
+    for batch in history.chunks(request.date_batch_size) {
+        let mut inputs = Vec::new();
+        visit_filtered_inputs(
+            root,
+            batch,
+            |&(position, date)| Ok((position, date, daily::read_bars(&daily_root, date)?)),
+            |(position, date, bars)| {
+                let plan = plans.remove(&date);
+                let daily_rows = rolling.push(position, bars, plan.is_some());
+                if let Some((input, destination)) = plan {
+                    inputs.push((date, input, destination, daily_rows));
+                }
+                Ok(())
+            },
+        )?;
         let mut writes = Vec::new();
         visit_filtered_inputs(
             root,
             &inputs,
-            |(date, input, destination)| Ok((*date, destination.clone(), derive_day(input)?)),
+            |(date, input, _, _)| input.read(*date),
             |result| {
                 writes.push(result);
                 Ok(())
             },
         )?;
-        for (date, count) in write_files(root, writes, |(date, path, rows)| {
-            Ok((date, write_day(&path, date, rows, request.overwrite)?))
-        })? {
+        let writes = inputs.into_iter().zip(writes).collect();
+        for (date, count) in write_files(
+            root,
+            writes,
+            |((date, _, path, daily_rows), minute_rows)| {
+                Ok((
+                    date,
+                    write_day(&path, date, minute_rows, daily_rows, request.overwrite)?,
+                ))
+            },
+        )? {
             progress.tick(format!("date={date} rows={count}"));
         }
     }

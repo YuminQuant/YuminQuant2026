@@ -89,6 +89,17 @@ impl DataCatalog {
                     .join("chn_stock_data")
                     .join("cashflow")
                     .join(format!("{}.parquet", year)),
+                DatasetId::StockEarningsExpress | DatasetId::StockEarningsForecast => {
+                    let folder = if dataset == DatasetId::StockEarningsExpress {
+                        "express"
+                    } else {
+                        "forecast"
+                    };
+                    self.data_root
+                        .join("chn_stock_data")
+                        .join(folder)
+                        .join(format!("{year}.parquet"))
+                }
                 DatasetId::StockDividend => self
                     .data_root
                     .join("chn_stock_data")

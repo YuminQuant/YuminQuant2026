@@ -600,6 +600,35 @@ impl MarketDataLoader {
         cache.load_year_sources(dataset, files, &columns)
     }
 
+    pub(crate) fn load_earnings_disclosures(
+        &self,
+        dataset: DatasetId,
+        requested_columns: &[String],
+        start_date: i32,
+        end_date: i32,
+    ) -> Result<Table> {
+        let columns = with_required_columns(requested_columns, &["ts_code", "ann_date"]);
+        // Announcements shortly before the report window can still be its latest event.
+        let start_date = prior_year_start(start_date);
+        let files = self.catalog.daily_year_files(dataset, start_date, end_date);
+        let mut table = Table::empty();
+        if let Some(root) = files.first() {
+            crate::data::read_ahead::visit_filtered_inputs(
+                root,
+                &files,
+                |file| {
+                    read_parquet(file, Some(&columns))?
+                        .filter_i32_range("ann_date", start_date, end_date)
+                },
+                |yearly| table.append(&yearly),
+            )?;
+        }
+        if table.columns.is_empty() {
+            return empty_disclosure_table(&columns);
+        }
+        Ok(table)
+    }
+
     pub fn load_stock_dividend(
         &self,
         requested_columns: &[String],

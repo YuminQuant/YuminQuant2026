@@ -1547,6 +1547,21 @@ pub struct FinancialPitReader<'a> {
 }
 
 impl<'a> FinancialPitReader<'a> {
+    pub(crate) fn last_disclosure_on_or_before(&self, ts_code: &str, date: i32) -> Option<i32> {
+        let cutoff = date.min(self.index.max_disclosure_date.unwrap_or(i32::MAX));
+        self.index
+            .leaves()
+            .filter_map(|part| {
+                let types = part.events_by_stock_type.get(ts_code)?;
+                self.preference.order.iter().filter_map(|kind| {
+                    let dates = types.get(kind)?;
+                    let idx = dates.partition_point(|&d| d <= cutoff).checked_sub(1)?;
+                    dates.get(idx).copied()
+                }).max()
+            })
+            .max()
+    }
+
     /// Distinct disclosure events, including visible revisions, not just the latest version.
     pub fn disclosure_dates_between(
         &self,
@@ -1890,6 +1905,19 @@ fn ymd(date: i32) -> (i32, u32, u32) {
         date / 10_000,
         ((date / 100) % 100) as u32,
         (date % 100) as u32,
+    )
+}
+
+pub(crate) fn calendar_day_number(date: i32) -> Option<i32> {
+    let (year, month, day) = ymd(date);
+    if year <= 0 || day == 0 || day > days_in_month(year, month) {
+        return None;
+    }
+    let complete_years = year - 1;
+    let complete_months: u32 = (1..month).map(|m| days_in_month(year, m)).sum();
+    Some(
+        365 * complete_years + complete_years / 4 - complete_years / 100
+            + complete_years / 400 + (complete_months + day) as i32,
     )
 }
 

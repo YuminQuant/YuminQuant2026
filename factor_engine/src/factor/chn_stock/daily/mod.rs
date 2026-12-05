@@ -6,6 +6,8 @@ pub mod acf;
 pub mod act_positive_10;
 pub mod advance_inventory_days_ts_resid;
 pub mod amihud_1min_5d;
+pub mod analyst_report_lag_mean;
+pub mod analyst_report_lag_min;
 pub mod anncov;
 pub mod aog_rank_demax_20d;
 pub mod apb_5d;

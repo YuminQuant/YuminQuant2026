@@ -69,6 +69,8 @@ pub enum DatasetId {
     StockIncome,
     StockBalanceSheet,
     StockCashFlow,
+    StockEarningsExpress,
+    StockEarningsForecast,
     StockDividend,
     StockMainBusiness,
     StockAnalystReport,
@@ -99,6 +101,8 @@ impl DatasetId {
             | Self::StockIncome
             | Self::StockBalanceSheet
             | Self::StockCashFlow
+            | Self::StockEarningsExpress
+            | Self::StockEarningsForecast
             | Self::StockDividend
             | Self::StockMainBusiness
             | Self::StockAnalystReport
@@ -128,6 +132,8 @@ impl DatasetId {
             | Self::StockIncome
             | Self::StockBalanceSheet
             | Self::StockCashFlow
+            | Self::StockEarningsExpress
+            | Self::StockEarningsForecast
             | Self::StockDividend
             | Self::StockMainBusiness
             | Self::StockAnalystReport
@@ -158,6 +164,8 @@ impl DatasetId {
             Self::StockIncome => "stock.income",
             Self::StockBalanceSheet => "stock.balancesheet",
             Self::StockCashFlow => "stock.cashflow",
+            Self::StockEarningsExpress => "stock.earnings_express",
+            Self::StockEarningsForecast => "stock.earnings_forecast",
             Self::StockDividend => "stock.dividend",
             Self::StockMainBusiness => "stock.main_business",
             Self::StockAnalystReport => "stock.analyst_report",

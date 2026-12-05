@@ -28,6 +28,7 @@ pub mod gfzq_apl_beta;
 pub mod gfzq_behavioral;
 pub mod gfzq_hf_resid_std;
 pub mod gfzq_jump_vol_5min;
+pub mod hazq_analyst_report_lag;
 pub mod hazq_comparable_value;
 pub mod hazq_equity_composition;
 pub mod hazq_return_volatility;

@@ -536,6 +536,19 @@ impl DataPool {
                 pool.daily.insert(dataset, Arc::new(table));
                 continue;
             }
+            if matches!(
+                dataset,
+                DatasetId::StockEarningsExpress | DatasetId::StockEarningsForecast
+            ) {
+                let table = loader.load_earnings_disclosures(
+                    dataset,
+                    &columns,
+                    context.load_start_date,
+                    context.end_date,
+                )?;
+                pool.daily.insert(dataset, Arc::new(table));
+                continue;
+            }
             if dataset == DatasetId::FundBasic {
                 let table = loader.load_fund_basic(&columns)?;
                 pool.daily.insert(dataset, Arc::new(table));

@@ -644,6 +644,7 @@ fn materialize_label_intraday_raw_table(
             bar_size: None,
             columns,
             financial_quarters: None,
+            annual_financial_only: false,
             date_policy: Default::default(),
             panel_only: false,
         }];
@@ -848,6 +849,7 @@ where
             request.bar_size,
             request.date_policy.clone(),
             request.panel_only,
+            request.annual_financial_only,
         );
         grouped
             .entry(key)
@@ -857,12 +859,13 @@ where
     let mut merged = grouped
         .into_iter()
         .map(
-            |((dataset, entity_id, bar_size, date_policy, panel_only), columns)| DataRequest {
+            |((dataset, entity_id, bar_size, date_policy, panel_only, annual_financial_only), columns)| DataRequest {
                 dataset,
                 entity_id,
                 bar_size,
                 columns: columns.into_iter().collect(),
                 financial_quarters: None,
+                annual_financial_only,
                 date_policy,
                 panel_only,
             },
@@ -875,6 +878,7 @@ where
             .then_with(|| left.bar_size.cmp(&right.bar_size))
             .then_with(|| left.date_policy.cmp(&right.date_policy))
             .then_with(|| left.panel_only.cmp(&right.panel_only))
+            .then_with(|| left.annual_financial_only.cmp(&right.annual_financial_only))
     });
     merged
 }

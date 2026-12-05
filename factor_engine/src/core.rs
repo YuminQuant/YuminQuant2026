@@ -225,6 +225,8 @@ pub struct DataRequest {
     pub bar_size: Option<usize>,
     pub columns: Vec<String>,
     pub financial_quarters: Option<usize>,
+    /// Only consolidated year-end records, retaining every PIT version.
+    pub annual_financial_only: bool,
     pub date_policy: DateLoadPolicy,
     /// Only the aligned daily panel is consumed; retain a row table if any other request needs it.
     pub panel_only: bool,
@@ -238,6 +240,7 @@ impl DataRequest {
             bar_size: None,
             columns: columns.iter().map(|value| value.to_string()).collect(),
             financial_quarters: None,
+            annual_financial_only: false,
             date_policy: DateLoadPolicy::ContextLoadDates,
             panel_only: false,
         }
@@ -250,6 +253,7 @@ impl DataRequest {
             bar_size: Some(bar_size),
             columns: columns.iter().map(|value| value.to_string()).collect(),
             financial_quarters: None,
+            annual_financial_only: false,
             date_policy: DateLoadPolicy::ContextLoadDates,
             panel_only: false,
         }
@@ -262,6 +266,7 @@ impl DataRequest {
             bar_size: None,
             columns: columns.iter().map(|value| value.to_string()).collect(),
             financial_quarters: None,
+            annual_financial_only: false,
             date_policy: DateLoadPolicy::ContextLoadDates,
             panel_only: false,
         }
@@ -282,6 +287,7 @@ impl DataRequest {
             bar_size: None,
             columns: columns.iter().map(|value| value.to_string()).collect(),
             financial_quarters: Some(quarters),
+            annual_financial_only: false,
             date_policy: DateLoadPolicy::ContextLoadDates,
             panel_only: false,
         }
@@ -289,6 +295,11 @@ impl DataRequest {
 
     fn with_date_policy(mut self, date_policy: DateLoadPolicy) -> Self {
         self.date_policy = date_policy;
+        self
+    }
+
+    pub fn with_annual_financial_only(mut self) -> Self {
+        self.annual_financial_only = true;
         self
     }
 

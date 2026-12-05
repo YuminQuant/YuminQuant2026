@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use crate::core::{AssetClass, DatasetId};
 use crate::data::catalog::DataCatalog;
-use crate::data::parquet_io::{read_parquet, read_projected_symbols};
+use crate::data::parquet_io::{read_annual_financial_parquet, read_parquet, read_projected_symbols};
 use crate::data::table::{ColumnData, Table};
 use crate::error::{err, Result};
 use crate::factor::common::FinancialPitIndex;
@@ -113,8 +113,9 @@ impl DisclosureTableCache {
         dataset: DatasetId,
         file: PathBuf,
         columns: &[String],
+        annual_only: bool,
     ) -> Result<DisclosureCacheKey> {
-        let key = DisclosureCacheKey { dataset, file };
+        let key = DisclosureCacheKey { dataset, file, annual_only };
         let requested = columns.iter().cloned().collect::<BTreeSet<_>>();
         let metadata = crate::artifact_io::metadata(&key.file)?;
         let file_stamp = (metadata.len(), metadata.modified()?);
@@ -133,7 +134,7 @@ impl DisclosureTableCache {
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_else(|| columns.to_vec());
-            let table = read_parquet(&key.file, Some(&merged_columns))?;
+            let table = key.read(&merged_columns)?;
             self.yearly_tables.insert(
                 key.clone(),
                 DisclosureCacheEntry {
@@ -154,7 +155,7 @@ impl DisclosureTableCache {
         file: PathBuf,
         columns: &[String],
     ) -> Result<Table> {
-        let key = self.ensure_year_loaded(dataset, file, columns)?;
+        let key = self.ensure_year_loaded(dataset, file, columns, false)?;
         let entry = self
             .yearly_tables
             .get(&key)
@@ -167,8 +168,9 @@ impl DisclosureTableCache {
         dataset: DatasetId,
         file: PathBuf,
         columns: &[String],
+        annual_only: bool,
     ) -> Result<Arc<Table>> {
-        let key = self.ensure_year_loaded(dataset, file, columns)?;
+        let key = self.ensure_year_loaded(dataset, file, columns, annual_only)?;
         self.yearly_tables
             .get(&key)
             .map(|entry| Arc::clone(&entry.table))
@@ -181,12 +183,23 @@ impl DisclosureTableCache {
         files: Vec<PathBuf>,
         columns: &[String],
     ) -> Result<Vec<Arc<Table>>> {
+        self.load_year_sources_filtered(dataset, files, columns, false)
+    }
+
+    fn load_year_sources_filtered(
+        &mut self,
+        dataset: DatasetId,
+        files: Vec<PathBuf>,
+        columns: &[String],
+        annual_only: bool,
+    ) -> Result<Vec<Arc<Table>>> {
+        self.yearly_tables.retain(|key, _| key.dataset != dataset || key.annual_only == annual_only);
         let Some(root) = files.first() else { return Ok(Vec::new()); };
         if crate::artifact_io::backend(root).is_none() {
-            return files.into_iter().map(|file| self.load_year_source(dataset, file, columns)).collect();
+            return files.into_iter().map(|file| self.load_year_source(dataset, file, columns, annual_only)).collect();
         }
         let requested = columns.iter().cloned().collect::<BTreeSet<_>>();
-        let keys = files.iter().map(|file| DisclosureCacheKey { dataset, file: file.clone() }).collect::<Vec<_>>();
+        let keys = files.iter().map(|file| DisclosureCacheKey { dataset, file: file.clone(), annual_only }).collect::<Vec<_>>();
         let stamps = crate::data::read_ahead::plan_files(&files, |file| {
             let info = crate::artifact_io::metadata(file)?;
             Ok((info.len(), info.modified()?))
@@ -202,7 +215,7 @@ impl DisclosureTableCache {
         }).collect::<Vec<_>>();
         crate::data::read_ahead::visit_filtered_inputs(root, &jobs, |(key, stamp, merged)| {
             let columns = merged.iter().cloned().collect::<Vec<_>>();
-            let table = read_parquet(&key.file, Some(&columns))?;
+            let table = key.read(&columns)?;
             Ok((key.clone(), DisclosureCacheEntry {
                 table: Arc::new(table), loaded_columns: merged.clone(), file_stamp: *stamp,
                 pit_index: None, fund_index: None,
@@ -244,6 +257,17 @@ impl DisclosureTableCache {
 struct DisclosureCacheKey {
     dataset: DatasetId,
     file: PathBuf,
+    annual_only: bool,
+}
+
+impl DisclosureCacheKey {
+    fn read(&self, columns: &[String]) -> Result<Table> {
+        if self.annual_only {
+            read_annual_financial_parquet(&self.file, columns)
+        } else {
+            read_parquet(&self.file, Some(columns))
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -574,6 +598,21 @@ impl MarketDataLoader {
         quarters: usize,
         cache: &mut DisclosureTableCache,
     ) -> Result<Vec<Arc<Table>>> {
+        self.load_financial_sources_filtered_cached(
+            dataset, requested_columns, start_date, end_date, quarters, false, cache,
+        )
+    }
+
+    pub(crate) fn load_financial_sources_filtered_cached(
+        &self,
+        dataset: DatasetId,
+        requested_columns: &[String],
+        start_date: i32,
+        end_date: i32,
+        quarters: usize,
+        annual_only: bool,
+        cache: &mut DisclosureTableCache,
+    ) -> Result<Vec<Arc<Table>>> {
         let columns = with_required_columns(
             requested_columns,
             &[
@@ -597,7 +636,7 @@ impl MarketDataLoader {
             file_start_year * 10_000 + 101,
             end_year * 10_000 + 12_31,
         );
-        cache.load_year_sources(dataset, files, &columns)
+        cache.load_year_sources_filtered(dataset, files, &columns, annual_only)
     }
 
     pub(crate) fn load_earnings_disclosures(

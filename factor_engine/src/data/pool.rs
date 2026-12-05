@@ -41,13 +41,17 @@ impl FinancialBatchContext {
         context: &FactorContext,
         disclosure_cache: &mut DisclosureTableCache,
     ) -> Result<Option<Arc<Self>>> {
-        let mut grouped: HashMap<DatasetId, (BTreeSet<String>, Option<usize>)> = HashMap::new();
+        let mut grouped = HashMap::<DatasetId, (BTreeSet<String>, Option<usize>, bool)>::new();
         for request in requests {
             if !is_financial_context_dataset(request.dataset) {
                 continue;
             }
-            let entry = grouped.entry(request.dataset).or_default();
+            let entry = grouped
+                .entry(request.dataset)
+                .or_insert_with(|| (BTreeSet::new(), None, true));
             entry.0.extend(request.columns.iter().cloned());
+            // A quarterly consumer still needs the full shared index.
+            entry.2 &= request.annual_financial_only;
             entry.1 = match (entry.1, request.financial_quarters) {
                 (Some(left), Some(right)) => Some(left.max(right)),
                 (None, Some(right)) => Some(right),
@@ -68,7 +72,7 @@ impl FinancialBatchContext {
             ..Default::default()
         };
 
-        for (dataset, (columns, financial_quarters)) in grouped {
+        for (dataset, (columns, financial_quarters, annual_only)) in grouped {
             let columns = columns.into_iter().collect::<Vec<_>>();
             match dataset {
                 DatasetId::FundPortfolio => {
@@ -84,12 +88,13 @@ impl FinancialBatchContext {
                 DatasetId::StockIncome
                 | DatasetId::StockBalanceSheet
                 | DatasetId::StockCashFlow => {
-                    let sources = loader.load_financial_sources_cached(
+                    let sources = loader.load_financial_sources_filtered_cached(
                         dataset,
                         &columns,
                         context.start_date,
                         context.end_date,
                         financial_quarters.unwrap_or(0),
+                        annual_only,
                         disclosure_cache,
                     )?;
                     profile.source_rows += sources.iter().map(|table| table.len).sum::<usize>();

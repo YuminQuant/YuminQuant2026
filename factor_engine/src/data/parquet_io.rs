@@ -16,6 +16,42 @@ pub fn read_parquet(path: &Path, columns: Option<&[String]>) -> Result<Table> {
     read_parquet_impl(path, columns, None, &BTreeMap::new())
 }
 
+pub(crate) fn read_annual_financial_parquet(path: &Path, columns: &[String]) -> Result<Table> {
+    let file = crate::artifact_io::open_reader(path)?;
+    let builder = ParquetRecordBatchReaderBuilder::try_new(file)
+        .map_err(|e| err(format!("failed to read parquet {}: {e}", path.display())))?;
+    let end = builder.schema().index_of("end_date")?;
+    let report_type = builder.schema().index_of("report_type").ok();
+    let projection = ProjectionMask::roots(
+        builder.parquet_schema(),
+        std::iter::once(end).chain(report_type),
+    );
+    let consolidated = crate::factor::common::ReportTypePreference::consolidated();
+    let predicate = ArrowPredicateFn::new(projection, move |batch: RecordBatch| {
+        let mask = (|| -> Result<BooleanArray> {
+            let table = table_from_record_batch(&batch, &BTreeMap::new())?;
+            let ends = table.required_i32_date_cast("end_date")?;
+            let types = if report_type.is_some() {
+                table.required_i64_cast("report_type")?
+            } else {
+                vec![Some(1); table.len]
+            };
+            Ok(BooleanArray::from_iter(ends.into_iter().zip(types).map(|(end, kind)| {
+                Some(end.is_some_and(|date| date % 10_000 == 1231)
+                    && kind.is_some_and(|kind| consolidated.contains(kind)))
+            })))
+        })();
+        mask.map_err(|e| arrow_schema::ArrowError::ComputeError(e.to_string()))
+    });
+    read_parquet_builder(
+        builder.with_row_filter(RowFilter::new(vec![Box::new(predicate)])),
+        path,
+        Some(columns),
+        None,
+        &BTreeMap::new(),
+    )
+}
+
 /// Filter symbols before materializing the remaining projected columns into Table.
 pub(crate) fn read_parquet_symbols(
     path: &Path,

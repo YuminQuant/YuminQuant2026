@@ -1,0 +1,89 @@
+factor_id = "multimodal_multiscale_cnn_gru"
+tags = ["GFZQ", "price_volume", "multimodal", "cnn", "gru", "multitask"]
+data_root = "data"
+
+[output]
+kind = "factor"
+id = "multimodal_multiscale_cnn_gru"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
+
+[dates]
+train = [20110101, 20251231]
+predict = [20160101, 20260424]
+
+[sample]
+train_frequency = "5"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "yearly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_vwap_return_20d"
+lookahead_days = 21
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "none"
+feature_fill_value = 0.0
+
+[features]
+type = "bar_panel"
+root = "data/chn_stock_data/daily/pv"
+columns = ["open", "high", "low", "close", "vol", "amount"]
+
+[features.params]
+intraday_root = "derived/stock/gfzq_intraday_daily/v1"
+daily_chart_warmup = 80
+weekly_chart_warmup = 60
+macd_fast = 12
+macd_slow = 26
+macd_signal = 9
+
+[materialize]
+predict_batch_size = 20
+
+[diagnostics]
+enabled = true
+print_epoch = true
+write_loss_history = true
+write_model_info = true
+write_window_summary = true
+
+[model]
+name = "multimodal_multiscale_cnn_gru"
+class = "yq_ml_alpha.models.multimodal_multiscale_cnn_gru_model.MultimodalMultiscaleCNNGRU"
+artifact_dir = "data/model_workspace/multimodal_multiscale_cnn_gru/artifacts"
+
+[model.params]
+sequence_length = 20
+input_size = 96
+hidden_size = 64
+num_layers = 1
+cnn_channels = [16, 32, 64, 128]
+image_embedding = 64
+fusion_width = 128
+regression_weight = 1.0
+classification_weight = 1.0
+dropout = 0.5
+epochs = 100
+batch_size = 128
+lr = 0.00001
+weight_decay = 0.0
+seed = 42
+device = "auto"
+patience = 10

@@ -10,6 +10,7 @@ pub mod engine;
 pub mod future_main_oi;
 pub mod future_main_pool;
 pub mod gsm_alpha;
+pub mod gfzq_intraday;
 pub mod logsig;
 pub mod logsig_price;
 pub mod logsigrnn;

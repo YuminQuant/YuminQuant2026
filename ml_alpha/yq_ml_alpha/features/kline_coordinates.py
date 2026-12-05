@@ -57,6 +57,52 @@ def _encode_coordinates(values, periods):
     return np.concatenate((prices, volume_y, macd_y), axis=2).astype(np.float32)
 
 
+def chart_coordinates(tensor, periods):
+    """Filter complete charts and encode their window-relative coordinates."""
+    close = tensor[:, :, 3]
+    chart = tensor[:, -CHART_DAYS:]
+    prices, volume = chart[:, :, :4], chart[:, :, 5]
+    ma_close = close[:, -(CHART_DAYS + 9):]
+    keep = (np.isfinite(prices).all(axis=(1, 2)) & (prices > 0).all(axis=(1, 2))
+            & np.isfinite(volume).all(axis=1) & (volume >= 0).all(axis=1)
+            & (volume.sum(axis=1) > 0)
+            & (np.isfinite(ma_close) & (ma_close > 0)).all(axis=1))
+    kept = tensor[keep]
+    if not keep.any():
+        return keep, np.empty((0, CHART_DAYS, len(COORDINATES)), dtype=np.float32)
+    close = kept[:, :, 3]
+    close[~np.isfinite(close) | (close <= 0)] = np.nan
+    return keep, _encode_coordinates(kept, periods)
+
+
+def rasterize(torch, coordinates, rows, phase):
+    # Each session has ten pixel columns. Use the center for the wick and
+    # interpolate line coordinates between successive session centers.
+    coords = coordinates.round().long()
+    opening, high, low, close, ma5, ma10, volume, dif, dea, hist = coords.unbind(dim=-1)
+    rising = close <= opening
+    wick = (rows >= high[:, None]) & (rows <= low[:, None])
+    top, bottom = torch.minimum(opening, close), torch.maximum(opening, close)
+    body = (rows >= top[:, None]) & (rows <= bottom[:, None])
+    volume_mask = (rows >= volume[:, None]) & (rows <= VOLUME_BOTTOM)
+    hist_mask = (rows >= hist.clamp(max=MACD_ZERO)[:, None]) & (rows <= hist.clamp(min=MACD_ZERO)[:, None])
+    hist_mask &= (hist != MACD_ZERO)[:, None]
+    image = coordinates.new_zeros((len(coords), 3, IMAGE_SIZE, CHART_DAYS, IMAGE_SIZE // CHART_DAYS))
+    for channel, direction, macd_sign in ((0, rising, hist < MACD_ZERO), (1, ~rising, hist > MACD_ZERO)):
+        image[:, channel, :, :, 5] = wick & direction[:, None]
+        image[:, channel, :, :, 3:8].masked_fill_((body & direction[:, None]).unsqueeze(-1), 1.0)
+        image[:, channel, :, :, 3:8].masked_fill_((volume_mask & direction[:, None]).unsqueeze(-1), 1.0)
+        image[:, channel, :, :, 3:8].masked_fill_((hist_mask & macd_sign[:, None]).unsqueeze(-1), 1.0)
+    image = image.flatten(3)
+    for line, channels in ((ma5, (0, 1)), (ma10, (1, 2)), (dif, (0, 2)), (dea, (0, 1, 2))):
+        start = line[:, :-1, None]
+        interpolated = start + (line[:, 1:, None] - start) * phase
+        ys = torch.cat((interpolated.flatten(1), line[:, -1:]), dim=1).round().long()
+        for channel in channels:
+            image[:, channel, :, 5:5 + ys.shape[1]].scatter_(1, ys[:, None], 1.0)
+    return image
+
+
 class KlineCoordinateProvider(RawBarProvider):
     """Reuse each adjusted daily array and keep coordinates instead of image tensors."""
 
@@ -82,24 +128,12 @@ class KlineCoordinateProvider(RawBarProvider):
         return window
 
     def _finalize_tensor_window(self, trade_date, symbols, tensor, tensor_key):
-        close = tensor[:, :, 3]
-        chart = tensor[:, -CHART_DAYS:]
-        prices = chart[:, :, :4]
-        volume = chart[:, :, 5]
-        keep = (np.isfinite(prices).all(axis=(1, 2)) & (prices > 0).all(axis=(1, 2))
-                & np.isfinite(volume).all(axis=1) & (volume >= 0).all(axis=1)
-                & (volume.sum(axis=1) > 0)
-                & (np.isfinite(close[:, -(CHART_DAYS + 9):]) & (close[:, -(CHART_DAYS + 9):] > 0)).all(axis=1))
+        keep, coordinates = chart_coordinates(tensor, self.macd_periods)
         window = self.empty_tensor_window(trade_date, tensor_key=tensor_key)
         window.skipped_incomplete = int((~keep).sum())
-        if keep.any():
-            kept = tensor[keep]
-            # Missing or invalid closes reset EMA state instead of carrying it through a gap.
-            close = kept[:, :, 3]
-            close[~np.isfinite(close) | (close <= 0)] = np.nan
-            window.frame = window.frame.assign(
-                trade_date=np.full(len(kept), trade_date),
-                ts_code=np.asarray(symbols)[keep],
-            )
-            window.tensors[tensor_key] = _encode_coordinates(kept, self.macd_periods)
+        window.frame = window.frame.assign(
+            trade_date=np.full(len(coordinates), trade_date),
+            ts_code=np.asarray(symbols)[keep],
+        )
+        window.tensors[tensor_key] = coordinates
         return window

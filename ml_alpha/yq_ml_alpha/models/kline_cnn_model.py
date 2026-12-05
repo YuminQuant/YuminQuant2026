@@ -1,43 +1,13 @@
 """Guangfa I20R20 image classifier with per-date neutralized top-tercile scores."""
 from __future__ import annotations
 
-import numpy as np
-
 from yq_ml_alpha.features.kline_coordinates import (
-    CHART_DAYS, COORDINATES, IMAGE_SIZE, MACD_ZERO, VOLUME_BOTTOM, KlineCoordinateProvider,
+    CHART_DAYS, COORDINATES, IMAGE_SIZE, KlineCoordinateProvider, rasterize,
 )
 from yq_ml_alpha.features.neutralization import CiticSizeNeutralizer
 from yq_ml_alpha.models.bar_panel_model import BarPanelAlphaModel, normalize_bar_params
 from yq_ml_alpha.models.bar_training import fit_bar_panel
 from yq_ml_alpha.models.return_classification import return_terciles, tercile_cross_entropy
-
-
-def _rasterize(torch, coordinates, rows, phase):
-    # Each session has ten pixel columns. Use the center for the wick and
-    # interpolate line coordinates between successive session centers.
-    coords = coordinates.round().long()
-    opening, high, low, close, ma5, ma10, volume, dif, dea, hist = coords.unbind(dim=-1)
-    rising = close <= opening
-    wick = (rows >= high[:, None]) & (rows <= low[:, None])
-    top, bottom = torch.minimum(opening, close), torch.maximum(opening, close)
-    body = (rows >= top[:, None]) & (rows <= bottom[:, None])
-    volume_mask = (rows >= volume[:, None]) & (rows <= VOLUME_BOTTOM)
-    hist_mask = (rows >= hist.clamp(max=MACD_ZERO)[:, None]) & (rows <= hist.clamp(min=MACD_ZERO)[:, None])
-    hist_mask &= (hist != MACD_ZERO)[:, None]
-    image = coordinates.new_zeros((len(coords), 3, IMAGE_SIZE, CHART_DAYS, IMAGE_SIZE // CHART_DAYS))
-    for channel, direction, macd_sign in ((0, rising, hist < MACD_ZERO), (1, ~rising, hist > MACD_ZERO)):
-        image[:, channel, :, :, 5] = wick & direction[:, None]
-        image[:, channel, :, :, 3:8].masked_fill_((body & direction[:, None]).unsqueeze(-1), 1.0)
-        image[:, channel, :, :, 3:8].masked_fill_((volume_mask & direction[:, None]).unsqueeze(-1), 1.0)
-        image[:, channel, :, :, 3:8].masked_fill_((hist_mask & macd_sign[:, None]).unsqueeze(-1), 1.0)
-    image = image.flatten(3)
-    for line, channels in ((ma5, (0, 1)), (ma10, (1, 2)), (dif, (0, 2)), (dea, (0, 1, 2))):
-        start = line[:, :-1, None]
-        interpolated = start + (line[:, 1:, None] - start) * phase
-        ys = torch.cat((interpolated.flatten(1), line[:, -1:]), dim=1).round().long()
-        for channel in channels:
-            image[:, channel, :, 5:5 + ys.shape[1]].scatter_(1, ys[:, None], 1.0)
-    return image
 
 
 class KlineCNN20d(BarPanelAlphaModel):
@@ -78,7 +48,7 @@ class KlineCNN20d(BarPanelAlphaModel):
                 self.register_buffer("phase", torch.arange(10).float() / 10, persistent=False)
 
             def logits(self, coordinates):
-                image = _rasterize(torch, coordinates, self.rows, self.phase)
+                image = rasterize(torch, coordinates, self.rows, self.phase)
                 return self.head(self.encoder(image).flatten(1))
 
             def forward(self, coordinates):

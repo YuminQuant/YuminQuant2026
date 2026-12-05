@@ -501,6 +501,27 @@ fn run_cli() -> Result<()> {
             let batch_size = flags.get("date-batch-size").map(|v| v.parse::<usize>()).transpose()?.unwrap_or(20);
             yq_factor_engine::derive::chip_age::derive_chip_age(&config, date("start-date")?, date("end-date")?, batch_size)?;
         }
+        "derive-gfzq-intraday-daily" => {
+            let flags = parse_flags(&args[1..])?;
+            for key in flags.keys() {
+                if !["asset", "start-date", "end-date", "date-batch-size", "overwrite", "config", "project-config"].contains(&key.as_str()) {
+                    return Err(yq_factor_engine::error::err(format!("unsupported derive-gfzq-intraday-daily flag: --{key}")));
+                }
+            }
+            if flags.get("asset").map(String::as_str) != Some("stock") {
+                return Err(yq_factor_engine::error::err("derive-gfzq-intraday-daily requires --asset stock"));
+            }
+            let date = |key: &str| -> Result<i32> {
+                parse_yyyymmdd(flags.get(key).ok_or_else(|| yq_factor_engine::error::err(format!("missing --{key}")))?, key)
+            };
+            let config = EngineConfig::discover(flags.get("project-config").or_else(|| flags.get("config")).map(PathBuf::from))?;
+            yq_factor_engine::derive::gfzq_intraday::derive(&config, &yq_factor_engine::derive::gfzq_intraday::Request {
+                start_date: date("start-date")?,
+                end_date: date("end-date")?,
+                date_batch_size: flags.get("date-batch-size").map(|v| v.parse()).transpose()?.unwrap_or(DEFAULT_DERIVE_DATE_BATCH_SIZE),
+                overwrite: flag_bool(&flags, "overwrite", false),
+            })?;
+        }
         "derive-market-difficulty" => {
             let flags = parse_flags(&args[1..])?;
             for key in flags.keys() {
@@ -1849,6 +1870,7 @@ fn print_help() {
     println!("  migrate-factor-files --start-date YYYYMMDD --end-date YYYYMMDD [--factor-root PATH] [--dry-run]");
     println!("  remove-factor-columns --start-date YYYYMMDD --end-date YYYYMMDD --columns IDS [--factor-root PATH]");
     println!("  derive-chip-age --asset stock --start-date YYYYMMDD --end-date YYYYMMDD [--date-batch-size 20] [--config path]");
+    println!("  derive-gfzq-intraday-daily --asset stock --start-date YYYYMMDD --end-date YYYYMMDD [--date-batch-size 120] [--overwrite true|false]");
     println!("  derive-market-difficulty --asset stock --start-date YYYYMMDD --end-date YYYYMMDD [--date-batch-size 120]");
     println!("  derive-chip-dist-tcn --asset stock --start-date YYYYMMDD --end-date YYYYMMDD [--date-batch-size 120] [--threads 2] [--overwrite true|false]");
     println!("  derive-stock-relations --asset stock --start-date YYYYMMDD --end-date YYYYMMDD [--date-batch-size 20] [--threads N] [--config path]");

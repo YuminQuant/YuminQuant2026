@@ -381,6 +381,11 @@ class DatasetBuilder:
     @contextmanager
     def _prefetch_bar_panel(self, dates, include_label, calendar):
         provider = self.feature_provider
+        prefetch_targets = getattr(provider, "prefetch_target_sessions", None)
+        if callable(prefetch_targets) and dates and data_io.remote_enabled() and dates == sorted(dates):
+            with prefetch_targets(dates):
+                yield
+            return
         prefetch = getattr(provider, "prefetch_sessions", None)
         if (not dates or not callable(prefetch)
                 or not data_io.remote_enabled() or dates != sorted(dates)):

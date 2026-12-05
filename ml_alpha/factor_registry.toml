@@ -229,6 +229,16 @@ label = "future_vwap_return_20d"
 tags = ["e2e", "GFZQ", "rawbar", "kline_image", "cnn", "classification", "neutralized"]
 
 [[factors]]
+factor_id = "multimodal_multiscale_cnn_gru"
+config = "factors/multimodal_multiscale_cnn_gru.toml"
+status = "active"
+display_name = "Guangfa four-branch multimodal multiscale CNN-GRU"
+model_class = "yq_ml_alpha.models.multimodal_multiscale_cnn_gru_model.MultimodalMultiscaleCNNGRU"
+output = "data/factors/stock/daily"
+label = "future_vwap_return_20d"
+tags = ["e2e", "GFZQ", "price_volume", "multimodal", "cnn", "gru", "multitask"]
+
+[[factors]]
 factor_id = "visibility_graph_cnn_60d"
 config = "factors/visibility_graph_cnn_60d.toml"
 status = "active"

@@ -62,7 +62,11 @@ def _input_key(config, dates, index):
             or callable(getattr(cls, 'prediction_input_scope', None))):
         return ('isolated', index, tuple(dates))
     from yq_ml_alpha.pipelines.runtime import _uses_sequence_dataset
-    identity = dict(features=asdict(config.features), preprocess=asdict(config.preprocess),
+    features = asdict(config.features)
+    if config.features.type.lower() == 'rawbar':
+        # RawBar only uses this flag to retain rows without labels during training.
+        features['params'].pop('full_cross_section', None)
+    identity = dict(features=features, preprocess=asdict(config.preprocess),
         filters=asdict(config.filters), universe=asdict(config.universe), label=asdict(config.label),
         data_root=str(config.data_root), data_version=config.data_version, calendar_exchange=config.calendar_exchange,
         tensor_storage=config.materialize.tensor_storage, dates=dates,

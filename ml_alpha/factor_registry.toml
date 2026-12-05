@@ -109,6 +109,16 @@ label = "future_vwap_return_10d"
 tags = ["e2e", "HYZQ", "cmm", "week", "momentum", "reversal", "mse_loss"]
 
 [[factors]]
+factor_id = "stylenet_daily"
+config = "factors/stylenet_daily.toml"
+status = "active"
+display_name = "StyleNet daily raw-bar alpha with implicit style rotation"
+model_class = "yq_ml_alpha.models.stylenet_model.StyleNetAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_vwap_return_10d"
+tags = ["e2e", "HYZQ", "stylenet", "rawbar", "style_rotation", "mse_loss"]
+
+[[factors]]
 factor_id = "risk_attention_daily"
 config = "factors/risk_attention_daily.toml"
 status = "active"

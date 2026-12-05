@@ -1,0 +1,60 @@
+factor_id = "fund_quarterly_ensemble"
+tags = ["DWZQ", "fundamental", "quarterly_financial", "ensemble"]
+data_root = "data"
+data_version = "financial_pit_quarterly_v1_59"
+
+[output]
+kind = "factor"
+id = "fund_quarterly_ensemble"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
+
+[dates]
+train = [20130101, 20251231]
+predict = [20180101, 20260424]
+
+[sample]
+train_frequency = "5"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "yearly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_vwap_return_20d"
+lookahead_days = 21
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "none"
+feature_fill_value = 0.0
+
+[features]
+type = "quarterly_financial"
+root = "data/derived/stock/financial_pit_quarterly"
+columns = []
+
+[features.params]
+variant = "quarterly_ensemble"
+first_event_year = 2009
+
+[materialize]
+predict_batch_size = 20
+
+[model]
+name = "fund_quarterly_ensemble"
+class = "yq_ml_alpha.models.quarterly_financial_model.QuarterlyFinancialEnsemble"
+artifact_dir = "data/model_workspace/fund_quarterly_ensemble/artifacts"

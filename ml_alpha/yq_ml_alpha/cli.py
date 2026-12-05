@@ -41,6 +41,10 @@ def main(argv: list[str] | None = None) -> None:
     factor_metadata_all.add_argument("--config", action="append", type=Path, help="refresh one ml_alpha factor config after Rust metadata; may be repeated")
     factor_metadata_all.add_argument("--config-dir", type=Path, help="refresh all ml_alpha *.toml factor configs in this directory after Rust metadata")
     factor_metadata_all.add_argument("--rust-manifest", type=Path, help="path to factor_engine Cargo.toml")
+    financial_pit = subparsers.add_parser("derive-financial-pit", help="build source-year PIT financial events")
+    financial_pit.add_argument("--data-root", type=Path, default=Path("data"))
+    financial_pit.add_argument("--start-year", type=int, required=True)
+    financial_pit.add_argument("--end-year", type=int, required=True)
     args = parser.parse_args(argv)
 
     if args.command in {"model-train", "factor-train", "model-predict", "factor-predict"}:
@@ -109,6 +113,9 @@ def main(argv: list[str] | None = None) -> None:
         paths = factor.metadata_only(args.config, args.config_dir)
     elif args.command == "factor-metadata-all":
         paths = factor.all_metadata(args.config, args.config_dir, args.rust_manifest)
+    elif args.command == "derive-financial-pit":
+        from yq_ml_alpha.data.quarterly_financial import derive_quarterly_financial
+        paths = derive_quarterly_financial(args.data_root, args.start_year, args.end_year)
     else:  # pragma: no cover
         raise ValueError(args.command)
 

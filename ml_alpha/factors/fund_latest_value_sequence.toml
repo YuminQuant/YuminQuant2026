@@ -1,0 +1,81 @@
+factor_id = "fund_latest_value_sequence"
+tags = ["DWZQ", "fundamental", "quarterly_financial", "gru"]
+data_root = "data"
+data_version = "financial_pit_quarterly_v1_59"
+
+[output]
+kind = "factor"
+id = "fund_latest_value_sequence"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
+
+[dates]
+train = [20130101, 20251231]
+predict = [20180101, 20260424]
+
+[sample]
+train_frequency = "5"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "yearly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_vwap_return_20d"
+lookahead_days = 21
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "none"
+feature_fill_value = 0.0
+
+[features]
+type = "quarterly_financial"
+root = "data/derived/stock/financial_pit_quarterly"
+columns = []
+
+[features.params]
+variant = "latest_value_sequence"
+first_event_year = 2009
+
+[materialize]
+predict_batch_size = 20
+
+[diagnostics]
+enabled = true
+print_epoch = true
+write_loss_history = true
+write_model_info = true
+write_window_summary = true
+
+[model]
+name = "fund_latest_value_sequence"
+class = "yq_ml_alpha.models.quarterly_financial_model.QuarterlyFinancialAlphaModel"
+artifact_dir = "data/model_workspace/fund_latest_value_sequence/artifacts"
+
+[model.params]
+sequence_length = 12
+gru_width = 32
+gru_layers = 2
+mlp_widths = [16, 8]
+dropout = 0.25
+batch_size = 5000
+lr = 0.001
+epochs = 100
+patience = 10
+eps = 0.00000001
+seed = 42
+device = "auto"

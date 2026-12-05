@@ -627,3 +627,91 @@ model_class = "yq_ml_alpha.models.dbd_gru_model.DbdGruAlphaModel"
 output = "data/factors/stock/daily"
 label = "future_vwap_return_20d"
 tags = ["e2e", "KYZQ", "dbd_gru", "moneyflow", "ic_loss"]
+
+[[factors]]
+factor_id = "fund_ratio_snapshot"
+config = "factors/fund_ratio_snapshot.toml"
+status = "active"
+display_name = "Quarterly financial ratios (snapshot)"
+model_class = "yq_ml_alpha.models.quarterly_financial_model.QuarterlyFinancialAlphaModel"
+description = "Learns from quarterly financial ratios (snapshot) using 59 point-in-time financial statement fields and 20-day VWAP supervision."
+output = "data/factors/stock/daily"
+label = "future_vwap_return_20d"
+tags = ["e2e", "DWZQ", "fundamental", "quarterly_financial", "mlp"]
+
+[[factors]]
+factor_id = "fund_ratio_sequence"
+config = "factors/fund_ratio_sequence.toml"
+status = "active"
+display_name = "Quarterly financial ratio sequence"
+model_class = "yq_ml_alpha.models.quarterly_financial_model.QuarterlyFinancialAlphaModel"
+description = "Learns from quarterly financial ratio sequence using 59 point-in-time financial statement fields and 20-day VWAP supervision."
+output = "data/factors/stock/daily"
+label = "future_vwap_return_20d"
+tags = ["e2e", "DWZQ", "fundamental", "quarterly_financial", "gru"]
+
+[[factors]]
+factor_id = "fund_market_cap_sequence"
+config = "factors/fund_market_cap_sequence.toml"
+status = "active"
+display_name = "Quarterly financial amounts scaled by market cap"
+model_class = "yq_ml_alpha.models.quarterly_financial_model.QuarterlyFinancialAlphaModel"
+description = "Learns from quarterly financial amounts scaled by market cap using 59 point-in-time financial statement fields and 20-day VWAP supervision."
+output = "data/factors/stock/daily"
+label = "future_vwap_return_20d"
+tags = ["e2e", "DWZQ", "fundamental", "quarterly_financial", "gru"]
+
+[[factors]]
+factor_id = "fund_latest_value_sequence"
+config = "factors/fund_latest_value_sequence.toml"
+status = "active"
+display_name = "Quarterly financial amounts relative to the latest value"
+model_class = "yq_ml_alpha.models.quarterly_financial_model.QuarterlyFinancialAlphaModel"
+description = "Learns from quarterly financial amounts relative to the latest value using 59 point-in-time financial statement fields and 20-day VWAP supervision."
+output = "data/factors/stock/daily"
+label = "future_vwap_return_20d"
+tags = ["e2e", "DWZQ", "fundamental", "quarterly_financial", "gru"]
+
+[[factors]]
+factor_id = "fund_time_zscore_sequence"
+config = "factors/fund_time_zscore_sequence.toml"
+status = "active"
+display_name = "Quarterly financial time-series standardization"
+model_class = "yq_ml_alpha.models.quarterly_financial_model.QuarterlyFinancialAlphaModel"
+description = "Learns from quarterly financial time-series standardization using 59 point-in-time financial statement fields and 20-day VWAP supervision."
+output = "data/factors/stock/daily"
+label = "future_vwap_return_20d"
+tags = ["e2e", "DWZQ", "fundamental", "quarterly_financial", "gru"]
+
+[[factors]]
+factor_id = "fund_qoq_sequence"
+config = "factors/fund_qoq_sequence.toml"
+status = "active"
+display_name = "Quarter-over-quarter financial growth"
+model_class = "yq_ml_alpha.models.quarterly_financial_model.QuarterlyFinancialAlphaModel"
+description = "Learns from quarter-over-quarter financial growth using 59 point-in-time financial statement fields and 20-day VWAP supervision."
+output = "data/factors/stock/daily"
+label = "future_vwap_return_20d"
+tags = ["e2e", "DWZQ", "fundamental", "quarterly_financial", "gru"]
+
+[[factors]]
+factor_id = "fund_yoy_sequence"
+config = "factors/fund_yoy_sequence.toml"
+status = "active"
+display_name = "Year-over-year quarterly financial growth"
+model_class = "yq_ml_alpha.models.quarterly_financial_model.QuarterlyFinancialAlphaModel"
+description = "Learns from year-over-year quarterly financial growth using 59 point-in-time financial statement fields and 20-day VWAP supervision."
+output = "data/factors/stock/daily"
+label = "future_vwap_return_20d"
+tags = ["e2e", "DWZQ", "fundamental", "quarterly_financial", "gru"]
+
+[[factors]]
+factor_id = "fund_quarterly_ensemble"
+config = "factors/fund_quarterly_ensemble.toml"
+status = "active"
+display_name = "Equal-weight quarterly financial ensemble"
+model_class = "yq_ml_alpha.models.quarterly_financial_model.QuarterlyFinancialEnsemble"
+description = "Mean of seven daily winsorized and standardized quarterly financial predictions on their common stock universe."
+output = "data/factors/stock/daily"
+label = "future_vwap_return_20d"
+tags = ["e2e", "DWZQ", "fundamental", "quarterly_financial", "ensemble"]

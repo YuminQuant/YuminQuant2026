@@ -51,6 +51,8 @@ def plan_tasks(configs, action, options, *, include_column_catalog=True):
             raise ValueError(f'Duplicate output ID in one destination: {config.output.id}')
         outputs.add(key)
         if action == 'train':
+            if callable(getattr(load_model_class(config.model.class_path), 'combine_predictions', None)):
+                raise ValueError(f'{config.output.id} combines predictions and has no training tasks')
             from yq_ml_alpha.pipelines.training_tasks import training_plan
             plan = training_plan(config, include_column_catalog=False)
             sequential = plan["group_windows"]
@@ -83,13 +85,24 @@ def plan_tasks(configs, action, options, *, include_column_catalog=True):
             layouts[destination] = inputs
             cls = load_model_class(config.model.class_path)
             if (callable(getattr(cls, "run_factor_workflow", None))
-                    and not callable(getattr(cls, "prepare_prediction", None))):
+                    and not callable(getattr(cls, "prepare_prediction", None))
+                    and not callable(getattr(cls, "combine_predictions", None))):
                 raise ValueError(f"{config.output.id} requires its single-factor prediction workflow")
             groups[output_group(config)].append(index)
         else:
             raise ValueError(f'Unsupported task action: {action}')
     for gi, indices in enumerate(groups.values()):
         calendar = TradingCalendar.for_config(configs[indices[0]])
+        component_names = {configs[i].output.id for i in indices if not callable(
+            getattr(load_model_class(configs[i].model.class_path), 'combine_predictions', None)
+        )}
+        for i in indices:
+            config = configs[i]
+            cls = load_model_class(config.model.class_path)
+            if callable(getattr(cls, 'combine_predictions', None)):
+                missing = set(cls.prediction_components(config)) - component_names
+                if missing:
+                    raise ValueError(f'{config.output.id} requires prediction configs: {sorted(missing)}')
         dates = sorted({d for i in indices for d in _predict_dates(configs[i], calendar)})
         # Arbitrary model extensions may carry state across prediction batches.
         # Only declared replay-safe models can be independently date-sharded.

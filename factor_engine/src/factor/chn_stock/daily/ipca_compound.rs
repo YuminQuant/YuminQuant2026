@@ -18,18 +18,18 @@ const MIN_OBS: usize = 14;
 const MIN_PC1_EXPLAINED: f64 = 0.20;
 const MIN_SUM_SQUARES: f64 = 1e-24;
 
-struct PcaIdiosyncraticComposite;
+struct IpcaCompound;
 
 pub fn create() -> Box<dyn Factor> {
-    Box::new(PcaIdiosyncraticComposite)
+    Box::new(IpcaCompound)
 }
 
-impl Factor for PcaIdiosyncraticComposite {
+impl Factor for IpcaCompound {
     fn spec(&self) -> FactorSpec {
         FactorSpec {
-            id: "pca_idiosyncratic_composite".into(),
-            aliases: vec!["PCA_compound".into()],
-            name: "PCA Idiosyncratic Composite".into(),
+            id: "ipca_compound".into(),
+            aliases: vec!["PCA_compound".into(), "pca_idiosyncratic_composite".into()],
+            name: "Implicit PCA Idiosyncratic Composite".into(),
             asset_class: AssetClass::Stock,
             frequency: Frequency::Daily,
             version: "0.1.0".into(),

@@ -12,10 +12,11 @@ use crate::backtest::metrics::{
 };
 use crate::backtest::preprocess::{
     coverage_stats_with_universe, equal_group_weights, group_assignments, keyed_values,
-    long_short_weights, maybe_neutralize, portfolio_return, portfolio_scores, turnover,
+    long_short_weights, maybe_neutralize, portfolio_return, portfolio_scores, turnover, zscore,
 };
 use crate::backtest::request::{BacktestRunRequest, NeutralizeSpec};
 use crate::backtest::schedule::date_after;
+use crate::core::AssetClass;
 use crate::error::{err, Result};
 use crate::progress::ProgressBar;
 use crate::storage::FactorMetadata;
@@ -349,7 +350,13 @@ fn update_factor_cross_section_state(
         }
 
         if rebalance_lookup.contains_key(date) {
-            let weights = build_portfolio_weights(&processed, request.groups);
+            let decile_values = (request.asset_class == AssetClass::Stock && request.groups == 10)
+                .then(|| standardize_and_fill_deciles(&processed, eligible_mask_ref));
+            let weights = build_portfolio_weights(
+                decile_values.as_deref().unwrap_or(&processed),
+                &processed,
+                request.groups,
+            );
             state.latest_turnovers = state.portfolio.update_weights(weights, entry_mask);
             record_barra_group_exposure(
                 &mut state.barra_exposure,
@@ -527,8 +534,24 @@ fn benchmark_return(
     }
 }
 
+fn standardize_and_fill_deciles(
+    values: &[Option<f64>],
+    eligible_mask: Option<&[bool]>,
+) -> Vec<Option<f64>> {
+    zscore(values)
+        .into_iter()
+        .enumerate()
+        .map(|(idx, value)| {
+            eligible_mask
+                .is_none_or(|mask| mask.get(idx).copied().unwrap_or(false))
+                .then(|| value.filter(|value| value.is_finite()).unwrap_or(0.0))
+        })
+        .collect()
+}
+
 fn build_portfolio_weights(
     values: &[Option<f64>],
+    long_short_values: &[Option<f64>],
     group_count: usize,
 ) -> BTreeMap<String, Vec<f64>> {
     let mut output = BTreeMap::new();
@@ -537,7 +560,7 @@ fn build_portfolio_weights(
     for (idx, weights) in group_weights.into_iter().enumerate() {
         output.insert(group_name(idx), weights);
     }
-    let scores = portfolio_scores(values);
+    let scores = portfolio_scores(long_short_values);
     output.insert("long_short".to_string(), long_short_weights(&scores));
     output
 }

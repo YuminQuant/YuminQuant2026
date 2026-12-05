@@ -157,6 +157,10 @@ cargo run --release --manifest-path factor_engine/Cargo.toml -- strategy-run --c
 
 Backtests support configurable factor roots, labels, universes, benchmarks and neutralization. Verify that required labels, constituents, indexes and exposures exist. See [strategy configuration](../strategy_config/README.md) for simulation settings.
 
+股票十分组（`--groups 10`）在可选中性化之后，先用有限值做截面 z-score，再将合资格股票的缺失值填为 0，最后排序分组。未进入信号截面的股票不补入。补值不计入 `factor_stats.parquet` 的覆盖率、样本数或分布统计，也不改变独立多空组合、指数内五分组或 IC。
+
+Stock deciles (`--groups 10`) z-score finite signals after optional neutralization, fill missing eligible signals with zero, and then rank into groups. Stocks outside the eligible signal cross-section stay excluded. Filled values do not count toward coverage, sample counts, or distributions in `factor_stats.parquet`. The separate long-short portfolio, five-group index backtests, and IC are unchanged.
+
 默认 `--exclude-limit true --limit-side both`：先用 T 日信号、股票池和 ST 标记分组并确定权重，再将 T+1 收盘涨跌停股票的目标权重置零。其余权重不变，不补选，空余仓位按零收益现金计至下次调仓。各基准每日将涨跌停股票的收益贡献置零，保留筛选前的有效收益样本作为归一化基数。末日缺少 T+1 过滤表时跳过涨跌停筛选；区间内缺表仍报错。这是事后筛选，不模拟实际成交，不改变策略执行规则。
 
 By default, groups and weights are formed from T-day inputs, then stocks that close at either price limit on T+1 receive zero target weight. Other weights are unchanged and unused allocation earns zero until the next rebalance. Daily benchmarks zero the contribution of limit-hit stocks without changing the pre-screen normalization over valid returns. The final signal date can skip this screen if its T+1 filter file is unavailable; interior gaps remain errors. This is an ex-post screen, not a fill simulation, and does not change strategy execution.

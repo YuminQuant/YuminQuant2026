@@ -22,7 +22,6 @@ pub mod fzzq_pafr;
 pub mod gaussian_financial;
 pub mod gaussian_financial_ext;
 pub mod gdzq_financial_ts_residual;
-pub mod gdzq_momentum_spring;
 pub mod ghzq_price_digits;
 pub mod gfzq_5min_salience;
 pub mod gfzq_apl_beta;

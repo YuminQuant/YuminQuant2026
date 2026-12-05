@@ -249,6 +249,16 @@ label = "future_vwap_return_20d"
 tags = ["e2e", "GFZQ", "price_volume", "multimodal", "cnn", "gru", "multitask"]
 
 [[factors]]
+factor_id = "visibility_darnn_daily"
+config = "factors/visibility_darnn_daily.toml"
+status = "active"
+display_name = "20-session visibility graph DA-RNN with cross-asset attention"
+model_class = "yq_ml_alpha.models.visibility_darnn_model.VisibilityDARNNAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_vwap_return_1d"
+tags = ["e2e", "MSZQ", "rawbar", "visibility_graph", "darnn", "caan", "classification"]
+
+[[factors]]
 factor_id = "visibility_graph_cnn_60d"
 config = "factors/visibility_graph_cnn_60d.toml"
 status = "active"

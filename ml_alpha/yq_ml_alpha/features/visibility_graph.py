@@ -139,6 +139,9 @@ class VisibilityGraphProvider(FeatureProvider):
         return BarTensorWindow(pd.DataFrame(columns=["trade_date", "ts_code"]),
                                {GRAPH_KEY: data}, {GRAPH_KEY: self.feature_columns})
 
+    def _window_inputs(self, graphs, bars):
+        return {GRAPH_KEY: graphs}, {GRAPH_KEY: self.feature_columns}
+
     def load_window_tensor(self, trade_date, history_dates, *, exclude_bj=False,
                            st_symbols_by_date=None, progress=None):
         history = self.required_history_dates(history_dates)
@@ -166,7 +169,61 @@ class VisibilityGraphProvider(FeatureProvider):
         bars = np.stack([self.sequence.daily_values(day)[rows] for day, rows in window], axis=1)
         graphs = self.visibility.pack(position, symbols, bars)
         frame = pd.DataFrame({"trade_date": trade_date, "ts_code": symbols})
-        return BarTensorWindow(frame, {GRAPH_KEY: graphs}, {GRAPH_KEY: self.feature_columns})
+        tensors, columns = self._window_inputs(graphs, bars)
+        return BarTensorWindow(frame, tensors, columns)
 
     def close(self):
         self.visibility.clear()
+
+
+NODE_FEATURES = ("degree_fraction", "two_hop_fraction", "clustering", "bar_zscore", "ci_zscore")
+
+
+def _time_zscore(values):
+    mean = values.mean(axis=-1, keepdims=True)
+    scale = values.std(axis=-1, keepdims=True)
+    return (values - mean) / np.where(scale > 0, scale, 1)
+
+
+class VisibilityNodeProvider(VisibilityGraphProvider):
+    """Prepare graph roles and two-hop collective influence once per window."""
+
+    packed_tensor_keys = frozenset()
+    requires_full_cross_section = True
+
+    def __init__(self, config):
+        super().__init__(config)
+        length = self.lookback_sessions
+        self.left, self.right = np.triu_indices(length, k=1)
+        self.diagonal = np.eye(length, dtype=bool)
+        self.feature_columns = [
+            f"{column}__{feature}__{step}"
+            for column in COLUMNS for step in range(length) for feature in NODE_FEATURES
+        ]
+
+    def dataset_identity(self):
+        return {**super().dataset_identity(), "node_features": list(NODE_FEATURES),
+                "collective_influence_distance": 2, "node_normalization": "per_window"}
+
+    def empty_tensor_window(self, trade_date=None):
+        shape = (0, len(COLUMNS), self.lookback_sessions, len(NODE_FEATURES))
+        return BarTensorWindow(pd.DataFrame(columns=["trade_date", "ts_code"]),
+                               {"bar": np.empty(shape, dtype=np.float32)}, {"bar": self.feature_columns})
+
+    def _window_inputs(self, graphs, bars):
+        length = self.lookback_sessions
+        edges = np.unpackbits(graphs, axis=-1, count=len(self.left), bitorder="little")
+        adjacency = np.zeros((*graphs.shape[:2], length, length), dtype=np.uint8)
+        adjacency[..., self.left, self.right] = edges
+        adjacency[..., self.right, self.left] = edges
+        degree = adjacency.sum(axis=-1, dtype=np.int32)
+        two_step = adjacency @ adjacency
+        shell = (two_step > 0) & (adjacency == 0) & ~self.diagonal
+        excess = np.maximum(degree - 1, 0)
+        ci = excess * (shell @ excess[..., None]).squeeze(-1)
+        closed_paths = (two_step * adjacency).sum(axis=-1, dtype=np.int32)
+        degree_pairs = degree * (degree - 1)
+        clustering = closed_paths / np.maximum(degree_pairs, 1)
+        values = np.stack((degree / (length - 1), shell.sum(axis=-1) / (length - 1),
+                           clustering, _time_zscore(bars.swapaxes(1, 2)), _time_zscore(ci)), axis=-1)
+        return {"bar": values.astype(np.float32)}, {"bar": self.feature_columns}

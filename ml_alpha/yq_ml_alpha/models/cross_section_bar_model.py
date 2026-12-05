@@ -29,6 +29,8 @@ class CrossSectionBarAlphaModel(DatewiseICBarAlphaModel):
     over arbitrary stock minibatches or across different sample dates.
     """
 
+    validation_loss_name = "negative_full_date_pearson_ic"
+
     def fit(self, train_data, valid_data, context):
         raise ValueError("cross-section models require full-cross-section DatasetBundle inputs")
 
@@ -49,18 +51,24 @@ class CrossSectionBarAlphaModel(DatewiseICBarAlphaModel):
         self._check_bundle(valid_bundle)
         super().fit_bundle(train_bundle, valid_bundle, context)
 
+    def _input_shape(self):
+        return self.params["sequence_length"], self.params["input_size"]
+
     def _host_batches(self, torch, frame, tensor, rows, context):
         start, end = int(rows[0]), int(rows[-1]) + 1
         values = tensor[start:end] if tensor is not None and end - start == len(rows) else None
         if (values is None or values.dtype != np.float32 or not values.flags.writeable
                 or not np.isfinite(values).all()):
-            values = _bar_tensor_batch(frame, context.feature_columns, rows, self.params, tensor)
-        expected = self.params["sequence_length"], self.params["input_size"]
+            values = self._gather_host_rows(frame, tensor, rows, context)
+        expected = self._input_shape()
         if values.shape[1:] != expected:
-            raise ValueError(f"cross-section encoder expects tensor shape [N,{expected[0]},{expected[1]}]")
+            raise ValueError(f"cross-section encoder expects trailing tensor dimensions {expected}")
         batch_size = self.params["batch_size"]
         return tuple(torch.from_numpy(values[start:start + batch_size])
                      for start in range(0, len(values), batch_size))
+
+    def _gather_host_rows(self, frame, tensor, rows, context):
+        return _bar_tensor_batch(frame, context.feature_columns, rows, self.params, tensor)
 
     def _encode_batches(self, torch, batches, device):
         from torch.utils.checkpoint import checkpoint
@@ -76,13 +84,19 @@ class CrossSectionBarAlphaModel(DatewiseICBarAlphaModel):
 
         for host in batches:
             if use_checkpoint:
-                encoded.append(checkpoint(encode, host, token, preserve_rng_state=True))
+                encoded.append(checkpoint(encode, host, token, use_reentrant=True, preserve_rng_state=True))
             else:
                 encoded.append(self.model.encode(host.to(device)))
         return torch.cat(encoded, dim=0)
 
     def _training_loss_encoded(self, torch, encoded, target):
         return _negative_ic_loss(torch, self.model.forward_encoded(encoded), target)
+
+    def _validation_loss(self, torch, score, target):
+        return _negative_ic_loss(torch, score, target)
+
+    def _prediction_scores(self, values):
+        return values
 
     def _prepare_labels(self, frame, context):
         return frame[context.label_column].to_numpy(dtype="float32", na_value=np.nan)
@@ -105,7 +119,7 @@ class CrossSectionBarAlphaModel(DatewiseICBarAlphaModel):
                 score = self.model.forward_encoded(encoded)
                 if not bool(torch.isfinite(score).all()):
                     raise ValueError("non-finite graph validation scores")
-                loss = _negative_ic_loss(torch, score, target.to(device))
+                loss = self._validation_loss(torch, score, target.to(device))
                 if loss is not None:
                     losses.append(float(loss.item()))
         return float(np.mean(losses)) if losses else None
@@ -185,7 +199,7 @@ class CrossSectionBarAlphaModel(DatewiseICBarAlphaModel):
             "train_dates": len(train_batches), "valid_dates": len(valid_batches),
             "epochs_run": len(self.loss_history), "best_epoch": best_epoch, "best_loss": best_loss,
             "graph_scope": "all_eligible_stocks_per_date_including_unlabeled_nodes",
-            "validation_loss": "negative_full_date_pearson_ic",
+            "validation_loss": self.validation_loss_name,
             "encoder_chunk_size": self.params["batch_size"],
             "graph_chunk_size": self.params.get("graph_chunk_size"),
             "gradient_checkpointing": self.params["gradient_checkpointing"],
@@ -212,7 +226,7 @@ class CrossSectionBarAlphaModel(DatewiseICBarAlphaModel):
                         pred, factors = self._scores_and_components_encoded(encoded)
                         components[rows] = factors.cpu().numpy()
                     else:
-                        pred = self.model.forward_encoded(encoded)
+                        pred = self._prediction_scores(self.model.forward_encoded(encoded))
                     if not bool(torch.isfinite(pred).all()):
                         raise ValueError("non-finite graph prediction scores")
                     scores.loc[rows] = pred.cpu().numpy().astype("float32")

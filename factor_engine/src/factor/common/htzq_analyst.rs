@@ -133,6 +133,9 @@ impl Factor for HtzqAnalyst {
         if matches!(self.0, Output::RatingRoe | Output::Revision) {
             tags.extend(["fundamental", "pit"]);
         }
+        if matches!(self.0, Output::RatingSize | Output::RatingReversal) {
+            tags.push("deprecated");
+        }
         let detail = match self.0 {
             Output::Coverage => "Month-end three-calendar-month distinct report/author/institution counts (uncovered stocks zero), separately regress on three-month valid daily means of ln(total_mv), adjusted RET20 and turnover_rate_f plus SW L1. Zscore the three residuals, require all, equally average; no second neutralization. No institutional holdings regressor.",
             Output::Revision => "Daily three-calendar-month revisions of annual Q4 NP in ten-thousand yuan; forecast year=prior calendar year through Apr30 inclusive, current year from May1. Average deduplicated institution-day predictions and subtract strictly previous same-year prediction within twelve calendar months. Innovative revision must also exceed/fall below SAME absolute-year consensus on last trading day STRICTLY BEFORE report. Ratio denominators count all distinct finite-NP reports for target year, including unpaired reports; numerator counts corresponding reports of upward institution-day revisions. Mean amounts use institution-day events. Regress four raw metrics on adjusted three-calendar-month return, zscore residuals, require all four, equally average; then SW L1/Barra SIZE neutralize daily.",

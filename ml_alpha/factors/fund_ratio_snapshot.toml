@@ -12,8 +12,8 @@ frequency = "daily"
 base_root = "data/chn_stock_data/daily/pv"
 
 [dates]
-train = [20130101, 20251231]
-predict = [20180101, 20260424]
+train = [20110101, 20251231]
+predict = [20160101, 20260424]
 
 [sample]
 train_frequency = "5"

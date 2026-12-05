@@ -80,6 +80,7 @@ impl Factor for Output {
         let mut tags = vec![
             "HAZQ",
             "nonlinear",
+            "deprecated",
             "monthly_update",
             "daily",
             "neutralize",

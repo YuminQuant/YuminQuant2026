@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 
 from yq_ml_alpha.models.base import AlphaModel
-from yq_ml_alpha.output import artifact_io
+from yq_ml_alpha.output.diagnostics import write_training_diagnostics
 
 
 def _cross_sections(frame, context):
@@ -109,6 +109,7 @@ class IPCADailyModel(AlphaModel):
         loss_history = []
         previous = np.inf
         rows = int(counts.sum())
+        window_id = context.artifact_dir.name
         for iteration in range(1, iterations + 1):
             gamma = _estimate_loadings(factors, grams, moments, ridge)
             factors = _estimate_factor_returns(gamma, grams, moments, ridge)
@@ -116,7 +117,7 @@ class IPCADailyModel(AlphaModel):
             residual = target_squares - 2 * np.einsum("ti,ti->t", fitted, moments)
             residual += np.einsum("ti,tij,tj->t", fitted, grams, fitted, optimize=True)
             mse = max(0.0, float(residual.sum() / rows))
-            loss_history.append({"iteration": iteration, "train_reconstruction_mse": mse})
+            loss_history.append({"window_id": window_id, "iteration": iteration, "train_reconstruction_mse": mse})
             if context.diagnostics.get("print_epoch"):
                 print(f"ipca iteration={iteration} train_reconstruction_mse={mse:.8g}", flush=True)
             if np.isfinite(previous) and abs(previous - mse) <= tolerance * max(previous, np.finfo(float).eps):
@@ -128,7 +129,7 @@ class IPCADailyModel(AlphaModel):
         self.feature_columns = tuple(context.feature_columns)
         self.loss_history = loss_history
         self.metrics = {
-            "window_id": context.artifact_dir.name,
+            "window_id": window_id,
             "latent_factors": components,
             "train_rows": rows,
             "train_dates": len(counts),
@@ -144,15 +145,6 @@ class IPCADailyModel(AlphaModel):
         return pd.Series(score, index=data.index, dtype=np.float32)
 
     def write_diagnostics(self, context):
-        paths = []
-        for flag, filename, payload in (
-            ("write_model_info", "model_info.json", self.metrics),
-            ("write_loss_history", "loss_history.json", self.loss_history),
-        ):
-            if context.diagnostics.get(flag):
-                path = context.artifact_dir / filename
-                artifact_io.mkdir(path.parent, parents=True, exist_ok=True)
-                with artifact_io.open_file(path, "w", encoding="utf-8") as output:
-                    json.dump(payload, output, indent=2)
-                paths.append(path)
-        return paths
+        return write_training_diagnostics(
+            context, loss_history=self.loss_history, model_info=self.metrics,
+        )

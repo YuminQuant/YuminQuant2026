@@ -2,25 +2,12 @@
 from __future__ import annotations
 
 import gc
-import json
 from pathlib import Path
 from typing import Any
 
-import pandas as pd
-
 from yq_ml_alpha.models.base import AlphaModel, ModelContext
-from yq_ml_alpha.output import artifact_io
-
-
-def _diagnostics(context: ModelContext) -> dict[str, bool]:
-    raw = dict(context.diagnostics or {})
-    enabled = bool(raw.get("enabled", False))
-    return {
-        "enabled": enabled,
-        "print_epoch": enabled and bool(raw.get("print_epoch", False)),
-        "write_loss_history": enabled and bool(raw.get("write_loss_history", False)),
-        "write_model_info": enabled and bool(raw.get("write_model_info", False)),
-    }
+from yq_ml_alpha.output.diagnostics import diagnostic_options as _diagnostics
+from yq_ml_alpha.output.diagnostics import write_training_diagnostics
 
 
 def _torch_modules():
@@ -69,18 +56,6 @@ class TorchAlphaModel(AlphaModel):
         self.model_info: dict[str, Any] = {}
 
     def write_diagnostics(self, context: ModelContext) -> list[Path]:
-        diagnostics = _diagnostics(context)
-        if not diagnostics["enabled"]:
-            return []
-        artifact_io.mkdir(context.artifact_dir, parents=True, exist_ok=True)
-        written: list[Path] = []
-        if diagnostics["write_loss_history"] and self.loss_history:
-            path = context.artifact_dir / "loss_history.parquet"
-            artifact_io.write_parquet(pd.DataFrame(self.loss_history), path, index=False)
-            written.append(path)
-        if diagnostics["write_model_info"] and self.model_info:
-            path = context.artifact_dir / "model_info.json"
-            with artifact_io.open_file(path, "w", encoding="utf-8") as file:
-                json.dump(self.model_info, file, ensure_ascii=False, indent=2)
-            written.append(path)
-        return written
+        return write_training_diagnostics(
+            context, loss_history=self.loss_history, model_info=self.model_info,
+        )

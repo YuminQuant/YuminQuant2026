@@ -220,6 +220,7 @@ impl FinancialBatchContext {
 #[derive(Clone, Debug, Default)]
 pub struct DataPool {
     trading_calendar: Option<Arc<crate::calendar::TradingCalendar>>,
+    daily_replay_loader: Option<MarketDataLoader>,
     future_minute_input: Option<Arc<FutureMinuteInput>>,
     future_minute_coverage: Option<Arc<(BTreeSet<i32>, BTreeSet<String>)>>,
     future_minute_days: Option<Arc<HashMap<i32, FutureMinuteDayIndex>>>,
@@ -488,6 +489,7 @@ impl DataPool {
             .map(|request| request.dataset)
             .collect();
         pool.financial_context = financial_context;
+        pool.daily_replay_loader = Some(loader.clone());
         if grouped
             .keys()
             .any(|(dataset, _, _)| needs_stock_universe(*dataset))
@@ -626,6 +628,7 @@ impl DataPool {
     pub fn with_target_dates(&self, target_dates: &[i32]) -> Self {
         Self {
             trading_calendar: self.trading_calendar.clone(),
+            daily_replay_loader: self.daily_replay_loader.clone(),
             daily: self.daily.clone(),
             daily_panels: self
                 .daily_panels
@@ -663,6 +666,7 @@ impl DataPool {
         let selected = selected_dates.iter().copied().collect::<BTreeSet<_>>();
         Self {
             trading_calendar: self.trading_calendar.clone(),
+            daily_replay_loader: self.daily_replay_loader.clone(),
             daily: self
                 .daily
                 .iter()
@@ -752,6 +756,7 @@ impl DataPool {
 
         Self {
             trading_calendar: self.trading_calendar.clone(),
+            daily_replay_loader: self.daily_replay_loader.clone(),
             daily: self
                 .daily
                 .iter()
@@ -980,6 +985,17 @@ impl DataPool {
             .map(|context| context.profile())
     }
 
+    /// Replay one bounded batch through the usual daily input loader.
+    pub(crate) fn load_daily_replay(
+        &self,
+        requests: &[DataRequest],
+        context: &FactorContext,
+    ) -> Result<Self> {
+        let loader = self.daily_replay_loader.as_ref()
+            .ok_or_else(|| err("daily replay loader not available"))?;
+        Self::load(loader, requests, context)
+    }
+
     pub fn index_daily_panel(&self, ts_code: &str) -> Result<&DailyPanel> {
         self.index_daily_panels
             .get(ts_code)
@@ -1015,6 +1031,9 @@ impl DataPool {
     pub fn extend(&mut self, other: Self) {
         if other.trading_calendar.is_some() {
             self.trading_calendar = other.trading_calendar;
+        }
+        if other.daily_replay_loader.is_some() {
+            self.daily_replay_loader = other.daily_replay_loader;
         }
         self.daily.extend(other.daily);
         self.daily_panels.extend(other.daily_panels);

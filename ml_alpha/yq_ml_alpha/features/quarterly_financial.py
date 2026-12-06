@@ -11,7 +11,7 @@ from yq_ml_alpha.data.column_catalog import discovery_resource
 from yq_ml_alpha.data.daily_tensor_sequence import shared_prediction_day
 from yq_ml_alpha.data.filters import TradeFilters
 from yq_ml_alpha.data.quarterly_financial import (
-    BALANCE, CASHFLOW, DEBT_FIELDS, FIELDS, FLOW_STOCKS, KEYS, METRICS, VERSION,
+    BALANCE, CASHFLOW, DEBT_FIELDS, FIELDS, FLOW_STOCKS, KEYS, METRICS, NATIVE_QUARTER_TYPES, VERSION,
 )
 from yq_ml_alpha.data.stores import read_keyed_daily
 from yq_ml_alpha.data.universe import Universe
@@ -142,6 +142,72 @@ class FinancialQuarterlyIndex:
         disclosed = np.where(dates[..., 0] < _DATE_WIDTH, dates[..., 0], dates[..., 1])
         disclosed[disclosed == _DATE_WIDTH] = 0
         return symbols, quarters[:, 1:], values, disclosed
+
+
+class _NativeStatementVersions:
+    def __init__(self, frame, fields, order):
+        self.columns = np.flatnonzero(frame[list(fields)].notna().any(axis=0).to_numpy())
+        fields = [fields[i] for i in self.columns]
+        self.versions = []
+        for report_type in order:
+            rows = frame.loc[frame.report_type.eq(report_type)]
+            if rows.empty:
+                continue
+            rows = rows.sort_values(["stock", "quarter", "available", "update"],
+                                    ascending=[True, True, True, False], kind="stable")
+            rows = rows.drop_duplicates(["stock", "quarter", "available"], keep="first")
+            group = rows.stock.to_numpy(dtype=np.int64) * _PERIOD_WIDTH + rows.quarter.to_numpy(dtype=np.int64)
+            keys = group * _DATE_WIDTH + rows.available.to_numpy(dtype=np.int64)
+            self.versions.append((keys, rows[fields].to_numpy(dtype=np.float32, na_value=np.nan)))
+
+    def fill(self, query, values, first_disclosed):
+        found = np.zeros(query.shape, dtype=bool)
+        first_query = query // _DATE_WIDTH * _DATE_WIDTH
+        for keys, rows in self.versions:
+            index, visible = _lookup(keys, query, _DATE_WIDTH)
+            take = visible & ~found
+            stocks, periods = np.nonzero(take)
+            values[stocks[:, None], periods[:, None], self.columns] = rows[index[take]]
+            found |= visible
+            first = keys[np.minimum(keys.searchsorted(first_query), len(keys) - 1)] % _DATE_WIDTH
+            np.minimum(first_disclosed, np.where(visible, first, _DATE_WIDTH), out=first_disclosed)
+
+
+class NativeFinancialQuarterlyIndex:
+    """Select whole PIT statement rows with the Rust report-type precedence."""
+
+    def __init__(self, frame, fields):
+        self.fields = tuple(fields)
+        self.codes = pd.Index(sorted(frame.ts_code.unique()))
+        frame["stock"] = self.codes.get_indexer(frame.ts_code)
+        frame["quarter"] = _quarter(frame.end_date.to_numpy(dtype=np.int64))
+        # Unavailable columns stay in the configured schema even when no annual file has them populated.
+        frame = frame.reindex(columns=list(dict.fromkeys([*frame.columns, *self.fields])))
+        self.statements = [
+            _NativeStatementVersions(rows, self.fields, NATIVE_QUARTER_TYPES[statement])
+            for statement, rows in frame.groupby("statement", sort=False, observed=True)
+        ]
+        anchors = frame.sort_values(["stock", "available", "quarter"], kind="stable")
+        self.anchor_keys = (
+            anchors.stock.to_numpy(dtype=np.int64) * _DATE_WIDTH + anchors.available.to_numpy(dtype=np.int64)
+        )
+        self.anchor_quarters = anchors.groupby("stock", sort=False).quarter.cummax().to_numpy(dtype=np.int64)
+
+    def snapshot(self, date, symbols, *, anchor_at_due=True):
+        codes = self.codes.get_indexer(symbols)
+        index, visible = _lookup(self.anchor_keys, codes * _DATE_WIDTH + date, _DATE_WIDTH)
+        symbols, codes = symbols[visible], codes[visible]
+        anchors = self.anchor_quarters[index[visible]]
+        if anchor_at_due:
+            anchors = np.maximum(anchors, _due_quarter(date))
+        quarters = anchors[:, None] - np.arange(11, -1, -1)
+        query = (codes[:, None] * _PERIOD_WIDTH + quarters) * _DATE_WIDTH + date
+        values = np.full((*query.shape, len(self.fields)), np.nan, dtype=np.float32)
+        disclosed = np.full(query.shape, _DATE_WIDTH, dtype=np.int32)
+        for statement in self.statements:
+            statement.fill(query, values, disclosed)
+        disclosed[disclosed == _DATE_WIDTH] = 0
+        return symbols, quarters, values, disclosed
 
 
 def _latest(values, allowed):

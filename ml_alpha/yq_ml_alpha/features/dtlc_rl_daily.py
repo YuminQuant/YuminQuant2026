@@ -5,14 +5,14 @@ import numpy as np
 import pandas as pd
 
 from yq_ml_alpha.data.daily_tensor_sequence import DailyTensorSequence, shared_prediction_day
-from yq_ml_alpha.data.quarterly_financial import DEBT_FIELDS, load_formal_financial_events
+from yq_ml_alpha.data.quarterly_financial import DEBT_FIELDS, load_native_quarterly_events
 from yq_ml_alpha.data.stores import read_keyed_daily
 from yq_ml_alpha.data.universe import Universe
 from yq_ml_alpha.features.daily_sequence import DailySequenceProvider
 from yq_ml_alpha.features.price_volume_instruments import (
     PRICE_VOLUME_COLUMNS, PRICE_VOLUME_SESSIONS, price_volume_ema_weights, price_volume_instruments,
 )
-from yq_ml_alpha.features.quarterly_financial import FinancialQuarterlyIndex
+from yq_ml_alpha.features.quarterly_financial import NativeFinancialQuarterlyIndex
 from yq_ml_alpha.features.transforms import zscore_observed
 from yq_ml_alpha.output.parquet_reader import transient_parquet_tables
 
@@ -211,13 +211,13 @@ class DtlcRlHistory(DailyTensorSequence):
     def prepare_financial(self, year):
         if year <= self.financial_through:
             return
-        events = load_formal_financial_events(
+        events = load_native_quarterly_events(
             self.data_root, self.financial_through + 1, year, FINANCIAL_FIELDS,
         )
         self.financial_events = pd.concat((self.financial_events, events), ignore_index=True)
         if self.financial_events.empty:
             raise ValueError("DTLC requires PIT financial statement events")
-        self.financial = FinancialQuarterlyIndex(self.financial_events.copy(), FINANCIAL_FIELDS)
+        self.financial = NativeFinancialQuarterlyIndex(self.financial_events.copy(), FINANCIAL_FIELDS)
         self.financial_through = year
 
     def _theta(self, day, symbols):
@@ -271,4 +271,4 @@ class DtlcRlDailyProvider(DailySequenceProvider):
     def dataset_identity(self):
         return {"beta": BETA_COLUMNS, "alpha": PRICE_VOLUME_COLUMNS, "theta": THETA_COLUMNS,
                 "market": MARKET_COLUMNS, "benchmark": "equal_weight_ex_bj_ex_st_since_2016",
-                "financial_time": "point-in-time-formal"}
+                "financial_time": "point-in-time-native-quarter"}

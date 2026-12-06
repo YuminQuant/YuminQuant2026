@@ -6,11 +6,11 @@ import numpy as np
 import pandas as pd
 
 from yq_ml_alpha.data.daily_tensor_sequence import DailyTensorSequence, shared_prediction_day
-from yq_ml_alpha.data.quarterly_financial import load_formal_financial_events
+from yq_ml_alpha.data.quarterly_financial import load_native_quarterly_events
 from yq_ml_alpha.data.stores import read_keyed_daily
 from yq_ml_alpha.features.daily_sequence import DailySequenceProvider
 from yq_ml_alpha.features.industry_membership import IndustryMembership
-from yq_ml_alpha.features.quarterly_financial import FinancialQuarterlyIndex
+from yq_ml_alpha.features.quarterly_financial import NativeFinancialQuarterlyIndex
 from yq_ml_alpha.features.price_volume_instruments import (
     PRICE_VOLUME_COLUMNS, price_volume_ema_weights, price_volume_instruments,
 )
@@ -168,11 +168,11 @@ class DafatHistory(DailyTensorSequence):
     def prepare_financial(self, year):
         if year <= self.financial_through:
             return
-        frame = load_formal_financial_events(self.data_root, self.financial_through + 1, year, FINANCIAL_FIELDS)
+        frame = load_native_quarterly_events(self.data_root, self.financial_through + 1, year, FINANCIAL_FIELDS)
         self.financial_events = pd.concat((self.financial_events, frame), ignore_index=True)
         if self.financial_events.empty:
             raise ValueError("DAFAT requires point-in-time formal financial statements")
-        self.financial = FinancialQuarterlyIndex(self.financial_events.copy(), FINANCIAL_FIELDS)
+        self.financial = NativeFinancialQuarterlyIndex(self.financial_events.copy(), FINANCIAL_FIELDS)
         self.financial_through = year
 
     def _valuation(self, period):
@@ -235,5 +235,5 @@ class DafatDailyProvider(DailySequenceProvider):
 
     def dataset_identity(self):
         return {"daily_columns": self.sequence.columns, "quarterly_columns": [*FINANCIAL_FIELDS, *VALUATIONS],
-                "financial_time": "point-in-time-formal", "valuation_time": "quarter_end",
+                "financial_time": "point-in-time-native-quarter", "valuation_time": "quarter_end",
                 "industry": "shenwan_l1"}

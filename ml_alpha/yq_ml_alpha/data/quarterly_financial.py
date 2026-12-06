@@ -38,6 +38,8 @@ VERSION = "financial_pit_quarterly_v1"
 FLOW_STOCKS = ("c_cash_equ_beg_period", "c_cash_equ_end_period")
 FORMAL = ("income", "balancesheet", "cashflow")
 LOW_PRIORITY = ("forecast", "express")
+# Same source-specific precedence as factor_engine's ReportTypePreference.
+NATIVE_QUARTER_TYPES = {"income": (3, 2), "balancesheet": (1, 4), "cashflow": (3, 2)}
 
 
 def _date(values):
@@ -110,7 +112,7 @@ def _event_rows(frame, source, fields=None):
     return frame.reindex(columns=[*KEYS, "update", *(FIELDS if fields is None else fields)])
 
 
-def _read_source(root, year, name, fields=None):
+def _read_statement(root, year, name, fields=None):
     path = root / "chn_stock_data" / name / f"{year}.parquet"
     base = ["ts_code", "end_date", "ann_date"]
     values = _selected_source_columns(name, fields)
@@ -128,7 +130,42 @@ def _read_source(root, year, name, fields=None):
             raise
         print(f"derive-financial-pit year={year} optional={name} missing", flush=True)
         return None
-    return _event_rows(frame, name, fields)
+    return frame
+
+
+def _read_source(root, year, name, fields=None):
+    frame = _read_statement(root, year, name, fields)
+    return None if frame is None else _event_rows(frame, name, fields)
+
+
+def load_native_quarterly_events(root, first_year, last_year, fields):
+    """Read original single-quarter flows and consolidated balance-sheet versions."""
+    fields = tuple(fields)
+    if not fields or not set(fields).issubset((*FIELDS, *FORMAL_EXTRA_FIELDS)):
+        raise ValueError("invalid native quarterly financial field selection")
+    jobs = [(year, name) for year in range(first_year, last_year + 1) for name in NATIVE_QUARTER_TYPES
+            if _selected_source_columns(name, fields)]
+
+    def read(job):
+        year, name = job
+        frame = _read_statement(root, year, name, fields)
+        kind = pd.to_numeric(frame["report_type"], errors="coerce")
+        frame = frame.loc[kind.isin(NATIVE_QUARTER_TYPES[name])].copy()
+        announcement = _date(frame["ann_date"])
+        actual = _date(frame["f_ann_date"])
+        # Match FinancialPitIndex: the actual disclosure date takes precedence.
+        frame["available"] = actual.fillna(announcement)
+        frame["end_date"] = _date(frame["end_date"])
+        frame["report_type"] = kind.loc[frame.index].astype("int8")
+        frame["update"] = pd.to_numeric(frame["update_flag"], errors="coerce").fillna(0)
+        frame["statement"] = name
+        frame = frame.dropna(subset=["ts_code", "end_date", "available"])
+        frame = frame.loc[frame.end_date.mod(10000).isin([331, 630, 930, 1231])]
+        columns = _selected_source_columns(name, fields)
+        frame[columns] = frame[columns].apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan)
+        return frame[["ts_code", "end_date", "available", "statement", "report_type", "update", *columns]]
+
+    return pd.concat(io.ordered_io_map(read, jobs, root=root), ignore_index=True)
 
 
 def load_formal_financial_events(root, first_year, last_year, fields):

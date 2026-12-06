@@ -791,6 +791,17 @@ label = "future_vwap_return_20d"
 tags = ["e2e", "DWZQ", "fundamental", "quarterly_financial", "gru"]
 
 [[factors]]
+factor_id = "multigranularity_biagru"
+config = "factors/multigranularity_biagru.toml"
+status = "active"
+display_name = "Haitong Daily and 30-Minute Bidirectional Attention GRU"
+model_class = "yq_ml_alpha.models.multigranularity_biagru_model.MultigranularityBiAGRUModel"
+description = "Equal-weights independently fitted daily and 30-minute bidirectional attention GRUs."
+output = "data/factors/stock/daily"
+label = "future_vwap_return_10d"
+tags = ["e2e", "HTSEC", "biagru", "rawbar", "30m", "mse_loss"]
+
+[[factors]]
 factor_id = "fund_market_cap_sequence"
 config = "factors/fund_market_cap_sequence.toml"
 status = "active"

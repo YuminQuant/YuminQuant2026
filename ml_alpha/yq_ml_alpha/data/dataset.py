@@ -438,8 +438,7 @@ class DatasetBuilder:
             )
         provider = self.feature_provider
         resnet_panel = isinstance(provider, ResNetPanelProvider)
-        lookback = (max(panel.lookback_sessions for _, panel in provider.panels)
-                    if isinstance(provider, MultiBarPanelProvider) else provider.lookback_sessions)
+        lookback = provider.lookback_sessions
         for date_idx, trade_date in enumerate(dates, start=1):
             history_dates = _bar_history(calendar, trade_date, lookback)
             if resnet_panel:
@@ -778,6 +777,8 @@ def _select_tensors_by_symbols(
 
 
 def _take_tensor_rows(tensors: dict[str, np.ndarray], keep: np.ndarray) -> dict[str, np.ndarray]:
+    if keep.dtype == bool and keep.all():
+        return tensors
     return {key: value[keep] for key, value in tensors.items()}
 
 

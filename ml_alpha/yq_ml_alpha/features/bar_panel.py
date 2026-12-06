@@ -64,12 +64,17 @@ class BarPanelProvider(FeatureProvider):
         self.output_features = BAR_FEATURES if is_all_column_request(columns) else list(columns)
         self._daily = self.source_frequency in {"daily", "day", "1d"}
         self._single_daily_bar = self._daily and self.bar_size == 1
+        derived_minute = self.source_frequency in {"minute_bar", "derived_minute"}
         self.uses_turnover = "turnover" in self.output_features
         if self.uses_turnover:
-            if self.source_frequency not in {"minute_bar", "derived_minute"}:
+            if not derived_minute:
                 raise ValueError("interval turnover requires derived minute bars")
             self.daily_basic_root = _project_path(params["daily_basic_root"])
-        _validate_features(self.output_features, extra=("turnover",) if self.uses_turnover else ())
+        extra = ["turnover"] if self.uses_turnover else []
+        if self._single_daily_bar or derived_minute:
+            extra.append("amount")
+        _validate_features(self.output_features, extra=extra)
+        self._prepared_minute = derived_minute and (self.uses_turnover or "amount" in self.output_features)
         self.steps_per_session = _steps_per_session(
             self.source_frequency,
             self.bar_size,
@@ -82,7 +87,7 @@ class BarPanelProvider(FeatureProvider):
         self._session_cache: OrderedDict[Any, pd.DataFrame] = OrderedDict()
         self._tensor_blocks = OrderedDict()
         self._tensor_symbols = {}
-        if self._single_daily_bar or self.uses_turnover:
+        if self._single_daily_bar or self._prepared_minute:
             self.prefetch_sessions = self._prefetch_prepared_sessions
 
     def load(self, trade_date: int) -> pd.DataFrame:
@@ -106,15 +111,22 @@ class BarPanelProvider(FeatureProvider):
         yield
 
     def _read_prepared_session(self, date):
-        if self.uses_turnover:
-            bar_values = [name for name in self.output_features if name not in {"turnover", "volume"}]
-            projected = ["ts_code", "bar_index", "volume", *bar_values]
-            frame = _read_derived_minute_session(self.root, date, self.bar_size, columns=projected)
-            basic = read_keyed_daily(self.daily_basic_root, date, ["free_share"])
-            frame = frame.assign(turnover=derived_minute_free_float_turnover(frame, basic))
-            return _derived_minute_session_to_wide(frame, self.steps_per_session, self.strict,
-                                                   features=self.output_features)
+        if self._prepared_minute:
+            frame = self._read_prepared_minute_bars(date)
+            return _derived_minute_session_to_wide(
+                frame, self.steps_per_session, self.strict, features=self.output_features,
+            )
         return self._prepare_daily_bar_columns(read_daily(self.root, date, DAILY_REQUIRED_COLUMNS))
+
+    def _read_prepared_minute_bars(self, date):
+        bar_values = [name for name in self.output_features if name not in {"turnover", "volume"}]
+        frame = _read_derived_minute_session(
+            self.root, date, self.bar_size, columns=["ts_code", "bar_index", "volume", *bar_values],
+        )
+        if self.uses_turnover:
+            basic = read_keyed_daily(self.daily_basic_root, date, ["free_share"])
+            frame["turnover"] = derived_minute_free_float_turnover(frame, basic)
+        return frame
 
     def _prepare_daily_bar_columns(self, source):
         frame = source.rename(columns={"vol": "volume"})
@@ -201,7 +213,7 @@ class BarPanelProvider(FeatureProvider):
         st_symbols_by_date: dict[int, set[str]],
         progress: ProgressCallback | None,
     ) -> pd.DataFrame:
-        if self.uses_turnover:
+        if self._prepared_minute:
             window = self._load_minute_tensor_window(trade_date, history, "bar", exclude_bj, st_symbols_by_date, progress)
             return self._tensor_window_to_frame(window)
         frames = []
@@ -225,7 +237,7 @@ class BarPanelProvider(FeatureProvider):
         st_symbols_by_date: dict[int, set[str]],
         progress: ProgressCallback | None,
     ) -> BarTensorWindow:
-        if self.uses_turnover:
+        if self._prepared_minute:
             sessions = self._prepared_sessions(history)
             return self._prepared_tensor_window(trade_date, sessions, tensor_key, exclude_bj, st_symbols_by_date, history)
         sessions: list[pd.DataFrame] = []
@@ -596,6 +608,10 @@ class MultiBarPanelProvider(FeatureProvider):
     def load(self, trade_date: int) -> pd.DataFrame:
         raise NotImplementedError("MultiBarPanelProvider requires load_window(..., history_dates=...)")
 
+    @property
+    def lookback_sessions(self) -> int:
+        return max(panel.lookback_sessions for _, panel in self.panels)
+
     def required_history_dates(self, history_dates: list[int]) -> list[int]:
         required: list[int] = []
         seen: set[int] = set()
@@ -926,17 +942,13 @@ def _aggregate_daily_bars(frame: pd.DataFrame, bar_size: int, steps_per_session:
 
 
 def _bars_to_wide(agg: pd.DataFrame, steps_per_session: int, strict: bool, *, features=BAR_FEATURES) -> pd.DataFrame:
-    pieces = []
-    for feature in features:
-        pivot = agg.pivot(index="ts_code", columns="__bar_idx", values=feature)
-        pivot = pivot.reindex(columns=list(range(steps_per_session)))
-        pivot.columns = [_session_column(feature, int(idx)) for idx in pivot.columns]
-        pieces.append(pivot)
-    wide = pd.concat(pieces, axis=1).reset_index()
+    bars = range(steps_per_session)
+    columns = pd.MultiIndex.from_product([features, bars])
+    wide = agg.pivot(index="ts_code", columns="__bar_idx", values=list(features)).reindex(columns=columns)
+    wide.columns = pd.Index([_session_column(feature, idx) for feature, idx in columns], name="__bar_idx")
     if strict:
-        needed = [_session_column(feature, idx) for idx in range(steps_per_session) for feature in features]
-        wide = wide.dropna(subset=needed)
-    return wide.reset_index(drop=True)
+        wide = wide.dropna()
+    return wide.reset_index()
 
 
 def _minute_of_day(values: pd.Series) -> pd.Series:
@@ -1021,17 +1033,14 @@ def _scale_tensor(values: np.ndarray, scale: str) -> np.ndarray:
 
 
 def _align_tensor_rows(tensor: np.ndarray, source_symbols: list[str], target_symbols: list[str]) -> np.ndarray:
+    if source_symbols == target_symbols:
+        return tensor
+    source_positions = pd.Index(source_symbols).get_indexer(target_symbols)
+    present = source_positions >= 0
+    if present.all():
+        return tensor[source_positions]
     output = np.full((len(target_symbols), tensor.shape[1], tensor.shape[2]), np.nan, dtype="float32")
-    source_pos = {symbol: idx for idx, symbol in enumerate(source_symbols)}
-    take_source = []
-    take_target = []
-    for target_idx, symbol in enumerate(target_symbols):
-        source_idx = source_pos.get(symbol)
-        if source_idx is not None:
-            take_source.append(source_idx)
-            take_target.append(target_idx)
-    if take_source:
-        output[np.asarray(take_target, dtype=np.int64)] = tensor[np.asarray(take_source, dtype=np.int64)]
+    output[present] = tensor[source_positions[present]]
     return output
 
 

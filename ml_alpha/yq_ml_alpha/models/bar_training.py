@@ -99,7 +99,7 @@ def fit_bar_panel(
     missing_loss_error, validation_forward=None, train_full_date=False, require_valid_loss=False,
     min_delta=1e-12, chronological_training=False, profile_batches=False,
     target_columns=None, start_epoch=None, first_selection_epoch=1, prepared_inputs=False,
-    validation_loss_on_device=False, epoch_observer=None,
+    validation_loss_on_device=False, epoch_observer=None, pointwise_loss=False,
 ):
     torch, nn = _torch_modules()
     alpha.params = alpha._normalize_params(context.model_params)
@@ -124,6 +124,7 @@ def fit_bar_panel(
     valid_groups = _date_groups(valid_data) if not valid_data.empty else {}
     train_index = train_data.index
     positional_index = np.array_equal(train_index, np.arange(len(train_index)))
+    min_rows = 1 if pointwise_loss else 2
     target_columns = context.label_column if target_columns is None else target_columns
     train_labels = train_data[target_columns].to_numpy(dtype="float32", na_value=np.nan, copy=True)
     valid_labels = {date: valid_data.loc[rows, target_columns].to_numpy(
@@ -155,18 +156,20 @@ def fit_bar_panel(
 
         for trade_date in date_order:
             rows = train_groups[trade_date]
-            if len(rows) < 2:
+            if len(rows) < min_rows:
                 continue
             batch_size = int(alpha.params["batch_size"])
             if train_full_date:
                 batches = (rows,)
+            elif pointwise_loss:
+                batches = (rows[start:start + batch_size] for start in range(0, len(rows), batch_size))
             elif chronological_rng is not None:
                 shuffled = chronological_rng.permutation(rows)
                 batches = (shuffled[start:start + batch_size] for start in range(0, len(shuffled), batch_size))
             else:
                 batches = _date_batches(rows, batch_size, rng)
             for batch_rows in batches:
-                if len(batch_rows) < 2:
+                if len(batch_rows) < min_rows:
                     continue
                 x_tensor = y_tensor = loss = None
                 try:
@@ -207,6 +210,7 @@ def fit_bar_panel(
             labels=valid_labels,
             prepared_inputs=prepared_inputs,
             loss_on_device=validation_loss_on_device,
+            min_rows=min_rows,
         )
         if require_valid_loss and valid_loss is None:
             raise ValueError(missing_loss_error)
@@ -290,7 +294,7 @@ def fit_bar_panel(
 
 def evaluate_bar_panel(
     torch, model, frame, groups, context, params, device, tensor: np.ndarray | None = None, *, loss_fn, forward=None,
-    timings=None, labels=None, prepared_inputs=False, loss_on_device=False,
+    timings=None, labels=None, prepared_inputs=False, loss_on_device=False, min_rows=2,
 ) -> float | None:
     predict = model if forward is None else forward(model)
     measure = timings.measure if timings is not None else _without_timing
@@ -304,7 +308,7 @@ def evaluate_bar_panel(
             return predict(x_tensor)
 
     return evaluate_date_batches(torch, model, frame, groups, context, params, predict_rows, loss_fn=loss_fn,
-                                 timings=timings, labels=labels, loss_on_device=loss_on_device)
+                                 timings=timings, labels=labels, loss_on_device=loss_on_device, min_rows=min_rows)
 
 
 def _training_bar_rows(frame, columns, rows, params, tensor, prepared):
@@ -316,7 +320,7 @@ def _training_bar_rows(frame, columns, rows, params, tensor, prepared):
 
 
 def evaluate_date_batches(torch, model, frame, groups, context, params, predict_rows, *, loss_fn,
-                          timings=None, labels=None, loss_on_device=False) -> float | None:
+                          timings=None, labels=None, loss_on_device=False, min_rows=2) -> float | None:
     """Bound forward-pass memory while evaluating each full date."""
     if frame.empty or not groups:
         return None
@@ -327,7 +331,7 @@ def evaluate_date_batches(torch, model, frame, groups, context, params, predict_
     try:
         with torch.no_grad():
             for date, rows in groups.items():
-                if len(rows) < 2:
+                if len(rows) < min_rows:
                     continue
                 predictions = []
                 for start in range(0, len(rows), int(params["batch_size"])):

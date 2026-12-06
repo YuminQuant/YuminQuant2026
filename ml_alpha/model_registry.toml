@@ -664,6 +664,55 @@ features = "30 completed daily snapshots of price-volume factors and fundamental
 tags = ["HAZQ", "dam_gat", "gru", "factor_combination", "ic_loss"]
 
 [[models]]
+model_id = "mdl_000042"
+alpha_id = "mdl_000042"
+run_id = "mdl_000042"
+config = "models/mdl_000042.toml"
+status = "active"
+display_name = "Price-volume end-to-end Ridge"
+description = "Combines end-to-end factors whose scoring inputs are price-volume or trading data."
+model_class = "yq_ml_alpha.models.regularized_linear_model.RidgeAlphaModel"
+model_family = "ridge"
+label = "future_vwap_return_10d"
+preprocess = "zscore_fill_rank_gauss"
+train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
+features = "factor_frame: ridge_e2e_price_volume"
+tags = ["factor_combination", "price_volume", "ridge"]
+
+[[models]]
+model_id = "mdl_000043"
+alpha_id = "mdl_000043"
+run_id = "mdl_000043"
+config = "models/mdl_000043.toml"
+status = "active"
+display_name = "Manual price-volume XGBoost Optuna"
+description = "Combines formal manually constructed price-volume factors."
+model_class = "yq_ml_alpha.models.xgb_optuna_model.XGBoostOptunaAlphaModel"
+model_family = "xgboost"
+label = "future_vwap_return_10d"
+preprocess = "zscore_fill_rank_gauss"
+train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
+features = "factor_frame: xgb_manual_price_volume"
+tags = ["factor_combination", "price_volume", "optuna", "gpu"]
+
+[[models]]
+model_id = "mdl_000044"
+alpha_id = "mdl_000044"
+run_id = "mdl_000044"
+config = "models/mdl_000044.toml"
+status = "active"
+display_name = "Broad fundamental XGBoost Optuna"
+description = "Combines accounting, analyst, and mixed fundamental/price-volume factors, including end-to-end scores."
+model_class = "yq_ml_alpha.models.xgb_optuna_model.XGBoostOptunaAlphaModel"
+model_family = "xgboost"
+label = "future_vwap_return_20d"
+preprocess = "zscore_fill_rank_gauss"
+train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
+features = "factor_frame: xgb_broad_fundamental"
+tags = ["factor_combination", "fundamental", "optuna", "gpu"]
+
+
+[[models]]
 model_id = "mdl_100000"
 alpha_id = "mdl_100000"
 run_id = "mdl_100000"

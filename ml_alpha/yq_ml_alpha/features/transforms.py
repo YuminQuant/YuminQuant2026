@@ -161,6 +161,23 @@ def _transform_zscore_erfinv_rank(
     )
 
 
+@register_transform("zscore_fill_rank_gauss")
+def _transform_zscore_fill_rank_gauss(frame, feature_columns, label_columns, feature_fill_value):
+    """Standardize observed features, fill before ranking, and keep missing labels."""
+    output = cross_section_zscore_erfinv_rank(frame, label_columns)
+    if frame.empty or not feature_columns:
+        return output
+    values = frame[feature_columns].replace([np.inf, -np.inf], np.nan).astype("float64")
+    grouped = values.groupby(frame["trade_date"], sort=False)
+    mean = grouped.transform("mean")
+    std = grouped.transform("std", ddof=0)
+    scaled = ((values - mean) / std.where(std > 0)).mask(values.notna() & std.eq(0), 0.0)
+    ranks = scaled.fillna(feature_fill_value).groupby(frame["trade_date"], sort=False).rank(method="average")
+    counts = frame.groupby("trade_date", sort=False)["trade_date"].transform("size")
+    output[feature_columns] = _standard_normal_ppf(ranks.sub(0.5).div(counts, axis=0).to_numpy())
+    return output
+
+
 def _zscore_log_rank_series(values: pd.Series) -> pd.Series:
     values = values.replace([np.inf, -np.inf], np.nan)
     ranks = values.rank(method="average", na_option="keep", ascending=True)

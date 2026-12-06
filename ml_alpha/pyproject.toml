@@ -24,6 +24,7 @@ torch = ["torch"]
 optuna = ["optuna"]
 text = ["jieba==0.42.1", "scipy", "xgboost"]
 rrl = ["torch", "scipy>=1.10"]
+siglip = ["torch", "Pillow", "transformers>=4.49,<5", "safetensors", "scikit-learn", "lightgbm"]
 
 [project.scripts]
 yq-ml-alpha = "yq_ml_alpha.cli:main"

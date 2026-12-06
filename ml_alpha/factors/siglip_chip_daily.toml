@@ -1,0 +1,69 @@
+factor_id = "siglip_chip_daily"
+tags = ["SWHYZQ", "siglip", "kline_image", "chip", "ridge"]
+data_root = "data"
+data_version = "siglip_kline_chip_v1"
+
+[output]
+kind = "factor"
+id = "siglip_chip_daily"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
+
+[dates]
+train = [20110101, 20251231]
+predict = [20160101, 20260424]
+
+[sample]
+train_frequency = "5"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "yearly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_vwap_return_20d"
+lookahead_days = 21
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "none"
+feature_fill_value = 0.0
+
+[features]
+type = "siglip_embeddings"
+root = "data/derived/stock/siglip_kline_chip_v1"
+columns = "__all__"
+
+[features.params]
+view = "chip"
+
+[materialize]
+predict_batch_size = 20
+
+[diagnostics]
+enabled = true
+write_model_info = true
+write_window_summary = true
+
+[model]
+name = "siglip_chip_daily"
+class = "yq_ml_alpha.models.siglip_ridge_model.SiglipRidgeModel"
+artifact_dir = "data/model_workspace/siglip_chip_daily/artifacts"
+
+[model.params]
+alpha = 1.0
+fit_intercept = true
+solver = "cholesky"

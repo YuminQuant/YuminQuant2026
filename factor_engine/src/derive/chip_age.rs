@@ -31,6 +31,14 @@ struct Cohort {
 }
 
 const WINDOW: usize = 250;
+const VISUAL_WINDOW: usize = 520;
+const VISUAL_AGE_BOUNDS: &[usize] = &[5, 20, 60, 130, 260];
+const VISUAL_MANIFEST: &str = r#"{"version":"siglip_chip_age_v1","window_trading_days":520,
+    "min_history_sessions":261,"turnover":"turnover_rate_f","replacement":"1-exp(-rate/100)",
+    "grid_log_step":0.01,"price_range_log_relative":[-0.7,0.7],"price_bins":32,
+    "age_ends_sessions":[5,20,60,130,260,520],"normalization":"linear_mass",
+    "initialization":"zero_mass","overflow":"edge_bins","invalid_data":"reset_and_refill_window",
+    "suspension":"explicit_full_day_carry_adjusted_close"}"#;
 
 struct ChipState {
     // Raw surviving masses, NOT normalized between days. Each cohort expires
@@ -47,7 +55,12 @@ impl ChipState {
         }
     }
 
+    #[cfg(test)]
     fn advance(&mut self, turnover: f64, incoming: Distribution, close: f64) -> Result<()> {
+        self.advance_window(turnover, incoming, close, WINDOW)
+    }
+
+    fn advance_window(&mut self, turnover: f64, incoming: Distribution, close: f64, window: usize) -> Result<()> {
         let survive = (-turnover).exp();
         let replace = -(-turnover).exp_m1();
         for cohort in &mut self.ages {
@@ -57,7 +70,7 @@ impl ChipState {
             distribution: incoming,
             weight: replace,
         });
-        if self.ages.len() > WINDOW {
+        if self.ages.len() > window {
             self.ages.pop_back();
         }
         self.adjusted_close = close;
@@ -78,24 +91,29 @@ impl ChipState {
             .sum()
     }
 
+    #[cfg(test)]
     fn features(&self) -> Option<([f32; 128], f64, f64)> {
-        if self.ages.len() != WINDOW
+        self.window_features::<128>(WINDOW, &[2, 10, 100], true)
+    }
+
+    fn window_features<const N: usize>(
+        &self, min_history: usize, age_bounds: &[usize], sqrt_mass: bool,
+    ) -> Option<([f32; N], f64, f64)> {
+        if self.ages.len() < min_history
             || !self.adjusted_close.is_finite()
             || self.adjusted_close <= 0.0
         {
             return None;
         }
-        let mut masses = [0.0_f64; 128];
+        let mut masses = [0.0_f64; N];
         let mut outside = 0.0;
         let mut retained = 0.0;
         let log_close = self.adjusted_close.ln();
+        let mut group = 0;
         for (index, cohort) in self.ages.iter().enumerate() {
-            let group = match index {
-                0..=1 => 0,
-                2..=9 => 1,
-                10..=99 => 2,
-                _ => 3,
-            };
+            if age_bounds.get(group) == Some(&index) {
+                group += 1;
+            }
             for &(bin, shape_mass) in &cohort.distribution {
                 let mass = shape_mass * cohort.weight;
                 retained += mass;
@@ -111,9 +129,10 @@ impl ChipState {
         if !total.is_finite() || total <= 0.0 {
             return None;
         }
-        let mut result = [0.0_f32; 128];
+        let mut result = [0.0_f32; N];
         for (out, mass) in result.iter_mut().zip(masses) {
-            *out = (mass / total).sqrt() as f32;
+            let share = mass / total;
+            *out = if sqrt_mass { share.sqrt() } else { share } as f32;
         }
         Some((result, outside / total, retained))
     }
@@ -220,6 +239,18 @@ pub fn derive_chip_age(
     end: i32,
     date_batch_size: usize,
 ) -> Result<()> {
+    derive_age::<128>(config, start, end, date_batch_size, false)
+}
+
+pub fn derive_siglip_chip_age(
+    config: &EngineConfig, start: i32, end: i32, date_batch_size: usize,
+) -> Result<()> {
+    derive_age::<192>(config, start, end, date_batch_size, true)
+}
+
+fn derive_age<const N: usize>(
+    config: &EngineConfig, start: i32, end: i32, date_batch_size: usize, visual: bool,
+) -> Result<()> {
     if date_batch_size == 0 {
         return Err(err("--date-batch-size must be greater than 0"));
     }
@@ -227,7 +258,12 @@ pub fn derive_chip_age(
         return Err(err("require start-date <= end-date"));
     }
     // No system temporary directory or hidden preprocessing cache is used.
-    let root = config.data_root.join("derived/stock/chip_age");
+    let (folder, window, min_history, age_bounds, manifest_text) = if visual {
+        ("siglip_chip_age_v1", VISUAL_WINDOW, 261, VISUAL_AGE_BOUNDS, VISUAL_MANIFEST)
+    } else {
+        ("chip_age", WINDOW, WINDOW, &[2, 10, 100][..], DATASET_MANIFEST)
+    };
+    let root = config.data_root.join("derived/stock").join(folder);
     let absolute = if root.is_absolute() {
         root.clone()
     } else {
@@ -249,7 +285,7 @@ pub fn derive_chip_age(
     // shard's identity. The scheduler's afterok barrier establishes completeness.
     {
         let _guard = crate::artifact_io::lock(&manifest)?;
-        let expected: serde_json::Value = serde_json::from_str(DATASET_MANIFEST)?;
+        let expected: serde_json::Value = serde_json::from_str(manifest_text)?;
         if manifest.storage_exists() {
             let existing: serde_json::Value =
                 serde_json::from_str(&crate::artifact_io::read_to_string(&manifest)?)?;
@@ -260,7 +296,7 @@ pub fn derive_chip_age(
             }
         } else {
             let temporary = manifest.with_extension(format!("{}.tmp", std::process::id()));
-            crate::artifact_io::write(&temporary, DATASET_MANIFEST)?;
+            crate::artifact_io::write(&temporary, manifest_text)?;
             crate::artifact_io::rename(temporary, &manifest)?;
         }
     }
@@ -269,7 +305,7 @@ pub fn derive_chip_age(
     let first = *targets
         .first()
         .ok_or_else(|| err("no chip-age target trading dates"))?;
-    let dates = calendar.open_dates_between(calendar.warmup_start(first, WINDOW - 1), end);
+    let dates = calendar.open_dates_between(calendar.warmup_start(first, window - 1), end);
     let loader = MarketDataLoader::new(DataCatalog::new(config.data_root.clone()));
     let mut states: BTreeMap<String, ChipState> = BTreeMap::new();
     let run_started = Instant::now();
@@ -327,9 +363,11 @@ pub fn derive_chip_age(
                     let state = states
                         .entry(code.clone())
                         .or_insert_with(|| ChipState::new(f64::NAN));
-                    state.advance(0.0, Distribution::new(), state.adjusted_close)?;
-                    if let Some((features, outside, retained)) = state.features() {
-                        output.push((code, features, outside, retained, state.ages.len()));
+                    state.advance_window(0.0, Distribution::new(), state.adjusted_close, window)?;
+                    if date >= start {
+                        if let Some((features, outside, retained)) = state.window_features::<N>(min_history, age_bounds, !visual) {
+                            output.push((code, features, outside, retained, state.ages.len()));
+                        }
                     }
                     continue;
                 }
@@ -373,10 +411,12 @@ pub fn derive_chip_age(
                 states
                     .entry(code.clone())
                     .or_insert_with(|| ChipState::new(close))
-                    .advance(rate, distribution, close)?;
+                    .advance_window(rate, distribution, close, window)?;
                 let state = &states[&code];
-                if let Some((features, outside, retained)) = state.features() {
-                    output.push((code, features, outside, retained, state.ages.len()));
+                if date >= start {
+                    if let Some((features, outside, retained)) = state.window_features::<N>(min_history, age_bounds, !visual) {
+                        output.push((code, features, outside, retained, state.ages.len()));
+                    }
                 }
             }
             let count = output.len();
@@ -392,7 +432,7 @@ pub fn derive_chip_age(
                     "ts_code".into(),
                     ColumnData::Utf8(output.iter().map(|r| Some(r.0.clone())).collect()),
                 );
-                for i in 0..128 {
+                for i in 0..N {
                     columns.insert(
                         format!("chip_age_{}_{:02}", i / 32, i % 32),
                         ColumnData::F32(output.iter().map(|r| Some(r.1[i])).collect()),

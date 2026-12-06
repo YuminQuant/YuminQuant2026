@@ -484,7 +484,7 @@ fn run_cli() -> Result<()> {
                 },
             )?;
         }
-        "derive-chip-age" => {
+        command @ ("derive-chip-age" | "derive-siglip-chip-age") => {
             let flags = parse_flags(&args[1..])?;
             for key in flags.keys() {
                 if !["asset", "start-date", "end-date", "config", "date-batch-size"].contains(&key.as_str()) {
@@ -499,7 +499,12 @@ fn run_cli() -> Result<()> {
             };
             let config = EngineConfig::discover(flags.get("config").map(PathBuf::from))?;
             let batch_size = flags.get("date-batch-size").map(|v| v.parse::<usize>()).transpose()?.unwrap_or(20);
-            yq_factor_engine::derive::chip_age::derive_chip_age(&config, date("start-date")?, date("end-date")?, batch_size)?;
+            let derive = if command == "derive-siglip-chip-age" {
+                yq_factor_engine::derive::chip_age::derive_siglip_chip_age
+            } else {
+                yq_factor_engine::derive::chip_age::derive_chip_age
+            };
+            derive(&config, date("start-date")?, date("end-date")?, batch_size)?;
         }
         "derive-gfzq-intraday-daily" => {
             let flags = parse_flags(&args[1..])?;
@@ -1870,6 +1875,7 @@ fn print_help() {
     println!("  migrate-factor-files --start-date YYYYMMDD --end-date YYYYMMDD [--factor-root PATH] [--dry-run]");
     println!("  remove-factor-columns --start-date YYYYMMDD --end-date YYYYMMDD --columns IDS [--factor-root PATH]");
     println!("  derive-chip-age --asset stock --start-date YYYYMMDD --end-date YYYYMMDD [--date-batch-size 20] [--config path]");
+    println!("  derive-siglip-chip-age --asset stock --start-date YYYYMMDD --end-date YYYYMMDD [--date-batch-size 20] [--config path]");
     println!("  derive-gfzq-intraday-daily --asset stock --start-date YYYYMMDD --end-date YYYYMMDD [--date-batch-size 120] [--overwrite true|false]");
     println!("  derive-market-difficulty --asset stock --start-date YYYYMMDD --end-date YYYYMMDD [--date-batch-size 120]");
     println!("  derive-chip-dist-tcn --asset stock --start-date YYYYMMDD --end-date YYYYMMDD [--date-batch-size 120] [--threads 2] [--overwrite true|false]");

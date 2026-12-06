@@ -1,6 +1,38 @@
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use std::collections::BTreeMap;
 use yq_factor_engine::operators::cross_sectional::cs_neutralize_regression;
+
+#[pyfunction]
+pub fn percentile_by_group(
+    py: Python<'_>, scores: Vec<Option<f64>>, groups: Vec<i32>,
+) -> PyResult<Vec<Option<f64>>> {
+    if scores.len() != groups.len() {
+        return Err(PyValueError::new_err("scores and industry groups must have the same length"));
+    }
+    Ok(py.allow_threads(|| {
+        let mut sections: BTreeMap<i32, Vec<(usize, f64)>> = BTreeMap::new();
+        for (index, (value, group)) in scores.iter().zip(groups).enumerate() {
+            if let Some(value) = value.filter(|v| v.is_finite() && group >= 0) {
+                sections.entry(group).or_default().push((index, value));
+            }
+        }
+        let mut output = vec![None; scores.len()];
+        for mut rows in sections.into_values().filter(|rows| rows.len() > 1) {
+            rows.sort_unstable_by(|a, b| a.1.total_cmp(&b.1));
+            let mut start = 0;
+            while start < rows.len() {
+                let end = start + rows[start..].partition_point(|row| row.1 == rows[start].1);
+                let rank = (start + end - 1) as f64 / (2.0 * (rows.len() - 1) as f64);
+                for &(index, _) in &rows[start..end] {
+                    output[index] = Some(rank);
+                }
+                start = end;
+            }
+        }
+        output
+    }))
+}
 
 #[pyfunction]
 #[pyo3(signature = (scores, exposures, groups = None, keep_industry_on_constant_size = false))]

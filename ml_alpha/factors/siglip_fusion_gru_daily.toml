@@ -1,0 +1,83 @@
+factor_id = "siglip_fusion_gru_daily"
+tags = ["SWHYZQ", "siglip", "kline_image", "feature_fusion", "gru"]
+data_root = "data"
+data_version = "siglip_kline_r0_v1"
+
+[output]
+kind = "factor"
+id = "siglip_fusion_gru_daily"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
+
+[dates]
+train = [20110101, 20251231]
+predict = [20160101, 20260424]
+
+[sample]
+train_frequency = "5"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "yearly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_vwap_return_20d"
+lookahead_days = 21
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "none"
+feature_fill_value = 0.0
+
+[features]
+type = "siglip_embeddings"
+root = "data/derived/stock/siglip_kline_r0_v1"
+columns = "__all__"
+
+[features.params]
+view = "kline"
+lookback_sessions = 60
+
+[materialize]
+predict_batch_size = 20
+
+[diagnostics]
+enabled = true
+write_model_info = true
+write_window_summary = true
+
+[model]
+name = "siglip_fusion_gru_daily"
+class = "yq_ml_alpha.models.siglip_fusion_model.SiglipFusionModel"
+artifact_dir = "data/model_workspace/siglip_fusion_gru_daily/artifacts"
+
+[model.params]
+head = "gru"
+visual_training_months = 36
+visual_features = "full"
+visual_groups = 8
+visual_ridge_alpha = 1.0
+lookback_sessions = 60
+patience = 10
+seed = 42
+gru_layers = 2
+hidden_size = 64
+dropout = 0.1
+lr = 0.001
+mse_weight = 0.1
+epochs = 100
+batch_size = 5000
+device = "auto"

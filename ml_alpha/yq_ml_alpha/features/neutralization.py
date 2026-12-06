@@ -86,6 +86,32 @@ def industry_size_residual(target, size, industry):
     return _prepared_cross_section(target, [size], industry, keep_industry_on_constant_size=True)
 
 
+def industry_return_percentile(frame, returns, data_root):
+    """Within-date Shenwan L1 midranks on [0, 1], with missing and singleton groups omitted."""
+    columns = ["ts_code", "l1_code", "in_date", "out_date"]
+    try:
+        _, membership = _neutralization_paths("sw")
+    except FileNotFoundError:
+        path = Path(data_root) / "index_data/member_sw/sw_members.parquet"
+        members = artifact_io.read_projected_frame(path, columns, required=columns)
+        membership = IndustryMembership(members, sorted(members.l1_code.dropna().unique()))
+    native = _native_function("percentile_by_group")
+    values = returns.to_numpy(dtype=np.float64, na_value=np.nan)
+    symbols = frame.ts_code.to_numpy()
+    result = np.full(len(frame), np.nan, dtype=np.float32)
+    for date, rows in frame.groupby("trade_date", sort=False).indices.items():
+        industry = membership.indices(symbols[rows], int(date))
+        if native is not None:
+            result[rows] = native(_optional_floats(values[rows]), industry.astype(np.int32).tolist())
+        else:
+            valid = (industry >= 0) & np.isfinite(values[rows])
+            groups = pd.Series(values[rows][valid]).groupby(industry[valid])
+            sizes = groups.transform("size").to_numpy()
+            ranks = groups.rank(method="average").to_numpy()
+            result[rows[valid]] = np.divide(ranks - 1, sizes - 1, out=np.full_like(ranks, np.nan), where=sizes > 1)
+    return pd.Series(result, index=returns.index)
+
+
 class CiticSizeNeutralizer:
     """Use point-in-time CITIC L1 intercepts and a common CNE6 SIZE coefficient."""
 

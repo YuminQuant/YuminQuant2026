@@ -59,6 +59,7 @@ fn neutralize_daily(
 #[pymodule]
 fn yq_factor_engine_py(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(neutralize_daily, module)?)?;
+    module.add_function(wrap_pyfunction!(prepared_neutralization::percentile_by_group, module)?)?;
     module.add_function(wrap_pyfunction!(
         prepared_neutralization::neutralize_cross_section,
         module

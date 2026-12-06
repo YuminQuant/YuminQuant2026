@@ -45,6 +45,18 @@ def main(argv: list[str] | None = None) -> None:
     financial_pit.add_argument("--data-root", type=Path, default=Path("data"))
     financial_pit.add_argument("--start-year", type=int, required=True)
     financial_pit.add_argument("--end-year", type=int, required=True)
+    siglip = subparsers.add_parser("derive-siglip-embeddings", help="encode day-owned stock charts with frozen SigLIP")
+    siglip.add_argument("--view", choices=["kline", "chip"], required=True)
+    siglip.add_argument("--data-root", type=Path, default=Path("data"))
+    siglip.add_argument("--output-root", type=Path)
+    siglip.add_argument("--weights", type=Path, required=True, help="locally staged pinned SigLIP snapshot")
+    siglip.add_argument("--start-date", type=int, required=True)
+    siglip.add_argument("--end-date", type=int, required=True)
+    siglip.add_argument("--batch-size", type=int, default=32, help="images per GPU forward pass")
+    siglip.add_argument("--device", default="cuda")
+    siglip.add_argument("--overwrite", action="store_true")
+    siglip_weights = subparsers.add_parser("stage-siglip-weights", help="stage the pinned public checkpoint once")
+    siglip_weights.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
 
     if args.command in {"model-train", "factor-train", "model-predict", "factor-predict"}:
@@ -116,6 +128,27 @@ def main(argv: list[str] | None = None) -> None:
     elif args.command == "derive-financial-pit":
         from yq_ml_alpha.data.quarterly_financial import derive_quarterly_financial
         paths = derive_quarterly_financial(args.data_root, args.start_year, args.end_year)
+    elif args.command == "stage-siglip-weights":
+        from yq_ml_alpha.features.siglip_charts import stage_siglip_weights
+        paths = [stage_siglip_weights(args.output)]
+    elif args.command == "derive-siglip-embeddings":
+        import os
+        from yq_ml_alpha.features.siglip_charts import derive_siglip_views
+        from yq_ml_alpha.features.siglip_embeddings import DATASETS
+
+        settings = os.environ.get("YQ_PATH_SETTINGS")
+        if settings:
+            from yq_cluster.artifacts import register_python
+            register_python()
+            deployment = json.loads(settings)
+            args.data_root = Path(deployment["input_data_root"])
+            if args.output_root is None:
+                args.output_root = (Path(deployment["output_project_root"]) / deployment["outputs"]["derived"]
+                                    / "stock" / DATASETS[args.view])
+        paths = derive_siglip_views(
+            args.data_root, args.start_date, args.end_date, args.view, args.weights, args.batch_size,
+            device=args.device, overwrite=args.overwrite, output_root=args.output_root,
+        )
     else:  # pragma: no cover
         raise ValueError(args.command)
 

@@ -1,0 +1,115 @@
+factor_id = "dtlc_rl_daily"
+tags = ["XNZQ", "price_volume", "fundamental", "market_state", "contrastive_learning", "ppo"]
+data_root = "data"
+data_version = "xnzq_dtlc_rl_daily_v1"
+
+[output]
+kind = "factor"
+id = "dtlc_rl_daily"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
+
+[dates]
+train = [20110101, 20251231]
+predict = [20160101, 20260424]
+
+[sample]
+train_frequency = "5"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "yearly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_vwap_return_20d"
+lookahead_days = 21
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "none"
+
+[features]
+type = "dtlc_rl_daily"
+root = "data/chn_stock_data/daily/pv"
+columns = [
+    "beta_mkt", "beta_vol", "beta_liq", "beta_size", "beta_sent",
+    "pvo", "sse", "liq", "skew", "gap", "vts", "vcll", "rvr",
+    "csl", "rev", "vclb", "kurtosis", "lip",
+]
+
+[features.params]
+financial_start_year = 2009
+min_observed_roe = 8
+liquidity_weights = [0.5, 0.3, 0.2]
+supervision_lookahead_days = 21
+
+[materialize]
+predict_batch_size = 20
+
+[diagnostics]
+enabled = true
+print_epoch = true
+write_loss_history = true
+write_model_info = true
+write_window_summary = true
+
+[model]
+name = "dtlc_rl_daily"
+class = "yq_ml_alpha.models.dtlc_rl_model.DtlcRlAlphaModel"
+artifact_dir = "data/model_workspace/dtlc_rl_daily/artifacts"
+
+[model.params]
+sequence_length = 60
+alpha_scales = [20, 40, 60]
+width = 32
+heads = 4
+feedforward = 64
+transformer_layers = 1
+tcn_kernel_size = 3
+dropout = 0.1
+actor_width = 64
+supervised_months = 36
+policy_months = 21
+contrast_sessions = 20
+positive_threshold = 0.8
+negative_threshold = 0.0
+positive_pairs = 4
+negative_pairs = 16
+pair_block_size = 256
+temperature = 0.1
+contrast_weight = 0.1
+orthogonal_weight = 0.1
+pretrain_concentration = 2.0
+policy_concentration = 20.0
+policy_min_concentration = 0.5
+stability_weight = 0.05
+diversity_weight = 0.01
+gamma = 0.99
+gae_lambda = 0.95
+ppo_clip = 0.2
+value_weight = 0.5
+ppo_passes = 4
+ppo_date_batch_size = 32
+lr = 0.0001
+policy_lr = 0.0003
+batch_size = 5000
+supervised_epochs = 30
+policy_epochs = 100
+patience = 10
+grad_clip = 3.0
+eps = 0.00000001
+seed = 42
+device = "auto"

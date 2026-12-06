@@ -11,13 +11,15 @@ from yq_ml_alpha.data.stores import read_keyed_daily
 from yq_ml_alpha.features.daily_sequence import DailySequenceProvider
 from yq_ml_alpha.features.industry_membership import IndustryMembership
 from yq_ml_alpha.features.quarterly_financial import FinancialQuarterlyIndex
+from yq_ml_alpha.features.price_volume_instruments import (
+    PRICE_VOLUME_COLUMNS, price_volume_ema_weights, price_volume_instruments,
+)
 from yq_ml_alpha.features.transforms import zscore_observed
 from yq_ml_alpha.output import artifact_io
 from yq_ml_alpha.output.parquet_reader import transient_parquet_tables
 
 
-COLUMNS = ["pvo", "sse", "liq", "skew", "gap", "vts", "vcll", "rvr",
-           "csl", "rev", "vclb", "kurtosis", "lip", "bread", "volatility_20d"]
+COLUMNS = [*PRICE_VOLUME_COLUMNS, "bread", "volatility_20d"]
 VALUATIONS = ["pb", "pe_ttm", "ps_ttm", "dv_ttm"]
 FINANCIAL_FIELDS = ("basic_eps", "n_income_attr_p", "total_hldr_eqy_exc_min_int", "total_liab")
 _RAW = ["adjusted_close", "return", "gap", "vol", "float_share"]
@@ -64,32 +66,6 @@ class _MarketDays(DailyTensorSequence):
         return shared_prediction_day(("dafat-market", self.root, day), load)
 
 
-def _price_volume(history, ema_weights, liquidity_weights):
-    close, returns, gap, volume = np.moveaxis(history[:, :, :4], -1, 0)
-    last20 = returns[:, -20:]
-    dispersion = last20.std(axis=1)
-    z_returns = _ratio(last20 - last20.mean(axis=1, keepdims=True), dispersion[:, None])
-    latest_volume = volume[:, -1]
-    avg_volume = volume[:, -20:].mean(axis=1)
-    shock = np.column_stack([
-        _ratio(np.abs(volume[:, end - 1] - volume[:, end - 2]), volume[:, end - 20:end].std(axis=1))
-        for end in range(volume.shape[1], volume.shape[1] - 3, -1)
-    ])
-    lagged = returns[:, -21:-1]
-    lag_cov = ((last20 - last20.mean(axis=1, keepdims=True))
-               * (lagged - lagged.mean(axis=1, keepdims=True))).mean(axis=1)
-    return np.column_stack((
-        _ratio(close[:, -1] - close @ ema_weights, avg_volume),
-        _ratio(np.ptp(close[:, -20:], axis=1), avg_volume), shock[:, 0],
-        np.power(z_returns, 3).mean(axis=1), gap[:, -1],
-        _ratio(returns[:, -10:].std(axis=1), returns[:, -30:].std(axis=1)),
-        _ratio(latest_volume, avg_volume), _ratio(returns[:, -1], dispersion),
-        _ratio(close[:, -1], close.mean(axis=1)) - 1,
-        _ratio(lag_cov, dispersion * lagged.std(axis=1)), _ratio(returns[:, -5:].std(axis=1), dispersion),
-        np.power(z_returns, 4).mean(axis=1), shock @ liquidity_weights,
-    )), dispersion
-
-
 class DafatHistory(DailyTensorSequence):
     def __init__(self, config):
         super().__init__(config.features.root, COLUMNS, (len(COLUMNS),), config.model.params["sequence_length"])
@@ -105,8 +81,7 @@ class DafatHistory(DailyTensorSequence):
         self.liquidity_weights = np.asarray(params["liquidity_weights"], dtype=np.float32)
         if self.liquidity_weights.shape != (3,) or not np.isfinite(self.liquidity_weights).all():
             raise ValueError("DAFAT requires three finite liquidity weights, newest first")
-        self.ema_weights = (1 / 3 * np.power(2 / 3, np.arange(59, -1, -1))).astype(np.float32)
-        self.ema_weights[0] *= 3
+        self.ema_weights = price_volume_ema_weights()
         self.annualize = np.float32(np.sqrt(params["volatility_annual_sessions"]))
         self.raw = _MarketDays(self.root)
         self.industry_path = config.data_root / "index_data" / "member_sw" / "sw_members.parquet"
@@ -175,7 +150,7 @@ class DafatHistory(DailyTensorSequence):
         symbols = self.raw.cache[day][0].index
         current = self.raw.daily_values(day)
         history = self.raw.align_days(dates, symbols)
-        features, volatility = _price_volume(history, self.ema_weights, self.liquidity_weights)
+        features, volatility = price_volume_instruments(history, self.ema_weights, self.liquidity_weights)
         breadth = np.sign(current[:, 1]).mean() if len(current) else 0.0
         # Breadth is already a bounded market-wide scalar, constant across a date.
         values = np.column_stack((zscore_observed(features), np.full(len(symbols), breadth, dtype=np.float32),

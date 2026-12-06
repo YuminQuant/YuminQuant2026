@@ -344,17 +344,21 @@ class DailyTensorSequence:
             for day in dates
         )
 
-    def align_days(self, dates, symbols):
+    def align_days(self, dates, symbols, columns=None):
         """Gather cached arrays by stable stock IDs, retaining missing rows as NaN."""
         ids = np.fromiter((self._symbol_ids.get(stock, -1) for stock in symbols),
                           count=len(symbols), dtype=np.intp)
-        values = np.full((len(ids), len(dates), len(self.columns)), np.nan, dtype=self.daily_array_dtype)
+        width = len(self.columns) if columns is None else len(columns)
+        values = np.full((len(ids), len(dates), width), np.nan, dtype=self.daily_array_dtype)
         for i, day in enumerate(dates):
             rows = self._daily_rows[day]
             eligible = np.flatnonzero((ids >= 0) & (ids < len(rows)))
             selected = rows[ids[eligible]]
             valid = selected >= 0
-            values[eligible[valid], i] = self.daily_values(day)[selected[valid]]
+            day_values = self.daily_values(day)
+            indices = selected[valid]
+            values[eligible[valid], i] = (day_values[indices] if columns is None
+                                          else day_values[indices[:, None], columns])
         return values
 
     def daily_values(self, date):

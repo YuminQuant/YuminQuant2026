@@ -716,7 +716,7 @@ display_name = "Kaiyuan LSTM Candlestick and Technical States"
 model_class = "yq_ml_alpha.models.lstm_graph_model.LstmGraphAlphaModel"
 output = "data/factors/stock/daily"
 label = "future_vwap_return_10d"
-tags = ["e2e", "KYZQ", "lstm", "candlestick", "technical_states", "ic_loss"]
+tags = ["e2e", "KYZQ", "GSZQ", "XNZQ", "lstm", "candlestick", "technical_states", "ic_loss"]
 
 [[factors]]
 factor_id = "v_fct_dbd"

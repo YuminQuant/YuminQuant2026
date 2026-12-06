@@ -3,6 +3,7 @@ import json
 
 import numpy as np
 import pandas as pd
+from threadpoolctl import threadpool_limits
 
 from yq_ml_alpha.models.base import AlphaModel
 from yq_ml_alpha.output.diagnostics import write_training_diagnostics
@@ -91,7 +92,9 @@ class IPCADailyModel(AlphaModel):
             raise ValueError("IPCADailyModel requires ipca_daily instruments")
         return IPCADailyProvider(config)
 
+    @threadpool_limits.wrap(limits=1, user_api="blas")
     def fit(self, train_data, valid_data, context):
+        """Fit the small ALS systems without the failing threaded OpenBLAS path."""
         params = context.model_params
         components = int(params["latent_factors"])
         iterations = int(params["max_iterations"])

@@ -1,0 +1,100 @@
+factor_id = "gan_gru_daily"
+tags = ["XNZQ", "price_volume", "gru", "adversarial", "ic_loss"]
+data_root = "data"
+data_version = "xnzq_gan_gru_daily_v1"
+
+[output]
+kind = "factor"
+id = "gan_gru_daily"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
+
+[dates]
+train = [20110101, 20251231]
+predict = [20160101, 20260424]
+
+[sample]
+train_frequency = "5"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "yearly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_vwap_return_5d"
+lookahead_days = 6
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "none"
+
+[features]
+type = "gan_gru_daily"
+root = "data/chn_stock_data/daily/pv"
+columns = [
+    "adjusted_pre_close", "adjusted_open", "adjusted_close", "adjusted_high", "adjusted_low",
+    "volume", "amount", "return", "range", "turnover", "adjusted_vwap",
+    "rolling_amount", "rolling_return", "rolling_range", "rolling_turnover",
+    "rolling_max_close", "rolling_min_close", "rolling_mean_turnover",
+]
+
+[features.params]
+month_sessions = 20
+turnover_column = "turnover_rate_f"
+
+[materialize]
+predict_batch_size = 20
+
+[diagnostics]
+enabled = true
+print_epoch = true
+write_loss_history = true
+write_model_info = true
+write_window_summary = true
+
+[model]
+name = "gan_gru_daily"
+class = "yq_ml_alpha.models.gan_gru_model.GanGruAlphaModel"
+artifact_dir = "data/model_workspace/gan_gru_daily/artifacts"
+
+[model.params]
+sequence_length = 40
+generator_hidden = 64
+generator_layers = 2
+discriminator_channels = [16, 32]
+max_correction = 0.5
+mask_probability = 0.1
+clean_fraction = 0.2
+reconstruction_weight = 1.0
+path_weight = 0.2
+adv_weight = 0.05
+generator_lr = 0.0003
+discriminator_lr = 0.0003
+gan_batch_size = 256
+gan_validation_fraction = 0.1
+gan_epochs = 50
+gan_patience = 10
+gru_hidden = 128
+gru_layers = 2
+head_widths = [256, 64]
+lr = 0.0001
+batch_size = 5000
+epochs = 100
+patience = 10
+grad_clip = 3.0
+eps = 0.00000001
+seed = 42
+device = "auto"

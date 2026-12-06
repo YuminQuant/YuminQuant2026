@@ -9,6 +9,16 @@ label = "future_vwap_return_10d"
 tags = ["e2e", "XNZQ", "dtan", "market_style", "barra", "fundamental", "transformer", "adversarial", "wgan_gp", "ic_loss"]
 
 [[factors]]
+factor_id = "gan_gru_daily"
+config = "factors/gan_gru_daily.toml"
+status = "active"
+display_name = "XNZQ daily price-volume GAN-GRU alpha"
+model_class = "yq_ml_alpha.models.gan_gru_model.GanGruAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_vwap_return_5d"
+tags = ["e2e", "XNZQ", "price_volume", "gru", "adversarial", "ic_loss"]
+
+[[factors]]
 factor_id = "logsigrnn_week"
 config = "factors/logsigrnn_week.toml"
 status = "active"

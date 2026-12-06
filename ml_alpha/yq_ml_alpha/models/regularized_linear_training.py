@@ -13,6 +13,8 @@ from yq_ml_alpha.models.base import AlphaModel, ModelContext
 
 
 class _RegularizedLinearAlphaModel(AlphaModel):
+    prediction_replay_safe = True
+    prediction_inputs_readonly = True
     estimator_name = ""
     default_search_space = {}
 

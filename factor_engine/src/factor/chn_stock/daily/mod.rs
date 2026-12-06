@@ -107,6 +107,7 @@ pub mod ex_rtn_min_fre;
 pub mod ex_rtn_min_val;
 pub mod f_momentum_80pec;
 pub mod fcffic;
+pub mod feq;
 pub mod fin_quality_stability;
 pub mod firstcov;
 pub mod flash_crash_prob;

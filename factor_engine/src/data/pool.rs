@@ -557,6 +557,7 @@ impl DataPool {
                     &columns,
                     context.load_start_date,
                     context.end_date,
+                    financial_quarters.unwrap_or(0),
                 )?;
                 pool.daily.insert(dataset, Arc::new(table));
                 continue;

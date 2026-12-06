@@ -645,10 +645,12 @@ impl MarketDataLoader {
         requested_columns: &[String],
         start_date: i32,
         end_date: i32,
+        financial_quarters: usize,
     ) -> Result<Table> {
         let columns = with_required_columns(requested_columns, &["ts_code", "ann_date"]);
-        // Announcements shortly before the report window can still be its latest event.
-        let start_date = prior_year_start(start_date);
+        // Files are keyed by announcement year, not fiscal period.
+        let years = financial_quarters.div_ceil(4).max(1) as i32;
+        let start_date = (start_date / 10_000 - years).max(0) * 10_000 + 101;
         let files = self.catalog.daily_year_files(dataset, start_date, end_date);
         let mut table = Table::empty();
         if let Some(root) = files.first() {

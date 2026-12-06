@@ -58,14 +58,14 @@ def _lookup(keys, query, width):
 
 
 class _VersionIndex:
-    def __init__(self, frame, priority):
+    def __init__(self, frame, priority, fields):
         frame = frame.sort_values(["stock", "quarter", "available"], kind="stable")
         identity = frame.stock.to_numpy(dtype=np.int64) * _PERIOD_WIDTH + frame.quarter.to_numpy(dtype=np.int64)
         self.keys = identity * _DATE_WIDTH + frame.available.to_numpy(dtype=np.int64)
         # Each row is a patch. Carry forward only within the same source priority,
         # accounting basis, stock and fiscal quarter.
-        columns = [field for field in FIELDS if frame[field].notna().any()]
-        self.columns = [_POS[c] for c in columns]
+        self.columns = [i for i, field in enumerate(fields) if frame[field].notna().any()]
+        columns = [fields[i] for i in self.columns]
         self.values = frame[columns].groupby(identity, sort=False).ffill().to_numpy(dtype=np.float32)
         self.priority = priority
 
@@ -84,13 +84,14 @@ class _VersionIndex:
 
 
 class FinancialQuarterlyIndex:
-    def __init__(self, frame):
+    def __init__(self, frame, fields=FIELDS):
+        self.fields = fields
         self.codes = pd.Index(sorted(frame.ts_code.unique()))
         frame["stock"] = self.codes.get_indexer(frame.ts_code)
         frame["quarter"] = _quarter(frame.end_date.to_numpy(dtype=np.int64))
         self.versions = {"direct": [], "cumulative": []}
         for (basis, priority), subset in frame.groupby(["basis", "priority"], sort=True, observed=True):
-            self.versions[basis].insert(0, _VersionIndex(subset, priority))
+            self.versions[basis].insert(0, _VersionIndex(subset, priority, fields))
         latest = frame.sort_values(["stock", "available", "quarter"], kind="stable")
         self.anchor_keys = latest.stock.to_numpy(dtype=np.int64) * _DATE_WIDTH + latest.available.to_numpy(dtype=np.int64)
         self.anchor_quarters = latest.groupby("stock", sort=False).quarter.cummax().to_numpy(dtype=np.int64)
@@ -108,29 +109,31 @@ class FinancialQuarterlyIndex:
 
     def _raw(self, code_ids, quarters, date, basis):
         lookup = (code_ids[:, None] * _PERIOD_WIDTH + quarters) * _DATE_WIDTH + date
-        values = np.full((*lookup.shape, len(FIELDS)), np.nan, dtype=np.float32)
+        values = np.full((*lookup.shape, len(self.fields)), np.nan, dtype=np.float32)
         priorities = np.zeros(values.shape, dtype=np.int8)
         disclosed = np.full((*lookup.shape, 2), _DATE_WIDTH, dtype=np.int32)
         for index in self.versions[basis]:
             index.fill(lookup, values, priorities, disclosed)
         return values, priorities, disclosed
 
-    def snapshot(self, date, symbols):
+    def snapshot(self, date, symbols, *, anchor_at_due=True):
         codes = self.codes.get_indexer(symbols)
         index, valid = _lookup(self.anchor_keys, codes * _DATE_WIDTH + date, _DATE_WIDTH)
         symbols, codes = symbols[valid], codes[valid]
-        anchors = np.maximum(self.anchor_quarters[index[valid]], _due_quarter(date))
+        anchors = self.anchor_quarters[index[valid]]
+        if anchor_at_due:
+            anchors = np.maximum(anchors, _due_quarter(date))
         quarters = anchors[:, None] - np.arange(12, -1, -1)
         direct, direct_priority, direct_dates = self._raw(codes, quarters, date, "direct")
         accumulated, acc_priority, acc_dates = self._raw(codes, quarters, date, "cumulative")
         single = accumulated[:, 1:].copy()
         continues = quarters[:, 1:] % 4 != 0
-        balance = [_POS[c] for c in (*BALANCE, *DEBT_FIELDS)]
-        flows = [i for i in range(len(FIELDS)) if i not in balance and FIELDS[i] not in FLOW_STOCKS]
+        flows = [i for i, name in enumerate(self.fields) if name not in (*BALANCE, *DEBT_FIELDS, *FLOW_STOCKS)]
         single[..., flows] -= np.where(continues[..., None], accumulated[:, :-1, flows], 0)
-        opening = _POS[FLOW_STOCKS[0]]
-        closing = _POS[FLOW_STOCKS[1]]
-        single[..., opening] = np.where(continues, accumulated[:, :-1, closing], single[..., opening])
+        if FLOW_STOCKS[0] in self.fields:
+            opening = self.fields.index(FLOW_STOCKS[0])
+            closing = self.fields.index(FLOW_STOCKS[1])
+            single[..., opening] = np.where(continues, accumulated[:, :-1, closing], single[..., opening])
         prefer_direct = np.isfinite(direct[:, 1:]) & (
             (direct_priority[:, 1:] >= acc_priority[:, 1:]) | ~np.isfinite(single)
         )

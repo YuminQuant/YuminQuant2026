@@ -66,12 +66,14 @@ def _forecast_profit(frame):
     return bounds.mean(axis=1) * 10_000
 
 
-def _event_rows(frame, source):
+def _event_rows(frame, source, fields=None):
     frame = frame.copy()
     frame["available"] = _date(frame["ann_date"])
     frame["end_date"] = _date(frame["end_date"])
     frame["update"] = pd.to_numeric(frame.get("update_flag", 0), errors="coerce")
     values = _source_columns(source)
+    if fields is not None:
+        values = [column for column in values if column in fields]
     frame[values] = frame[values].apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan)
     if source in FORMAL:
         actual = _date(frame["f_ann_date"])
@@ -97,13 +99,16 @@ def _event_rows(frame, source):
             frame.drop(columns=values, inplace=True)
     frame = frame.dropna(subset=["ts_code", "end_date", "available"])
     frame = frame.loc[frame.end_date.mod(10000).isin([331, 630, 930, 1231])]
-    return frame.reindex(columns=[*KEYS, "update", *FIELDS])
+    return frame.reindex(columns=[*KEYS, "update", *(FIELDS if fields is None else fields)])
 
 
-def _read_source(root, year, name):
+def _read_source(root, year, name, fields=None):
     path = root / "chn_stock_data" / name / f"{year}.parquet"
     base = ["ts_code", "end_date", "ann_date"]
-    columns = [*base, "update_flag", *_source_columns(name)]
+    values = _source_columns(name)
+    if fields is not None:
+        values = [column for column in values if column in fields]
+    columns = [*base, "update_flag", *values]
     if name in FORMAL:
         columns.extend(["f_ann_date", "report_type"])
         base.append("report_type")
@@ -117,7 +122,22 @@ def _read_source(root, year, name):
             raise
         print(f"derive-financial-pit year={year} optional={name} missing", flush=True)
         return None
-    return _event_rows(frame, name)
+    return _event_rows(frame, name, fields)
+
+
+def load_formal_financial_events(root, first_year, last_year, fields):
+    """Read only the required official statement fields, preserving announcement versions."""
+    fields = tuple(fields)
+    if not fields or not set(fields).issubset(FIELDS):
+        raise ValueError("invalid formal financial field selection")
+    jobs = [(year, name) for year in range(first_year, last_year + 1) for name in FORMAL
+            if set(fields).intersection(_source_columns(name))]
+    def read(job):
+        return _read_source(root, *job, fields=fields)
+    rows = pd.concat(io.ordered_io_map(read, jobs, root=root), ignore_index=True)
+    rows = rows.sort_values("update", kind="stable", na_position="first")
+    rows = rows.groupby(KEYS, as_index=False, sort=False, observed=True)[list(fields)].last()
+    return rows.dropna(subset=list(fields), how="all")
 
 
 def derive_quarterly_financial(data_root, start_year, end_year):

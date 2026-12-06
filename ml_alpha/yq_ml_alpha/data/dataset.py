@@ -225,7 +225,9 @@ class DatasetBuilder:
             if features.empty and not (self.minute_frame and include_label):
                 log_date("done", date_idx, trade_date, 0, date_started)
                 continue
-            frame = features if graph_tensor else self.filters.apply(self.universe.filter(features, trade_date), trade_date)
+            frame = features if graph_tensor or getattr(self.feature_provider, "applies_stock_filters", False) else (
+                self.filters.apply(self.universe.filter(features, trade_date), trade_date)
+            )
             if include_label:
                 if labels is None:
                     if trade_date in sequence_labels:

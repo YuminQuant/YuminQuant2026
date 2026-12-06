@@ -1,0 +1,80 @@
+factor_id = "glzq_ipca"
+tags = ["GLZQ", "price_volume", "fundamental", "ipca", "risk_momentum"]
+data_root = "data"
+data_version = "glzq_ipca_raw_daily_pit_v1"
+
+[output]
+kind = "factor"
+id = "glzq_ipca"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
+
+[dates]
+train = [20110101, 20251231]
+predict = [20160101, 20260424]
+
+[sample]
+train_frequency = "5"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "yearly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_vwap_return_20d"
+lookahead_days = 21
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "none"
+feature_fill_value = 0.0
+
+[features]
+type = "ipca_daily"
+root = "data/chn_stock_data/daily/pv"
+columns = [
+    "size", "book_to_market", "profitability", "investment", "momentum", "accruals",
+    "market_beta", "cashflow_to_price", "earnings_to_price", "liquidity", "long_reversal",
+    "quality", "residual_variance", "short_reversal", "earnings_surprise",
+    "semibeta_up_up", "semibeta_down_down", "semibeta_up_down", "semibeta_down_up",
+]
+
+[features.params]
+market_history_start = 20090101
+financial_start_year = 2009
+risk_sessions = 60
+min_risk_observations = 40
+skip_recent_sessions = 21
+momentum_sessions = 252
+long_reversal_sessions = 1260
+short_reversal_sessions = 21
+
+[diagnostics]
+enabled = true
+print_epoch = true
+write_loss_history = true
+write_model_info = true
+
+[model]
+name = "glzq_ipca"
+class = "yq_ml_alpha.models.ipca_model.IPCADailyModel"
+artifact_dir = "data/model_workspace/glzq_ipca/artifacts"
+
+[model.params]
+latent_factors = 10
+max_iterations = 100
+tolerance = 0.000001
+ridge = 0.00000001

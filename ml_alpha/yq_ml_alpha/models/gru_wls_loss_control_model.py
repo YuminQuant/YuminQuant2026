@@ -13,7 +13,9 @@ from yq_ml_alpha.data.stores import read_keyed_daily
 from yq_ml_alpha.features.ai_hi_style import BarraStyleSource
 from yq_ml_alpha.features.gru_wls_inputs import GruWlsProvider
 from yq_ml_alpha.models.daily_sequence_model import DailySequenceAlphaModel, full_date_ic_loss, soft_cross_section_rank
-from yq_ml_alpha.models.torch_support import _cpu_state_dict, _device, _diagnostics, _set_seed, _torch_modules
+from yq_ml_alpha.models.torch_support import (
+    _cpu_state_dict, _device, _diagnostics, _encode_device_batch, _set_seed, _torch_modules,
+)
 from yq_ml_alpha.output import artifact_io
 from yq_ml_alpha.output.parquet_reader import transient_parquet_tables
 
@@ -89,16 +91,11 @@ class GruWlsLossControlAlphaModel(DailySequenceAlphaModel):
         return GruWlsProvider(config)
 
     def _forward(self, torch, network, inputs, device, training):
-        from torch.utils.checkpoint import checkpoint
-
-        def score(host, token):
-            return network(host.to(device)) + token * 0
-
-        chunks = inputs.split(self.params["batch_size"])
-        if training and self.params["gradient_checkpointing"]:
-            token = torch.zeros((), device=device, requires_grad=True)
-            return torch.cat([checkpoint(score, block, token, use_reentrant=True) for block in chunks])
-        return torch.cat([network(block.to(device)) for block in chunks])
+        recompute = training and self.params["gradient_checkpointing"]
+        return torch.cat([
+            _encode_device_batch(network, block, device, checkpointing=recompute, reentrant=True)
+            for block in inputs.split(self.params["batch_size"])
+        ])
 
     @staticmethod
     def _risk_days(source, dates):

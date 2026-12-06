@@ -16,6 +16,7 @@ from yq_ml_alpha.models.torch_support import (
     _cpu_state_dict,
     _device,
     _diagnostics,
+    _encode_device_batch,
     _release_torch_memory,
     _set_seed,
     _torch_modules,
@@ -71,23 +72,11 @@ class CrossSectionBarAlphaModel(DatewiseICBarAlphaModel):
         return _bar_tensor_batch(frame, context.feature_columns, rows, self.params, tensor)
 
     def _encode_batches(self, torch, batches, device):
-        from torch.utils.checkpoint import checkpoint
-
-        encoded = []
-        # A scalar grad input enables reentrant checkpointing without keeping
-        # all raw bar tensors on GPU. RNG state is preserved for GRU dropout.
-        use_checkpoint = self.model.training and self.params["gradient_checkpointing"]
-        token = torch.zeros((), device=device, requires_grad=True) if use_checkpoint else None
-
-        def encode(host, anchor):
-            return self.model.encode(host.to(device)) + anchor * 0.0
-
-        for host in batches:
-            if use_checkpoint:
-                encoded.append(checkpoint(encode, host, token, use_reentrant=True, preserve_rng_state=True))
-            else:
-                encoded.append(self.model.encode(host.to(device)))
-        return torch.cat(encoded, dim=0)
+        recompute = self.model.training and self.params["gradient_checkpointing"]
+        return torch.cat([
+            _encode_device_batch(self.model.encode, host, device, checkpointing=recompute, reentrant=True)
+            for host in batches
+        ], dim=0)
 
     def _training_loss_encoded(self, torch, encoded, target):
         return _negative_ic_loss(torch, self.model.forward_encoded(encoded), target)

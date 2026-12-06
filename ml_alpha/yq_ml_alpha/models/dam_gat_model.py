@@ -8,7 +8,7 @@ import pandas as pd
 
 from yq_ml_alpha.features.transforms import _zscore_series
 from yq_ml_alpha.models.torch_support import (
-    TorchAlphaModel, _cpu_state_dict, _device, _set_seed, _torch_modules,
+    TorchAlphaModel, _cpu_state_dict, _device, _encode_device_batch, _set_seed, _torch_modules,
 )
 from yq_ml_alpha.output import artifact_io
 
@@ -58,8 +58,7 @@ def build_dam_gat(torch, nn, widths, params):
             self.peer_value = nn.Linear(hidden, heads * width, bias=False)
             self.output = nn.Linear(hidden + heads * width, 1)
 
-        def encode(self, values, device):
-            values = values.to(device)
+        def encode(self, values):
             market, fundamental = values.split(widths, dim=-1)
             a, b = self.market(market), self.fundamental(fundamental)
             mixed = torch.tanh(self.interaction(a, b) + self.fusion(torch.cat((a, b), dim=-1)))
@@ -153,16 +152,11 @@ class DamGatAlphaModel(TorchAlphaModel):
         return source
 
     def _forward(self, torch, source, window, count, device):
-        from torch.utils.checkpoint import checkpoint
-
-        chunks = []
-        for values in source.window_batches(window, count, self.params["batch_size"]):
-            tensor = torch.from_numpy(values)
-            if self.model.training and self.params["gradient_checkpointing"]:
-                hidden = checkpoint(self.model.encode, tensor, device, use_reentrant=False)
-            else:
-                hidden = self.model.encode(tensor, device)
-            chunks.append(hidden)
+        recompute = self.model.training and self.params["gradient_checkpointing"]
+        chunks = [
+            _encode_device_batch(self.model.encode, torch.from_numpy(values), device, checkpointing=recompute)
+            for values in source.window_batches(window, count, self.params["batch_size"])
+        ]
         return self.model.score(torch.cat(chunks))
 
     def _labeled_scores(self, torch, source, section, device):

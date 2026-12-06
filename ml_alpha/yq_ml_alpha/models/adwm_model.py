@@ -14,7 +14,9 @@ from yq_ml_alpha.features.fundamental_lfq import FundamentalStyleProvider
 from yq_ml_alpha.features.industry_membership import IndustryMembership
 from yq_ml_alpha.features.neutralization import industry_size_residual
 from yq_ml_alpha.models.daily_sequence_model import DailySequenceAlphaModel
-from yq_ml_alpha.models.torch_support import _cpu_state_dict, _device, _diagnostics, _set_seed, _torch_modules
+from yq_ml_alpha.models.torch_support import (
+    _cpu_state_dict, _device, _diagnostics, _encode_device_batch, _set_seed, _torch_modules,
+)
 from yq_ml_alpha.output import artifact_io
 
 
@@ -65,11 +67,13 @@ def _network(torch, nn, params):
 
         def encode_blocks(self, blocks, device):
             def encode_block(values):
-                return self.gru(values.to(device))[1][-1]
+                return self.gru(values)[1][-1]
 
             recompute = self.training and params["gradient_checkpointing"]
-            return torch.cat([checkpoint(encode_block, block, use_reentrant=False, preserve_rng_state=False)
-                              if recompute else encode_block(block) for block in blocks])
+            return torch.cat([
+                _encode_device_batch(encode_block, block, device, checkpointing=recompute, preserve_rng_state=False)
+                for block in blocks
+            ])
 
         def risk_graph(self, hidden):
             risk = self.risk_input(hidden)

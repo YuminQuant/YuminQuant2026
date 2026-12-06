@@ -13,6 +13,7 @@ from yq_ml_alpha.models.torch_support import (
     TorchAlphaModel,
     _cpu_state_dict,
     _device,
+    _encode_device_batch,
     _set_seed,
     _torch_modules,
 )
@@ -62,7 +63,6 @@ def _gaussian_kl(source, destination):
 def build_factor_vae_pro(nn, input_size, environment_size, params):
     import torch
     import torch.nn.functional as functional
-    from torch.utils.checkpoint import checkpoint
 
     hidden = params["hidden_size"]
     factors = params["num_factor"]
@@ -165,16 +165,13 @@ def build_factor_vae_pro(nn, input_size, environment_size, params):
             return self.main.encode(masked)
 
         def encode_training(self, host_values, device, environment):
-            def run(batch):
-                values = batch.to(device)
+            def run(values):
                 masked = self.mask(values)
                 squared_error = functional.mse_loss(self.reconstructor(masked), values, reduction="sum")
                 return self.main.encode(masked), self.environment.encode(masked, environment), squared_error
 
-            if params["gradient_checkpointing"]:
-                # Retain the host batch and the small outputs; rebuild activations on backward.
-                return checkpoint(run, host_values, use_reentrant=False, preserve_rng_state=False)
-            return run(host_values)
+            return _encode_device_batch(run, host_values, device, checkpointing=params["gradient_checkpointing"],
+                                        preserve_rng_state=False)
 
         def forward(self, encoded):
             return self.decoder(encoded, self.main.prior(encoded))

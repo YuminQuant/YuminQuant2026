@@ -74,6 +74,7 @@ attention_width = 16
 batch_size = 512
 query_block_size = 1024
 gradient_checkpointing = true
+attention_checkpointing = false
 grad_clip = 3.0
 epochs = 100
 lr = 0.001

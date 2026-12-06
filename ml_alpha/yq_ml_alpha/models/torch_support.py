@@ -45,6 +45,27 @@ def _cpu_state_dict(model):
     return {key: value.detach().cpu().clone() for key, value in model.state_dict().items()}
 
 
+def _encode_device_batch(encode, host, device, *, checkpointing, reentrant=False, preserve_rng_state=True):
+    """Move a batch once and reuse device inputs during checkpoint recomputation."""
+    values = host.to(device)
+    if not checkpointing:
+        return encode(values)
+
+    from torch import is_grad_enabled
+    from torch.utils.checkpoint import checkpoint
+
+    if not is_grad_enabled():
+        return encode(values)
+    if reentrant and not values.requires_grad:
+        # Reentrant checkpointing needs a grad input even with trainable module parameters.
+        def run(inputs, _anchor):
+            return encode(inputs)
+
+        anchor = values.new_zeros((), requires_grad=True)
+        return checkpoint(run, values, anchor, use_reentrant=True, preserve_rng_state=preserve_rng_state)
+    return checkpoint(encode, values, use_reentrant=reentrant, preserve_rng_state=preserve_rng_state)
+
+
 class TorchAlphaModel(AlphaModel):
     """Model state and diagnostics shared by PyTorch estimators."""
 

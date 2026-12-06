@@ -16,6 +16,7 @@ from yq_ml_alpha.models.torch_support import (
     TorchAlphaModel,
     _cpu_state_dict,
     _device,
+    _encode_device_batch,
     _set_seed,
     _torch_modules,
 )
@@ -54,7 +55,6 @@ def _params(raw):
 def build_factor_vae(nn, input_size, params):
     import torch
     import torch.nn.functional as functional
-    from torch.utils.checkpoint import checkpoint
 
     hidden = params["hidden_size"]
     factors = params["num_factor"]
@@ -98,14 +98,11 @@ def build_factor_vae(nn, input_size, params):
             return functional.softplus(value) + params["min_std"]
 
         def encode(self, host_values, device):
-            def run(values, token):
-                values = self.feature(values.to(device))
-                return self.gru(values)[1][-1]
+            def run(values):
+                return self.gru(self.feature(values))[1][-1]
 
-            if self.training and params["gradient_checkpointing"]:
-                token = torch.zeros((), device=device, requires_grad=True)
-                return checkpoint(run, host_values, token)
-            return run(host_values, None)
+            return _encode_device_batch(run, host_values, device, reentrant=True,
+                                        checkpointing=self.training and params["gradient_checkpointing"])
 
         def posterior(self, encoded, target, mask):
             # Only observed labels enter virtual portfolio returns. Prior

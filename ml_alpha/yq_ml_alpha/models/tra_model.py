@@ -11,7 +11,9 @@ import pandas as pd
 
 from yq_ml_alpha.features.tra_sequence import rank_target
 from yq_ml_alpha.models.daily_sequence_model import DailySequenceAlphaModel
-from yq_ml_alpha.models.torch_support import _cpu_state_dict, _device, _diagnostics, _set_seed, _torch_modules
+from yq_ml_alpha.models.torch_support import (
+    _cpu_state_dict, _device, _diagnostics, _encode_device_batch, _set_seed, _torch_modules,
+)
 from yq_ml_alpha.output import artifact_io
 
 
@@ -39,7 +41,6 @@ def _params(raw):
 
 def _branch(torch, nn, size, params):
     from torch.nn import functional
-    from torch.utils.checkpoint import checkpoint
 
     class TemporalRouter(nn.Module):
         def __init__(self):
@@ -64,13 +65,13 @@ def _branch(torch, nn, size, params):
 
         def encode(self, host, device):
             def encode_block(block):
-                values = self.project(self.input_dropout(block.to(device)))
+                values = self.project(self.input_dropout(block))
                 encoded = self.transformer(self.position_dropout(values + self.position))
                 return encoded[:, -1]
 
             recompute = self.training and params["gradient_checkpointing"]
             return torch.cat([
-                checkpoint(encode_block, block, use_reentrant=False) if recompute else encode_block(block)
+                _encode_device_batch(encode_block, block, device, checkpointing=recompute)
                 for block in host.split(params["batch_size"])
             ])
 

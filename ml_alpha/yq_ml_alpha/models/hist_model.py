@@ -13,7 +13,9 @@ import pandas as pd
 
 from yq_ml_alpha.config import _project_path
 from yq_ml_alpha.data.hist_concepts import HistConcepts
-from yq_ml_alpha.models.torch_support import TorchAlphaModel, _cpu_state_dict, _device, _set_seed, _torch_modules
+from yq_ml_alpha.models.torch_support import (
+    TorchAlphaModel, _cpu_state_dict, _device, _encode_device_batch, _set_seed, _torch_modules,
+)
 
 
 def _params(raw):
@@ -80,16 +82,11 @@ def build_hist(nn, input_size, params):
                     nn.init.zeros_(layer.bias)
 
         def encode(self, host_values, device):
-            # Host inputs stay on CPU across checkpointed forward/backward.
-            # A device token makes reentrant checkpoint track GRU parameter
-            # gradients even though raw input features require no gradient.
-            def run(values, token):
-                return self.gru(values.to(device))[0][:, -1]
+            def run(values):
+                return self.gru(values)[0][:, -1]
 
-            if self.training and params["gradient_checkpointing"]:
-                token = torch.zeros((), device=device, requires_grad=True)
-                return checkpoint(run, host_values, token)
-            return run(host_values, None)
+            return _encode_device_batch(run, host_values, device, reentrant=True,
+                                        checkpointing=self.training and params["gradient_checkpointing"])
 
         def attend(self, queries, keys, values):
             """Cosine attention, globally normalized over every key, in blocks."""

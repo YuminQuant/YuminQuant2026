@@ -8,7 +8,7 @@ import numpy as np
 
 from yq_ml_alpha.features.fundamental_lfq import FundamentalLfqProvider
 from yq_ml_alpha.models.daily_sequence_model import DailySequenceAlphaModel
-from yq_ml_alpha.models.torch_support import _cpu_state_dict, _device, _set_seed, _torch_modules
+from yq_ml_alpha.models.torch_support import _cpu_state_dict, _device, _encode_device_batch, _set_seed, _torch_modules
 from yq_ml_alpha.output import artifact_io
 
 
@@ -43,11 +43,10 @@ def _network(torch, nn, params):
             self.factor_head = nn.Linear(width, params["base_factors"])
             self.factor_norm = nn.BatchNorm1d(params["base_factors"])
 
-        def encode(self, host, token):
-            values = host.to(token.device)
+        def encode(self, values):
             _, alpha = self.alpha_encoder(values)
             _, risk = self.risk_encoder(values)
-            return alpha[-1] + token * 0, self.risk_head(risk[-1])
+            return alpha[-1], self.risk_head(risk[-1])
 
         def factors(self, alpha, risk):
             def aggregate(query, keys, values):
@@ -75,19 +74,14 @@ class ASTGNNFundamentalTrainer(DailySequenceAlphaModel):
         return FundamentalLfqProvider(config)
 
     def _forward(self, torch, bundle, date, frame, device, *, training):
-        from torch.utils.checkpoint import checkpoint
-
         source = self._source(bundle)
         window = source.prepare_window(int(date), frame.ts_code)
-        token = torch.zeros((), device=device, requires_grad=training)
-        encode = self.model.encode
-        encoded = []
-        for block in source.window_batches(window, len(frame), self.params["batch_size"]):
-            values = torch.from_numpy(block)
-            if training and self.params["gradient_checkpointing"]:
-                encoded.append(checkpoint(encode, values, token, use_reentrant=True))
-            else:
-                encoded.append(encode(values, token))
+        recompute = training and self.params["gradient_checkpointing"]
+        encoded = [
+            _encode_device_batch(self.model.encode, torch.from_numpy(block), device,
+                                 checkpointing=recompute, reentrant=True)
+            for block in source.window_batches(window, len(frame), self.params["batch_size"])
+        ]
         alpha, risk = (torch.cat(parts) for parts in zip(*encoded))
         return self.model.factors(alpha, risk), risk
 

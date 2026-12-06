@@ -16,7 +16,9 @@ from yq_ml_alpha.features.daily_sequence import DailySequenceProvider
 from yq_ml_alpha.features.fundamental_lfq import FundamentalLfqProvider
 from yq_ml_alpha.features.moneyflow import MoneyFlowHistory
 from yq_ml_alpha.models.daily_sequence_model import DailySequenceAlphaModel
-from yq_ml_alpha.models.torch_support import _cpu_state_dict, _device, _diagnostics, _set_seed, _torch_modules
+from yq_ml_alpha.models.torch_support import (
+    _cpu_state_dict, _device, _diagnostics, _encode_device_batch, _set_seed, _torch_modules,
+)
 from yq_ml_alpha.models.xgb_training import make_matrix
 from yq_ml_alpha.output import artifact_io
 
@@ -166,8 +168,8 @@ def _branch_network(torch, nn, width, params):
             self.output = nn.Linear(hidden, params["base_factors"])
             self.norm = nn.BatchNorm1d(params["base_factors"])
 
-        def encode(self, host, token):
-            return self.encoder(host.to(token.device))[1][-1] + token * 0
+        def encode(self, values):
+            return self.encoder(values)[1][-1]
 
         def factors(self, encoded):
             key = self.graph_key(encoded)
@@ -275,21 +277,17 @@ def _target(torch, values, eps):
 
 
 def _branch_forward(torch, model, section, source, params, device):
-    from torch.utils.checkpoint import checkpoint
-
     if source is None:
         blocks = section.tensor.split(params["batch_size"])
     else:
         count = len(section.tensor[0][1])
         blocks = (torch.from_numpy(block) for block in source.window_batches(
             section.tensor, count, params["batch_size"]))
-    token = torch.zeros((), device=device, requires_grad=model.training)
-    hidden = []
-    for block in blocks:
-        if model.training and params["gradient_checkpointing"]:
-            hidden.append(checkpoint(model.encode, block, token, use_reentrant=True))
-        else:
-            hidden.append(model.encode(block, token))
+    recompute = model.training and params["gradient_checkpointing"]
+    hidden = [
+        _encode_device_batch(model.encode, block, device, checkpointing=recompute, reentrant=True)
+        for block in blocks
+    ]
     return model.factors(torch.cat(hidden))
 
 

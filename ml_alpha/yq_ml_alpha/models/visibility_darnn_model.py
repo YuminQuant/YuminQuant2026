@@ -23,6 +23,9 @@ class VisibilityDARNNAlphaModel(CrossSectionBarAlphaModel):
         dimensions = ("node_width", "attention_width", "query_block_size")
         for key in dimensions:
             params[key] = int(raw[key])
+        params["attention_checkpointing"] = raw.get("attention_checkpointing", params["gradient_checkpointing"])
+        if not isinstance(params["attention_checkpointing"], bool):
+            raise ValueError("visibility DA-RNN attention_checkpointing must be boolean")
         if (params["sequence_length"] != 20
                 or params["input_size"] != len(COLUMNS) * len(NODE_FEATURES)
                 or min(params[key] for key in (*dimensions, "hidden_size", "batch_size", "epochs")) <= 0):
@@ -91,7 +94,7 @@ class VisibilityDARNNAlphaModel(CrossSectionBarAlphaModel):
                 def mix(block, keys, values):
                     return scaled_dot_product_attention(block, keys, values, scale=1.0)
 
-                recompute = self.training and params["gradient_checkpointing"]
+                recompute = self.training and params["attention_checkpointing"]
                 pooled = [
                     checkpoint(mix, block, keys, values, use_reentrant=False)
                     if recompute else mix(block, keys, values)

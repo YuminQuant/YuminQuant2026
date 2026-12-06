@@ -21,6 +21,7 @@ from yq_ml_alpha.models.torch_support import (
     TorchAlphaModel,
     _cpu_state_dict,
     _device,
+    _encode_device_batch,
     _set_seed,
     _torch_modules,
 )
@@ -57,7 +58,6 @@ def _params(raw):
 
 def build_factor_gcl(nn, input_size, params):
     import torch
-    from torch.utils.checkpoint import checkpoint
 
     width = params["hidden_size"]
 
@@ -86,13 +86,11 @@ def build_factor_gcl(nn, input_size, params):
         def encode(self, host, device, future=False):
             encoder = self.future_encoder if future else self.past_encoder
 
-            def run(values, token):
-                return encoder(values.to(device))[1][-1]
+            def run(values):
+                return encoder(values)[1][-1]
 
-            if self.training and params["gradient_checkpointing"]:
-                token = torch.zeros((), device=device, requires_grad=True)
-                return checkpoint(run, host, token)
-            return run(host, None)
+            return _encode_device_batch(run, host, device, reentrant=True,
+                                        checkpointing=self.training and params["gradient_checkpointing"])
 
         def historical(self, encoded, incidence):
             prior = self.prior(encoded, incidence)

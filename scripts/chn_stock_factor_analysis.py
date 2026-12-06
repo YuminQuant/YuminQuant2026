@@ -434,31 +434,34 @@ def main():
     old = {f["id"]:f for f in data["factors"]}
     state = data.get("local_refresh", {})
     metadata_path = source_path(METADATA_PATH if args.hdfs_config else ROOT / METADATA_PATH)
-    if metadata_path.is_file():
-        catalog = stock_factor_tags(metadata_path)
-    elif args.classify_only:
+    if not metadata_path.is_file():
         parser.error(f"Factor metadata file not found: {metadata_path}")
-    else:
-        print(f"Factor metadata file not found: {metadata_path}; using saved tags.", file=sys.stderr)
-        catalog = {}
+    catalog = stock_factor_tags(metadata_path)
+    if not catalog:
+        parser.error(f"No stock daily factors in metadata: {metadata_path}")
     migrating = bool(args.hdfs_config and state.get("root") != str(root))
     if not args.classify_only and not args.hdfs_config and state.get("root", str(root)) != str(root):
         parser.error("Backtest root differs from the root previously registered in this report.")
     prev = state.get("files", {})
     folders, current = {}, {}
     if not args.classify_only:
-        folders = {p.name:p for p in root.iterdir() if p.is_dir() and ID.fullmatch(p.name)}
+        folders = {p.name:p for p in root.iterdir()
+                   if p.name in catalog and ID.fullmatch(p.name) and p.is_dir()}
         with ThreadPoolExecutor(max_workers=50) as executor:
             current = dict(executor.map(lambda item: (item[0],fingerprint(item[1])),folders.items()))
     complete = {id for id, files in current.items() if set(files)==set(FILES)}
     remove, refresh = set(args.remove), set(args.refresh)
     deprecated = {id for id, tags in catalog.items()
                   if any(tag.strip().lower() == "deprecated" for tag in tags)}
+    if refresh - catalog.keys():
+        parser.error("Factor ID not in stock daily metadata: " + ", ".join(sorted(refresh - catalog.keys())))
     if refresh & deprecated:
         parser.error("Cannot refresh deprecated factors: " + ", ".join(sorted(refresh & deprecated)))
     if remove & refresh or not refresh <= complete or not all(ID.fullmatch(x) for x in remove|refresh):
         parser.error("Removal and refresh must be disjoint; refresh requires all five result files.")
-    removed = set() if args.classify_only else set(old) & (remove | deprecated | (prev.keys() - folders.keys()))
+    removed = (set(old) - catalog.keys()) | (set(old) & deprecated)
+    if not args.classify_only:
+        removed |= set(old) & (remove | (prev.keys() - folders.keys()))
     excluded = (set(state.get("excluded", [])) | remove) - refresh
     hidden = excluded | deprecated
     added = complete - old.keys() - hidden
@@ -475,7 +478,7 @@ def main():
     classes = {}
     for id in (old.keys() - removed) | changed:
         item = old.get(id, {})
-        tags = catalog.get(id, item.get("tags", []))
+        tags = catalog[id]
         classes[id] = (report_category(id, tags, item.get("category"), overrides), tags)
     reclassified = {id for id, (category, tags) in classes.items()
                     if id in old and (category != old[id].get("category") or tags != old[id].get("tags"))}
@@ -492,7 +495,7 @@ def main():
                          for id in (complete | (prev.keys() & folders.keys())) if id not in hidden},
                          excluded=sorted(excluded))
     if args.classify_only:
-        current_state = dict(state)
+        current_state = dict(state, files={id: fp for id, fp in prev.items() if id in catalog and id not in deprecated})
     current_state["category_overrides"] = overrides
     ordered_text = order_review_sections(text)
     if not (changed or removed or reclassified) and state==current_state and ordered_text==text:
@@ -536,10 +539,20 @@ def main():
             data["factors"] = sorted(old.values(), key=lambda f:f["id"])
             data["added"] = sorted(added) if changed else [id for id in data["added"] if id in old]
             summarize(data)
-            if metrics_changed:
+            if metrics_changed and not args.classify_only:
                 correlations(data,root,changed)
+            elif removed:
+                pairs = [p for p in data.get("known_correlations", data["correlations"])
+                         if p["left"] not in removed and p["right"] not in removed]
+                top_n = data["correlation_method"]["top_n"]
+                data["known_correlations"] = pairs
+                data["correlations"] = pairs[:top_n]
+                data["added_correlations"] = [p for p in data.get("added_correlations", [])
+                                              if p["left"] not in removed and p["right"] not in removed]
+                data["summary"]["corr_count"] = len(pairs)
+                data.pop("correlation_input", None)
             data["generated"] = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M")
-            if metrics_changed:
+            if metrics_changed and not args.classify_only:
                 data["source"] = data["source"].split(" | 本地增量",1)[0].split(" | HDFS增量",1)[0] + (" | HDFS增量：直接读取HDFS回测产物，未重新回测" if args.hdfs_config else " | 本地增量：使用本地回测产物，未重新回测")
         payload = json.dumps(data,ensure_ascii=False,separators=(",",":"),allow_nan=False).replace("<","\\u003c")
         out = text[:match.start(1)]+payload+text[match.end(1):]

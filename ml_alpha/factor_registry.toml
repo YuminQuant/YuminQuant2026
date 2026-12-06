@@ -1,4 +1,34 @@
 [[factors]]
+factor_id = "dtan_alpha"
+config = "factors/dtan_alpha.toml"
+status = "active"
+display_name = "XNZQ DTAN dual-track adversarial alpha"
+model_class = "yq_ml_alpha.models.dtan_model.DTANAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_vwap_return_10d"
+tags = ["e2e", "XNZQ", "dtan", "market_style", "barra", "fundamental", "transformer", "adversarial", "wgan_gp", "ic_loss"]
+
+[[factors]]
+factor_id = "logsigrnn_week"
+config = "factors/logsigrnn_week.toml"
+status = "active"
+display_name = "DBZQ multivariate Logsig-RNN alpha"
+model_class = "yq_ml_alpha.models.logsigrnn_model.LogsigRNNAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_vwap_return_10d"
+tags = ["e2e", "DBZQ", "logsignature", "lstm", "price_volume", "ic_loss"]
+
+[[factors]]
+factor_id = "lsg_alpha"
+config = "factors/lsg_alpha.toml"
+status = "active"
+display_name = "XNZQ LSG market-style alpha"
+model_class = "yq_ml_alpha.models.lsg_model.LSGAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_vwap_return_10d"
+tags = ["e2e", "XNZQ", "lsg", "market_style", "barra", "fundamental", "fractional_difference", "phase_space", "transformer", "ic_loss"]
+
+[[factors]]
 factor_id = "factor_vae_daily"
 config = "factors/factor_vae_daily.toml"
 status = "active"

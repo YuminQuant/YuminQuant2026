@@ -362,6 +362,7 @@ pub mod pct_turn20_turbo;
 pub mod peer_ds_by_p;
 pub mod peer_ds_by_t;
 pub mod peer_ds_by_v;
+pub mod polar_pv_rev;
 pub mod pop_skew;
 pub mod price_jump_amount_corr;
 pub mod price_peak_minute_count;

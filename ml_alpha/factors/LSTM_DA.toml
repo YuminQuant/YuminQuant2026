@@ -1,5 +1,5 @@
 factor_id = "LSTM_DA"
-tags = ["MSZQ", "rawbar", "lstm", "doubleadapt", "online_learning"]
+tags = ["MSZQ", "rawbar", "lstm", "doubleadapt", "online_learning", "deprecated"]
 data_root = "data"
 
 [output]

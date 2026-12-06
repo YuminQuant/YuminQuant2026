@@ -309,6 +309,7 @@ pub mod liqresid;
 pub mod logvol_10tail;
 pub mod logvol_90tail;
 pub mod logvol_skew;
+pub mod liquidity_recovery_dynamic;
 pub mod long_short_game;
 pub mod longmom2;
 pub mod loss;

@@ -1,4 +1,14 @@
 [[factors]]
+factor_id = "dafat_daily"
+config = "factors/dafat_daily.toml"
+status = "active"
+display_name = "XNZQ dynamic adaptive fusion attention Transformer"
+model_class = "yq_ml_alpha.models.dafat_model.DafatAlphaModel"
+output = "data/factors/stock/daily"
+label = "future_vwap_return_20d"
+tags = ["e2e", "XNZQ", "price_volume", "fundamental", "transformer", "market_state", "ic_loss"]
+
+[[factors]]
 factor_id = "dtan_alpha"
 config = "factors/dtan_alpha.toml"
 status = "active"

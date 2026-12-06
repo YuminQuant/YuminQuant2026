@@ -1,0 +1,93 @@
+factor_id = "dafat_daily"
+tags = ["XNZQ", "price_volume", "fundamental", "transformer", "market_state", "ic_loss"]
+data_root = "data"
+data_version = "xnzq_dafat_daily_v1"
+
+[output]
+kind = "factor"
+id = "dafat_daily"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
+
+[dates]
+train = [20110101, 20251231]
+predict = [20160101, 20260424]
+
+[sample]
+train_frequency = "5"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "yearly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_vwap_return_20d"
+lookahead_days = 21
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "none"
+
+[features]
+type = "dafat_daily"
+root = "data/chn_stock_data/daily/pv"
+columns = [
+    "pvo", "sse", "liq", "skew", "gap", "vts", "vcll", "rvr",
+    "csl", "rev", "vclb", "kurtosis", "lip", "bread", "volatility_20d",
+]
+
+[features.params]
+financial_start_year = 2009
+liquidity_weights = [0.5, 0.3, 0.2]
+volatility_annual_sessions = 252
+
+[materialize]
+predict_batch_size = 20
+
+[diagnostics]
+enabled = true
+print_epoch = true
+write_loss_history = true
+write_model_info = true
+write_window_summary = true
+
+[model]
+name = "dafat_daily"
+class = "yq_ml_alpha.models.dafat_model.DafatAlphaModel"
+artifact_dir = "data/model_workspace/dafat_daily/artifacts"
+
+[model.params]
+sequence_length = 60
+week_sessions = 5
+quarters = 8
+width = 32
+heads = 4
+layers = 2
+market_width = 16
+feedforward = 64
+local_radius = 5
+volatility_threshold = 0.1
+volatility_keep_fraction = 0.3
+keep_fraction = 0.3
+dropout = 0.1
+lr = 0.0001
+batch_size = 5000
+epochs = 100
+patience = 10
+grad_clip = 3.0
+eps = 0.00000001
+seed = 42
+device = "auto"

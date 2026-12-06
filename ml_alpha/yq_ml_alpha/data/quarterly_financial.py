@@ -31,6 +31,7 @@ CASHFLOW = (
 METRICS = INCOME + BALANCE + CASHFLOW
 DEBT_FIELDS = ("st_borr", "st_bonds_payable", "non_cur_liab_due_1y", "lt_borr", "bond_payable")
 FIELDS = METRICS + DEBT_FIELDS
+FORMAL_EXTRA_FIELDS = ("basic_eps",)
 KEYS = ["ts_code", "end_date", "available", "basis", "priority"]
 DATASET = "derived/stock/financial_pit_quarterly"
 VERSION = "financial_pit_quarterly_v1"
@@ -60,6 +61,15 @@ def _source_columns(source):
     return ["net_profit_min", "net_profit_max"]
 
 
+def _selected_source_columns(source, fields):
+    columns = _source_columns(source)
+    if fields is None:
+        return columns
+    if source == "income":
+        columns.extend(FORMAL_EXTRA_FIELDS)
+    return [column for column in columns if column in fields]
+
+
 def _forecast_profit(frame):
     # Forecast bounds are in ten-thousand yuan, statements and express are in yuan.
     bounds = frame[["net_profit_min", "net_profit_max"]]
@@ -71,9 +81,7 @@ def _event_rows(frame, source, fields=None):
     frame["available"] = _date(frame["ann_date"])
     frame["end_date"] = _date(frame["end_date"])
     frame["update"] = pd.to_numeric(frame.get("update_flag", 0), errors="coerce")
-    values = _source_columns(source)
-    if fields is not None:
-        values = [column for column in values if column in fields]
+    values = _selected_source_columns(source, fields)
     frame[values] = frame[values].apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan)
     if source in FORMAL:
         actual = _date(frame["f_ann_date"])
@@ -105,9 +113,7 @@ def _event_rows(frame, source, fields=None):
 def _read_source(root, year, name, fields=None):
     path = root / "chn_stock_data" / name / f"{year}.parquet"
     base = ["ts_code", "end_date", "ann_date"]
-    values = _source_columns(name)
-    if fields is not None:
-        values = [column for column in values if column in fields]
+    values = _selected_source_columns(name, fields)
     columns = [*base, "update_flag", *values]
     if name in FORMAL:
         columns.extend(["f_ann_date", "report_type"])
@@ -128,10 +134,10 @@ def _read_source(root, year, name, fields=None):
 def load_formal_financial_events(root, first_year, last_year, fields):
     """Read only the required official statement fields, preserving announcement versions."""
     fields = tuple(fields)
-    if not fields or not set(fields).issubset(FIELDS):
+    if not fields or not set(fields).issubset((*FIELDS, *FORMAL_EXTRA_FIELDS)):
         raise ValueError("invalid formal financial field selection")
     jobs = [(year, name) for year in range(first_year, last_year + 1) for name in FORMAL
-            if set(fields).intersection(_source_columns(name))]
+            if _selected_source_columns(name, fields)]
     def read(job):
         return _read_source(root, *job, fields=fields)
     rows = pd.concat(io.ordered_io_map(read, jobs, root=root), ignore_index=True)

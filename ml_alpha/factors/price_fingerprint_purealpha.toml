@@ -62,6 +62,7 @@ class = "yq_ml_alpha.models.price_fingerprint_purealpha_model.PriceFingerprintPu
 artifact_dir = "data/model_workspace/price_fingerprint_purealpha/artifacts"
 
 [model.params]
+encoder_precision = "float32"
 encoder_width = 128
 encoder_layers = 4
 attention_heads = 4

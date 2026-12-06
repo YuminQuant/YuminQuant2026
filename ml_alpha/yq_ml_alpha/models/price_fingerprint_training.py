@@ -64,8 +64,8 @@ def fingerprint_encoder(torch, nn, params, input_size, *, cls_token):
     return Encoder()
 
 
-def _autocast(torch, device):
-    if device.type == "cuda" and torch.cuda.is_bf16_supported():
+def _autocast(torch, device, precision):
+    if precision == "auto" and device.type == "cuda" and torch.cuda.is_bf16_supported():
         return torch.autocast("cuda", dtype=torch.bfloat16)
     return nullcontext()
 
@@ -82,10 +82,10 @@ def _training_dates(frame, fraction):
     return dates[:-count], dates[-count:]
 
 
-def _encode_day(torch, encoder, block, device, size):
+def _encode_day(torch, encoder, block, device, size, precision):
     values = block.array()
     rows = np.empty((len(values), encoder.projection.shape[1]), dtype=np.float32)
-    with torch.no_grad(), _autocast(torch, device):
+    with torch.no_grad(), _autocast(torch, device, precision):
         for begin in range(0, len(values), size):
             batch = slice(begin, begin + size)
             _, scores = encoder(_to_device(torch, values[batch], device),
@@ -143,6 +143,12 @@ class FingerprintAlphaModel(TorchAlphaModel):
     training_requires_previous_window = True
     behavior = False
 
+    def _encoder_precision(self):
+        precision = self.params.get("encoder_precision", "auto")
+        if precision not in ("auto", "float32"):
+            raise ValueError(f"Unsupported GSZQ encoder precision: {precision}")
+        return precision
+
     @classmethod
     def make_feature_provider(cls, config):
         return FingerprintProvider(config, cls.behavior)
@@ -164,6 +170,7 @@ class FingerprintAlphaModel(TorchAlphaModel):
 
     def _fit_encoder(self, torch, nn, device, blocks, fit_dates, valid_dates, previous, context):
         params = self.params
+        precision = self._encoder_precision()
         task = self.build_pretraining(torch, nn).to(device)
         self.prepare_pretraining(task, blocks, fit_dates)
         teacher = None
@@ -176,9 +183,9 @@ class FingerprintAlphaModel(TorchAlphaModel):
         device_rng = torch.Generator(device=device)
         def pass_dates(dates, training):
             task.train(training)
-            totals = torch.zeros((), device=device)
+            totals = torch.zeros(len(dates), device=device)
             count = 0
-            for date in dates:
+            for index, date in enumerate(dates):
                 block = blocks[date]
                 values = block.array()
                 order = rng.permutation(len(values)) if training else np.arange(len(values))
@@ -193,7 +200,7 @@ class FingerprintAlphaModel(TorchAlphaModel):
                         raise ValueError(f"missing behavior pretraining targets for {date}")
                     if training:
                         optimizer.zero_grad(set_to_none=True)
-                    with torch.set_grad_enabled(training), _autocast(torch, device):
+                    with torch.set_grad_enabled(training), _autocast(torch, device, precision):
                         loss, embedding = task(x, valid, targets, device_rng)
                         if training and teacher is not None:
                             with torch.no_grad():
@@ -203,12 +210,17 @@ class FingerprintAlphaModel(TorchAlphaModel):
                         loss.backward()
                         torch.nn.utils.clip_grad_norm_(task.parameters(), params["encoder_grad_clip"])
                         optimizer.step()
-                    totals += loss.detach() * len(batch)
+                    totals[index] += loss.detach() * len(batch)
                     count += len(batch)
-            value = float(totals.cpu()) / max(count, 1)
-            if not count or not math.isfinite(value):
-                raise ValueError("GSZQ encoder requires finite train and validation losses")
-            return value
+            daily = totals.cpu().numpy()
+            phase = "train" if training else "validation"
+            bad = np.flatnonzero(~np.isfinite(daily))
+            if len(bad):
+                date = dates[bad[0]]
+                raise ValueError(f"Nonfinite GSZQ encoder loss: {phase=} {epoch=} {date=} {precision=}")
+            if not count:
+                raise ValueError(f"No GSZQ encoder samples: {phase=} {epoch=}")
+            return float(daily.sum(dtype=np.float64)) / count
 
         best, stale, state = float("inf"), 0, None
         started = perf_counter()
@@ -297,8 +309,9 @@ class FingerprintAlphaModel(TorchAlphaModel):
         encoder = self._fit_encoder(torch, nn, device, blocks, fit_dates, encoder_valid, previous, context)
         self.encoders = {"fingerprint": encoder}
         started = perf_counter()
-        encoded = {date: _encode_day(torch, encoder, blocks.pop(date), device, self.params["encoder_batch_size"])
-                   for date in required}
+        precision = self._encoder_precision()
+        batch_size = self.params["encoder_batch_size"]
+        encoded = {date: _encode_day(torch, encoder, blocks.pop(date), device, batch_size, precision) for date in required}
         encoder.to("cpu")
         fit = list(_sections(source, encoded, train.frame, context.label_column))
         valid_sections = list(_sections(source, encoded, valid.frame, context.label_column))
@@ -338,8 +351,10 @@ class FingerprintAlphaModel(TorchAlphaModel):
         if self._minute_history is None or (need and self._minute_history.through is not None
                                             and min(need) <= self._minute_history.through):
             self._minute_history = source.activity_history()
+        precision = self._encoder_precision()
+        batch_size = self.params["encoder_batch_size"]
         for date, block in source.minute_blocks(need, history=self._minute_history):
-            self._encoded[date] = _encode_day(torch, encoder, block, device, self.params["encoder_batch_size"])
+            self._encoded[date] = _encode_day(torch, encoder, block, device, batch_size, precision)
         result = pd.Series(np.nan, index=bundle.frame.index, dtype=np.float32)
         with torch.no_grad():
             for rows, values, _ in _sections(source, self._encoded, bundle.frame):

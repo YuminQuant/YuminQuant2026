@@ -27,6 +27,8 @@ PRICE_INPUTS = (1, 2, 3)
 BEHAVIOR_INPUTS = (0, 1, 2, 3)
 DAILY_WINDOW = 20
 BASELINE = 20
+PUREALPHA_MINUTE_CHANNELS = 9
+DEFAULT_MIN_TRADED_SESSIONS = 5
 
 
 def _minute_slot(timestamp):
@@ -100,14 +102,22 @@ class MinuteBlock:
 
 class _ActivityHistory:
     """Update per-stock baselines once per session, in chronological order."""
-    def __init__(self, behavior):
-        self.behavior = behavior
-        slots = MINUTES if behavior else 1
+    def __init__(self, min_traded_sessions=None):
+        self.min_traded_sessions = min_traded_sessions
+        slots = MINUTES if min_traded_sessions is not None else 1
         self.ids = {}
         self.total = np.zeros((0, slots, 2), dtype=np.float64)
         self.count = np.zeros((0, slots, 2), dtype=np.int16)
+        self.traded = np.zeros((0, slots), dtype=np.uint8) if min_traded_sessions is not None else None
         self.recent = deque()
         self.through = None
+
+    def reset(self):
+        self.total.fill(0)
+        self.count.fill(0)
+        if self.traded is not None:
+            self.traded.fill(0)
+        self.recent.clear()
 
     def assign(self, symbols):
         indices = np.fromiter(
@@ -119,10 +129,15 @@ class _ActivityHistory:
             pad = ((0, padding), (0, 0), (0, 0))
             self.total = np.pad(self.total, pad)
             self.count = np.pad(self.count, pad)
+            if self.traded is not None:
+                self.traded = np.pad(self.traded, pad[:2])
         return indices
 
     def means(self, indices):
-        return _safe_ratio(self.total[indices], self.count[indices])
+        means = _safe_ratio(self.total[indices], self.count[indices])
+        if self.traded is not None:
+            means[self.traded[indices] < self.min_traded_sessions] = np.nan
+        return means
 
     def volatility_classes(self, symbols, current):
         below = np.zeros(current.shape, dtype=np.float32)
@@ -139,10 +154,12 @@ class _ActivityHistory:
         return np.where(np.isfinite(current) & (count > 0), classes, -1).astype(np.int8)
 
     def append(self, symbols, indices, activity, volatility):
-        if not self.behavior:
+        if self.traded is None:
             observed = np.isfinite(activity)
             activity = np.where(observed.any(axis=1, keepdims=True),
                                 np.nansum(activity, axis=1, keepdims=True), np.nan)
+        else:
+            self.traded[indices] += (activity[..., 0] > 0) & (activity[..., 1] > 0)
         valid = np.isfinite(activity)
         self.total[indices] += np.where(valid, activity, 0)
         self.count[indices] += valid
@@ -152,6 +169,8 @@ class _ActivityHistory:
             valid = np.isfinite(old_activity)
             self.total[old_indices] -= np.where(valid, old_activity, 0)
             self.count[old_indices] -= valid
+            if self.traded is not None:
+                self.traded[old_indices] -= (old_activity[..., 0] > 0) & (old_activity[..., 1] > 0)
 
 
 class FingerprintHistory(DailyTensorSequence):
@@ -161,6 +180,12 @@ class FingerprintHistory(DailyTensorSequence):
         super().__init__(config.features.root, DAILY_COLUMNS, (len(DAILY_COLUMNS),), DAILY_WINDOW)
         self.config = config
         self.behavior = behavior
+        self.min_traded_sessions = None
+        if behavior:
+            minimum = config.model.params.get("activity_baseline_min_traded_sessions", DEFAULT_MIN_TRADED_SESSIONS)
+            if type(minimum) is not int or not 1 <= minimum <= BASELINE:
+                raise ValueError(f"activity_baseline_min_traded_sessions must be an integer from 1 to {BASELINE}")
+            self.min_traded_sessions = minimum
         self.minute_root = config.data_root / "chn_stock_data/minute"
         self.limit_root = self.root.parent / "limit"
         self.adj_root = self.root.parent / "adj_factor"
@@ -194,7 +219,7 @@ class FingerprintHistory(DailyTensorSequence):
         return [self.dates[pos] for pos in sorted(positions)]
 
     def activity_history(self):
-        return _ActivityHistory(self.behavior)
+        return _ActivityHistory(self.min_traded_sessions)
 
     def minute_blocks(self, dates, pretrain_dates=(), *, pack=False, history=None):
         wanted, supervised = set(dates), set(pretrain_dates)
@@ -223,13 +248,15 @@ class FingerprintHistory(DailyTensorSequence):
         with closing(artifact_io.ordered_io_map(load, days, root=self.minute_root)) as reads:
             for i, (date, (symbols, bars, limits)) in enumerate(zip(days, reads), 1):
                 if history.through is not None and self.positions[date] != self.positions[history.through] + 1:
-                    history.total.fill(0)
-                    history.count.fill(0)
-                    history.recent.clear()
+                    history.reset()
                 indices = history.assign(symbols)
                 clean = (np.isfinite(bars).all(axis=2) & (bars[:, :, :4] > 0).all(axis=2)
                          & (bars[:, :, 4:] >= 0).all(axis=2))
-                activity = np.where(clean[:, :, None], bars[:, :, 4:], np.nan)
+                raw_activity = bars[:, :, 4:]
+                activity_ok = clean
+                if self.behavior:
+                    activity_ok = clean & ~((raw_activity[..., 0] == 0) & (raw_activity[..., 1] > 0))
+                activity = np.where(activity_ok[:, :, None], raw_activity, np.nan)
                 volatility = _volatility(np.where(clean, bars[:, :, 3], np.nan)) if supervised and self.behavior else None
                 block = None
                 if date in wanted:
@@ -248,11 +275,15 @@ class FingerprintHistory(DailyTensorSequence):
                     pos, anchor, observed = pos[keep], anchor[keep], observed[keep]
                     names = symbols[pos]
                     previous_means = history.means(indices[pos])
-                    values, normalized = self._features(bars[pos], observed, anchor, previous_means, limits.reindex(names))
+                    selected_bars = bars[pos]
+                    selected_activity = activity[pos] if self.behavior else selected_bars[:, :, 4:]
+                    values, normalized = self._features(
+                        selected_bars, selected_activity, observed, anchor, previous_means, limits.reindex(names),
+                    )
                     targets = ()
                     if date in supervised and self.behavior:
-                        amount = np.where(observed, normalized[:, :, 1], np.nan)
-                        normalized_activity = np.where(observed, normalized.mean(axis=-1), np.nan)
+                        amount = normalized[:, :, 1]
+                        normalized_activity = normalized.mean(axis=-1)
                         classes = history.volatility_classes(names, volatility[pos])
                         targets = (np.log1p(_future_sum(amount, 1)),
                                    np.log1p(_future_sum(normalized_activity, 10) / 10), classes)
@@ -265,21 +296,26 @@ class FingerprintHistory(DailyTensorSequence):
                 if block is not None:
                     yield date, block
 
-    def _features(self, bars, observed, anchor, baseline, limits):
+    def _features(self, bars, activity, observed, anchor, baseline, limits):
         prices = bars[:, :, list(BEHAVIOR_INPUTS if self.behavior else PRICE_INPUTS)]
         prices = prices / anchor[:, None, None] - (0 if self.behavior else 1)
         close = bars[:, :, 3]
         lo = limits.down_limit.to_numpy(dtype=np.float32)[:, None]
         hi = limits.up_limit.to_numpy(dtype=np.float32)[:, None]
         location = np.clip(_safe_ratio(close - lo, hi - lo), 0, 1)
-        normalized = _safe_ratio(bars[:, :, 4:], baseline).astype(np.float32)
         channels = [prices]
         if self.behavior:
             # One-minute volume is in shares, and amount is in CNY.
             vwap = _safe_ratio(bars[:, :, 5], bars[:, :, 4])
             vwap = _safe_ratio(vwap, anchor[:, None])
             channels.append(vwap[:, :, None])
-        channels.extend((location[:, :, None], normalized))
+            valid = (np.isfinite(baseline) & (baseline > 0)).all(axis=-1) & np.isfinite(activity).all(axis=-1)
+            normalized = np.full_like(activity, np.nan)
+            np.divide(activity, baseline, out=normalized, where=valid[:, :, None])
+            channels.extend((location[:, :, None], np.where(valid[:, :, None], normalized, 0), (~valid)[:, :, None]))
+        else:
+            normalized = _safe_ratio(activity, baseline).astype(np.float32)
+            channels.extend((location[:, :, None], normalized))
         values = np.concatenate(channels, axis=2, dtype=np.float32)
         values = np.where(observed[:, :, None], values, 0)
         return np.ascontiguousarray(values), normalized
@@ -294,5 +330,9 @@ class FingerprintProvider(DailySequenceProvider):
         super().__init__(FingerprintHistory(config, behavior))
 
     def dataset_identity(self):
-        return {"gszq_price_fingerprint": 1, "behavior_pretraining": self.sequence.behavior,
-                "minute_slots": MINUTES, "baseline_sessions": BASELINE, "daily_window": DAILY_WINDOW}
+        identity = {"gszq_price_fingerprint": 1, "behavior_pretraining": self.sequence.behavior,
+                    "minute_slots": MINUTES, "baseline_sessions": BASELINE, "daily_window": DAILY_WINDOW}
+        if self.sequence.behavior:
+            identity.update(gszq_price_fingerprint=2,
+                            activity_baseline_min_traded_sessions=self.sequence.min_traded_sessions)
+        return identity

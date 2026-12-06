@@ -1,6 +1,7 @@
 """GSZQ behavior pretraining and conditional alpha/beta return decomposition."""
 from __future__ import annotations
 
+from yq_ml_alpha.features.price_fingerprint import PUREALPHA_MINUTE_CHANNELS
 from yq_ml_alpha.models.price_fingerprint_training import FingerprintAlphaModel, fingerprint_encoder
 
 
@@ -13,7 +14,7 @@ class PriceFingerprintPureAlpha(FingerprintAlphaModel):
     behavior = True
 
     def build_encoder(self, torch, nn):
-        return fingerprint_encoder(torch, nn, self.params, 8, cls_token=True)
+        return fingerprint_encoder(torch, nn, self.params, PUREALPHA_MINUTE_CHANNELS, cls_token=True)
 
     def build_pretraining(self, torch, nn):
         params = self.params
@@ -52,12 +53,19 @@ class PriceFingerprintPureAlpha(FingerprintAlphaModel):
                 vol_loss = classification(self.volatility(volatility), vol_class.long().clamp_min(0), volatile)
 
                 def summary(values, mask):
-                    return torch.where(mask, values, 0).sum(dim=1) / mask.sum(dim=1).clamp_min(1)
-                behavior = torch.stack((summary(next_amount, valid), summary(mean_activity, persistent),
-                                        summary(vol_class.float(), volatile)), dim=1)
-                target_similarity = torch.exp(-torch.cdist(behavior, behavior).square() / params["behavior_bandwidth"])
+                    count = mask.sum(dim=1)
+                    return torch.where(mask, values, 0).sum(dim=1) / count.clamp_min(1), count > 0
+                summaries = (summary(next_amount, valid), summary(mean_activity, persistent),
+                             summary(vol_class.float(), volatile))
+                behavior, available = (torch.stack(parts, dim=1) for parts in zip(*summaries))
+                joint = available[:, None, :] & available[None, :, :]
+                shared = joint.sum(dim=-1)
+                squared = (behavior[:, None, :] - behavior[None, :, :]).square()
+                distance = torch.where(joint, squared, 0).sum(dim=-1) * (len(summaries) / shared.clamp_min(1))
+                target_similarity = torch.exp(-distance / params["behavior_bandwidth"])
                 unit = nn.functional.normalize(embedding.float(), dim=1)
-                consistency = (unit @ unit.T - target_similarity).square().mean()
+                errors = (unit @ unit.T - target_similarity).square()
+                consistency = torch.where(shared > 0, errors, 0).sum() / (shared > 0).sum().clamp_min(1)
                 rooms = [nn.functional.normalize(layer(embedding).float(), dim=1) for layer in self.rooms]
                 orthogonal = sum((rooms[i] * rooms[j]).sum(dim=1).abs().mean()
                                  for i, j in ((0, 1), (0, 2), (1, 2))) / 3

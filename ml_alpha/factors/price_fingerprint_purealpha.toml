@@ -1,5 +1,5 @@
 factor_id = "price_fingerprint_purealpha"
-tags = ["GSZQ", "price_volume", "minute", "fingerprint"]
+tags = ["GSZQ", "price_volume", "minute", "fingerprint", "deprecated"]
 data_root = "data"
 
 [output]

@@ -1,0 +1,93 @@
+factor_id = "ranking_agru_daily"
+tags = ["GJZQ", "rawbar", "agru", "learning_to_rank"]
+data_root = "data"
+
+[output]
+kind = "factor"
+id = "ranking_agru_daily"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
+
+[dates]
+train = [20110101, 20251231]
+predict = [20160101, 20260424]
+
+[sample]
+train_frequency = "5"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "yearly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_vwap_return_20d"
+lookahead_days = 21
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "none"
+feature_fill_value = 0.0
+
+[features]
+type = "rawbar"
+root = "data/chn_stock_data/daily/pv"
+columns = ["open", "high", "low", "close", "vwap", "volume"]
+
+[features.params]
+source_frequency = "daily"
+bar_size = 1
+lookback_sessions = 60
+time_series_scale = "none"
+strict = true
+
+[materialize]
+tensor_storage = "memory"
+predict_batch_size = 20
+
+[diagnostics]
+enabled = true
+print_epoch = true
+write_loss_history = true
+write_model_info = true
+write_window_summary = true
+
+[model]
+name = "ranking_agru_daily"
+class = "yq_ml_alpha.models.ranking_agru_model.RankingAGRUModel"
+artifact_dir = "data/model_workspace/ranking_agru_daily/artifacts"
+
+[model.params]
+sequence_length = 60
+input_size = 6
+attention_width = 32
+hidden_size = 64
+num_layers = 2
+dropout = 0.1
+panel_clip_sigma = 5.0
+objectives = ["mse", "dcg_hinge", "lambda_ndcg2", "neural_ndcg"]
+rank_block_size = 256
+hinge_margin = 1.0
+lambda_sigma = 1.0
+neural_temperature = 1.0
+neural_top_fraction = 0.2
+ensemble_epochs = 5
+epochs = 100
+patience = 10
+batch_size = 5000
+lr = 0.001
+weight_decay = 0.0
+seed = 42
+device = "auto"

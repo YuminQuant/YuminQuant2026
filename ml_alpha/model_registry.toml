@@ -713,6 +713,22 @@ tags = ["factor_combination", "fundamental", "optuna", "gpu"]
 
 
 [[models]]
+model_id = "mdl_000045"
+alpha_id = "mdl_000045"
+run_id = "mdl_000045"
+config = "models/mdl_000045.toml"
+status = "active"
+display_name = "Price-volume end-to-end XGBoost Optuna"
+description = "Uses the same price-volume end-to-end inputs and chronological splits as the Ridge baseline."
+model_class = "yq_ml_alpha.models.xgb_optuna_model.XGBoostOptunaAlphaModel"
+model_family = "xgboost"
+label = "future_vwap_return_10d"
+preprocess = "zscore_fill_rank_gauss"
+train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
+features = "factor_frame: frozen price-volume end-to-end factors"
+tags = ["factor_combination", "price_volume", "optuna", "gpu"]
+
+[[models]]
 model_id = "mdl_100000"
 alpha_id = "mdl_100000"
 run_id = "mdl_100000"

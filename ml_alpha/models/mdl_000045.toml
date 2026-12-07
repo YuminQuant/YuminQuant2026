@@ -1,0 +1,188 @@
+run_id = "mdl_000045"
+alpha_id = "mdl_000045"
+data_root = "data"
+output_root = "data/models"
+
+[dates]
+train = [20160101, 20260331]
+predict = [20210101, 20260424]
+
+[sample]
+train_frequency = "5"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "quarterly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_vwap_return_10d"
+lookahead_days = 11
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "zscore_fill_rank_gauss"
+feature_fill_value = 0.0
+
+[features]
+type = "factor_frame"
+root = "data/factors/stock/daily"
+columns = [
+  "act_dbd",
+  "amount_bar_multiwindow",
+  "astgnn_msnew",
+  "astgnn_week",
+  "bar_gru_15m",
+  "bar_gru_attention_15m",
+  "chip_age_alpha",
+  "chip_dist_tcn",
+  "cmm_week",
+  "crossgru2_30m",
+  "crossgru2_daily_30d",
+  "crossgru2_daily_90d",
+  "crossgru_daily",
+  "csagru_daily",
+  "decomp_grn_30m",
+  "decomp_grn_daily",
+  "decomp_gru_daily",
+  "diversify_daily",
+  "factor_vae_daily",
+  "factor_vae_pro_daily",
+  "gan_gru_daily",
+  "gru_patch1",
+  "gru_patch2",
+  "gsm_alpha",
+  "gsm_alpha_min",
+  "logsig_alpha_c",
+  "logsig_alpha_hl",
+  "logsig_alpha_oc",
+  "logsig_alpha_v",
+  "logsigrnn_week",
+  "lstm_graph",
+  "market_difficulty_agru",
+  "multi_bar_gru_daily_15m",
+  "multigranularity_biagru",
+  "multimodal_multiscale_cnn_gru",
+  "ranking_agru_daily",
+  "rawbar_agru",
+  "rawbar_elstm",
+  "rawbar_gru3_hczq",
+  "rawbar_gru50_hczq",
+  "rawbar_gru_const",
+  "rawbar_gru_const_strong",
+  "rawbar_gru_dro",
+  "rawbar_gru_hybrid_hczq",
+  "rawbar_lstm",
+  "rawbar_moderntcn",
+  "rawbar_multi_gru",
+  "rawbar_patchtst",
+  "rawbar_restcn",
+  "rawbar_tcn",
+  "rawbar_tcn_1m",
+  "rawbar_transformer",
+  "rawbar_tsmixer",
+  "residual_multi_bar_gru",
+  "resnet_gru_msnew",
+  "resnet_gru_msnew_adv",
+  "resnet_gru_week",
+  "resnet_gru_week_adv",
+  "v_fct_dbd",
+  "visibility_graph_cnn_60d",
+]
+
+[features.params]
+include_model_generated = true
+
+[materialize]
+predict_batch_size = 20
+
+[diagnostics]
+enabled = true
+print_epoch = false
+write_loss_history = false
+write_model_info = true
+write_window_summary = true
+
+[model]
+name = "xgboost_optuna"
+class = "yq_ml_alpha.models.xgb_optuna_model.XGBoostOptunaAlphaModel"
+artifact_dir = "data/model_workspace/mdl_000045/xgb_e2e_price_volume/artifacts"
+
+[model.params]
+objective = "reg:squarederror"
+tree_method = "hist"
+device = "cuda"
+random_state = 42
+n_jobs = -1
+
+[model.search]
+# Match the Ridge baseline's final fitting sample.
+refit_on_validation = false
+n_trials = 20
+early_stopping_patience = 5
+# Relative MSE reduction of at least 0.01% resets patience.
+min_relative_improvement = 0.0001
+valid_fraction = 0.2
+random_state = 42
+show_progress_bar = false
+
+[model.search.space.n_estimators]
+type = "int"
+low = 300
+high = 800
+step = 100
+
+[model.search.space.max_depth]
+type = "int"
+low = 2
+high = 8
+
+[model.search.space.learning_rate]
+type = "float"
+low = 0.005
+high = 0.2
+log = true
+
+[model.search.space.subsample]
+type = "float"
+low = 0.5
+high = 1.0
+
+[model.search.space.colsample_bytree]
+type = "float"
+low = 0.5
+high = 1.0
+
+[model.search.space.min_child_weight]
+type = "float"
+low = 0.01
+high = 100.0
+log = true
+
+[model.search.space.gamma]
+type = "float"
+low = 0.00000001
+high = 10.0
+log = true
+
+[model.search.space.reg_alpha]
+type = "float"
+low = 0.00000001
+high = 10.0
+log = true
+
+[model.search.space.reg_lambda]
+type = "float"
+low = 0.0001
+high = 100.0
+log = true

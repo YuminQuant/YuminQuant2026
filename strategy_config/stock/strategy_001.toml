@@ -14,6 +14,7 @@ respect_price_limits = true
 price_limit_mode = "minute_open"
 fill_price = "next_open"
 commission_bps = 2.0
+min_commission = 5.0
 stamp_tax_bps = 5.0
 slippage_bps = 5.0
 lot_size = 100

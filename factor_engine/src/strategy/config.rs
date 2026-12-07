@@ -133,6 +133,7 @@ pub struct StrategyRunConfig {
     pub commission_bps: f64,
     pub buy_commission_bps: f64,
     pub sell_commission_bps: f64,
+    pub min_commission: f64,
     pub short_commission_bps: f64,
     pub cover_commission_bps: f64,
     pub stamp_tax_bps: f64,
@@ -277,6 +278,13 @@ impl StrategyRunConfig {
             .collect();
 
         let commission_bps = doc.f64("execution", "commission_bps").unwrap_or(0.0);
+        let min_commission = doc.string("execution", "min_commission")
+            .map(|value| value.parse::<f64>())
+            .transpose()?
+            .unwrap_or(0.0);
+        if !min_commission.is_finite() || min_commission < 0.0 {
+            return Err(err("execution.min_commission must be finite and nonnegative"));
+        }
         let buy_commission_bps = doc
             .f64("execution", "buy_commission_bps")
             .or_else(|| doc.f64("execution", "long_commission_bps"))
@@ -364,6 +372,7 @@ impl StrategyRunConfig {
             commission_bps,
             buy_commission_bps,
             sell_commission_bps,
+            min_commission,
             short_commission_bps,
             cover_commission_bps,
             stamp_tax_bps: doc.f64("execution", "stamp_tax_bps").unwrap_or(0.0),

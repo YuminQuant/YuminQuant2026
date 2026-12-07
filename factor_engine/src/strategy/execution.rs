@@ -9,11 +9,17 @@ use crate::strategy::order::{FillEvent, Order, OrderSide};
 #[derive(Clone, Debug)]
 pub struct ExecutionEngine {
     fill_id: i64,
+    stock_parent_date: Option<i32>,
+    stock_parent_notional: BTreeMap<(String, bool), f64>,
 }
 
 impl ExecutionEngine {
     pub fn new() -> Self {
-        Self { fill_id: 0 }
+        Self {
+            fill_id: 0,
+            stock_parent_date: None,
+            stock_parent_notional: BTreeMap::new(),
+        }
     }
 
     pub fn fill_orders(
@@ -74,8 +80,20 @@ impl ExecutionEngine {
         }
 
         let requested_qty = order.signed_quantity.abs();
+        let parent = order.stock_parent_id.filter(|_| config.min_commission > 0.0).map(|date| {
+            if self.stock_parent_date != Some(date) {
+                self.stock_parent_date = Some(date);
+                self.stock_parent_notional.clear();
+            }
+            (order.symbol.clone(), side == OrderSide::Buy)
+        });
+        let previous = parent.as_ref()
+            .and_then(|key| self.stock_parent_notional.get(key))
+            .copied();
         let quantity = match side {
-            OrderSide::Buy => affordable_buy_quantity(account.cash(), requested_qty, price, config),
+            OrderSide::Buy => affordable_buy_quantity(
+                account.cash(), requested_qty, price, config, previous.unwrap_or(0.0),
+            ),
             OrderSide::Sell => requested_qty.min(account.sellable_quantity(&order.symbol)),
             _ => 0.0,
         };
@@ -83,7 +101,11 @@ impl ExecutionEngine {
             return;
         }
 
-        self.settle_stock_fill(config, account, market, order, side, quantity, price, fills);
+        if let Some(key) = parent {
+            self.stock_parent_notional.insert(key, previous.unwrap_or(0.0) + quantity * price);
+        }
+        let previous = order.stock_parent_id.map(|_| previous.unwrap_or(0.0));
+        self.settle_stock_fill(config, account, market, order, side, quantity, price, previous, fills);
     }
 
     pub(super) fn force_delisting_sale(
@@ -97,7 +119,7 @@ impl ExecutionEngine {
         let quantity = account.position_quantity(&order.symbol);
         let mut fills = Vec::new();
         account.clear_share_locks(&order.symbol);
-        self.settle_stock_fill(config, account, market, order, OrderSide::Sell, quantity, price, &mut fills);
+        self.settle_stock_fill(config, account, market, order, OrderSide::Sell, quantity, price, None, &mut fills);
         for fill in &mut fills {
             fill.execution_phase = "forced_delisting";
         }
@@ -114,10 +136,14 @@ impl ExecutionEngine {
         side: OrderSide,
         quantity: f64,
         price: f64,
+        previous: Option<f64>,
         fills: &mut Vec<FillEvent>,
     ) {
         let notional = quantity * price;
-        let fee = notional * config.commission_bps_for_side(side) / 10_000.0;
+        let rate = config.commission_bps_for_side(side) / 10_000.0;
+        let fee = stock_commission_increment(
+            previous.unwrap_or(0.0), notional, rate, config.min_commission,
+        );
         let tax = if side == OrderSide::Sell {
             notional * config.stamp_tax_bps / 10_000.0
         } else {
@@ -463,15 +489,38 @@ fn affordable_buy_quantity(
     requested_qty: f64,
     price: f64,
     config: &StrategyRunConfig,
+    previous: f64,
 ) -> f64 {
     let lot = config.lot_size.max(1.0);
     let unit_cost = price * (1.0 + (config.buy_commission_bps + config.slippage_bps) / 10_000.0);
     if unit_cost <= 0.0 || !unit_cost.is_finite() {
         return 0.0;
     }
-    let affordable = (cash / unit_cost / lot).floor() * lot;
+    let effective_cash = if config.min_commission > 0.0 {
+        if previous == 0.0 {
+            // Both the proportional and minimum-commission cash constraints must hold.
+            let fixed_budget = (cash - config.min_commission) / (1.0 + config.slippage_bps / 10_000.0);
+            cash.min(fixed_budget * (unit_cost / price))
+        } else {
+            let commission_credit =
+                (config.min_commission - previous * config.buy_commission_bps / 10_000.0).max(0.0);
+            let notional_only = cash * (unit_cost / (price * (1.0 + config.slippage_bps / 10_000.0)));
+            (cash + commission_credit).min(notional_only)
+        }
+    } else {
+        cash
+    };
+    let affordable = (effective_cash / unit_cost / lot).floor() * lot;
     let requested = (requested_qty / lot).floor() * lot;
     requested.min(affordable).max(0.0)
+}
+
+fn stock_commission_increment(previous: f64, notional: f64, rate: f64, minimum: f64) -> f64 {
+    if notional <= 0.0 {
+        return 0.0;
+    }
+    let paid = if previous > 0.0 { (previous * rate).max(minimum) } else { 0.0 };
+    ((previous + notional) * rate).max(minimum) - paid
 }
 
 fn affordable_future_open_quantity(

@@ -47,6 +47,14 @@ impl<'a> StrategyContext<'a> {
         self.submit(symbol.into(), signed_quantity, None, self.signal_time());
     }
 
+    pub(super) fn order_stock_slice(&mut self, symbol: &str, quantity: f64, parent_id: i32) {
+        let count = self.orders.len();
+        self.order_quantity(symbol, quantity);
+        if self.orders.len() > count {
+            self.orders[count].stock_parent_id = Some(parent_id);
+        }
+    }
+
     pub fn order_future_side(
         &mut self,
         symbol: &str,
@@ -89,6 +97,7 @@ impl<'a> StrategyContext<'a> {
             signed_quantity,
             signal_time,
             future_side,
+            stock_parent_id: None,
         });
     }
 

@@ -32,6 +32,7 @@ pub struct Order {
     pub signed_quantity: f64,
     pub signal_time: String,
     pub future_side: Option<OrderSide>,
+    pub(super) stock_parent_id: Option<i32>,
 }
 
 #[derive(Clone, Debug)]

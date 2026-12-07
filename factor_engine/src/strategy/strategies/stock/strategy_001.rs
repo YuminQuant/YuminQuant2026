@@ -34,6 +34,7 @@ pub struct Strategy001 {
     window: usize,
     buffer: f64,
     sessions: usize,
+    rebalance_date: i32,
     active: bool,
     ranked: Vec<String>,
     selected: Vec<String>,
@@ -179,6 +180,7 @@ impl Strategy001 {
             window,
             buffer,
             sessions: 0,
+            rebalance_date: 0,
             active: false,
             ranked: Vec::new(),
             selected: Vec::new(),
@@ -538,6 +540,9 @@ impl Strategy for Strategy001 {
     ) -> Result<()> {
         let rebalance = self.sessions % self.hold_days == 0;
         self.sessions += 1;
+        if rebalance {
+            self.rebalance_date = _event.trade_date;
+        }
         self.buys.retain(|symbol, _| !ctx.account().is_delisted(symbol));
         self.sells.retain(|symbol, _| !ctx.account().is_delisted(symbol));
         self.pending_quotes.retain(|symbol, _| !ctx.account().is_delisted(symbol));
@@ -814,7 +819,7 @@ impl Strategy for Strategy001 {
                 .min((ctx.account().sellable_quantity(symbol) - today_buys).max(0.0));
             if quantity > 0.0 {
                 cash += quantity * bar.open * (1.0 - sell_rate);
-                ctx.order_quantity(symbol.clone(), -quantity);
+                ctx.order_stock_slice(symbol, -quantity, self.rebalance_date);
             }
         }
         // Sell proceeds are available to buys at the same minute open. The 2% reserve is protected.
@@ -856,7 +861,7 @@ impl Strategy for Strategy001 {
                 if self.rank_carry {
                     quota = (quota - quantity * price * (1.0 + buy_rate)).max(0.0);
                 }
-                ctx.order_quantity(symbol.clone(), quantity);
+                ctx.order_stock_slice(symbol, quantity, self.rebalance_date);
             } else if self.rank_carry && leg.target - leg.filled > 1e-9 {
                 break;
             }

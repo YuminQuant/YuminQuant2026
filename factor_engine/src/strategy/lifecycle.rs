@@ -150,6 +150,7 @@ impl StockLifecycle {
                 signed_quantity: -quantity,
                 signal_time: market.event.trade_time.clone(),
                 future_side: None,
+                stock_parent_id: None,
             };
             let sales = execution.force_delisting_sale(config, account, market, order, price);
             if let Some(audit) = &mut self.audit {

@@ -6,6 +6,8 @@ license = "Apache-2.0"
 
 [dependencies]
 bytes = "1"
+clarabel = "0.11"
+nalgebra = { version = "0.33", default-features = false, features = ["std"] }
 jieba-rs = "0.7.4"
 arrow-array = "57.0.0"
 arrow-schema = "57.0.0"

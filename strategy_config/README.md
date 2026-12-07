@@ -11,6 +11,7 @@ Run from the repository root after checking paths, signals and dates. Required i
 
 ```bash
 cargo run --release --manifest-path factor_engine/Cargo.toml -- strategy-run --config strategy_config/stock/strategy_001.toml
+cargo run --release --manifest-path factor_engine/Cargo.toml -- strategy-run --config strategy_config/stock/strategy_002.toml
 cargo run --release --manifest-path factor_engine/Cargo.toml -- strategy-run --config strategy_config/future/ag_sma_20.toml
 cargo run --release --manifest-path factor_engine/Cargo.toml -- strategy-run --config strategy_config/future/ag_sma_20.toml --detail true
 cargo run --release --manifest-path factor_engine/Cargo.toml -- strategy-run --config strategy_config/future/mdl_100000.toml
@@ -21,6 +22,10 @@ cargo run --release --manifest-path factor_engine/Cargo.toml -- strategy-run --c
 Stock examples vary portfolio size, rank filters and execution assumptions; futures examples include SMA and CTA strategies. Select settings for your research question, not as recommended portfolios.
 
 ## 配置内容 / Configuration contents
+
+`stock::strategy_002` 使用 043/044 等权信号、历史中证 1000 权重、申万一级行业及 CNE6 暴露构建指数增强组合。风险估计在回放进程中计算。调仓输出包括连续目标、整手目标和使用本轮风险估计计算的日终风险诊断。
+
+股票策略可设置 `[execution].min_commission`（元，默认 0）。001 与 002 的分钟拆单按同一调仓周期、同一股票、同一方向累计计提，印花税另计。
 
 | 字段或分组 / Field or section | 用途 / Purpose |
 |---|---|

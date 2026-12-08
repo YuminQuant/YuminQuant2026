@@ -1,5 +1,5 @@
 factor_id = "rawbar_gru3_hczq"
-tags = ["e2e", "HCZQ", "rawbar", "gru", "classification"]
+tags = ["e2e", "HCZQ", "rawbar", "gru", "classification", "deprecated"]
 data_root = "data"
 
 [output]

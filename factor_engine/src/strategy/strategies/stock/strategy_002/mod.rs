@@ -18,7 +18,6 @@ use crate::strategy::strategy::Strategy;
 use optimizer::{Diagnostics, LotPosition, Optimizer, Stock};
 use risk::{daily_path, read, Benchmark, RiskModel};
 
-const REBALANCE_DAYS: usize = 5;
 const TWAP_MINUTES: u16 = 30;
 
 struct Leg {
@@ -44,6 +43,7 @@ pub struct Strategy002 {
     risk: RiskModel,
     benchmark: Benchmark,
     sessions: usize,
+    rebalance_days: usize,
     parent_date: i32,
     legs: BTreeMap<String, Leg>,
     rebalance_risk: Option<RebalanceRisk>,
@@ -62,12 +62,22 @@ impl Strategy002 {
                 "strategy002 requires stock minute-open limit execution and zero slippage",
             ));
         }
+        let rebalance_days = config
+            .strategy_params
+            .get("rebalance_days")
+            .map(|value| value.parse::<usize>())
+            .transpose()?
+            .unwrap_or(5);
+        if rebalance_days == 0 {
+            return Err(err("strategy002 rebalance_days must be positive"));
+        }
         let calendar = TradingCalendar::load(&config.data_root, "SSE")?;
         Ok(Self {
             risk: RiskModel::new(&config.data_root, calendar.clone())?,
             benchmark: Benchmark::load(&config.data_root, config.start_date, config.end_date)?,
             calendar,
             sessions: 0,
+            rebalance_days,
             parent_date: 0,
             legs: BTreeMap::new(),
             rebalance_risk: None,
@@ -342,7 +352,7 @@ impl Strategy for Strategy002 {
         account: &AccountState,
         _date: i32,
     ) -> Result<Option<BTreeSet<String>>> {
-        if self.sessions % REBALANCE_DAYS == 0 {
+        if self.sessions % self.rebalance_days == 0 {
             return Ok(None);
         }
         Ok(Some(
@@ -378,7 +388,7 @@ impl Strategy for Strategy002 {
         ctx: &mut StrategyContext,
         event: &SessionOpenEvent,
     ) -> Result<()> {
-        if self.sessions % REBALANCE_DAYS == 0 {
+        if self.sessions % self.rebalance_days == 0 {
             self.rebalance(ctx, event.trade_date)?;
         } else {
             for (symbol, leg) in &mut self.legs {

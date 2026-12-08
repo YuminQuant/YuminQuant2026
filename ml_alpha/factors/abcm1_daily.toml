@@ -1,5 +1,5 @@
 factor_id = "abcm1_daily"
-tags = ["DFZQ", "abcm1", "rawbar", "barra", "adaptive_graph", "mse_loss"]
+tags = ["DFZQ", "abcm1", "rawbar", "barra", "adaptive_graph", "mse_loss", "deprecated"]
 data_root = "data"
 data_version = "abcm1_daily_cne6_v1"
 

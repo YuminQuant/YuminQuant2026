@@ -24,3 +24,6 @@ model_root = "data/models"
 
 [output]
 detail = false
+
+[strategy]
+rebalance_days = 5

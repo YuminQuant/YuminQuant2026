@@ -21,7 +21,8 @@ const STYLES: [&str; 9] = [
     "DIVIDEND_YIELD",
 ];
 pub const SIZE: usize = 1;
-const INDUSTRY_START: usize = 1 + STYLES.len();
+pub(super) const STYLE_END: usize = 1 + STYLES.len();
+const INDUSTRY_START: usize = STYLE_END;
 
 pub(super) fn daily_path(root: &Path, directory: &str, date: i32) -> PathBuf {
     root.join(directory)
@@ -359,7 +360,11 @@ pub(super) struct Benchmark {
 
 impl Benchmark {
     pub fn load(root: &Path, first: i32, last: i32) -> Result<Self> {
-        let directory = root.join("index_data/monthly_weight/000852_SH");
+        Self::load_index(root, first, last, "000852_SH")
+    }
+
+    pub fn load_index(root: &Path, first: i32, last: i32, index: &str) -> Result<Self> {
+        let directory = root.join("index_data/monthly_weight").join(index);
         let mut snapshots = BTreeMap::<i32, BTreeMap<String, f64>>::new();
         for year in (first / 10000 - 1)..=last / 10000 {
             for month in 1..=12 {
@@ -391,6 +396,14 @@ impl Benchmark {
             snapshots,
             latest: None,
         })
+    }
+
+    pub fn members_at(&self, date: i32) -> Result<&BTreeMap<String, f64>> {
+        self.snapshots
+            .range(..=date)
+            .next_back()
+            .map(|(_, members)| members)
+            .ok_or_else(|| err(format!("strategy002 missing index constituents at {date}")))
     }
 
     pub fn weights(

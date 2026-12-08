@@ -3,7 +3,7 @@ strategy_id = "strategy_002_csi1000_v1"
 strategy_class = "stock::strategy_002"
 start_date = 20210105
 end_date = 20260424
-initial_cash = 10000000.0
+initial_cash = 50000000.0
 
 [clock]
 bar_frequency = "minute"
@@ -26,4 +26,22 @@ model_root = "data/models"
 detail = false
 
 [strategy]
-rebalance_days = 5
+rebalance_days = 20
+risk_profile = "public_50m"
+alpha_mode = "triple_rank"
+one_way_turnover_limit = 0.20
+min_trade_fraction_of_initial_cash = 0
+rebalance_offset = 0
+
+# Fractions of equity, or standardized CNE6 exposure for style_deviation_limit.
+min_stock_weight = 0.98
+min_member_weight = 0.80
+stock_weight_cap = 0.02
+stock_active_weight_limit = 0.01
+member_active_only = true
+industry_deviation_limit = 0.05
+style_deviation_limit = 0.30
+all_style_constraints = true
+tracking_error_limit = 0.07
+exclude_st = true
+index_bands = false

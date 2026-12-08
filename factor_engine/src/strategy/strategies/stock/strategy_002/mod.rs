@@ -1,9 +1,9 @@
+mod alpha;
 mod optimizer;
 mod risk;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufWriter, Write};
-use std::path::Path;
 
 use crate::artifact_io::{self, AtomicWriter};
 use crate::calendar::TradingCalendar;
@@ -15,7 +15,7 @@ use crate::strategy::market::{clock_minute, BarEvent, SessionOpenEvent};
 use crate::strategy::order::FillEvent;
 use crate::strategy::strategy::Strategy;
 
-use optimizer::{Diagnostics, LotPosition, Optimizer, Stock};
+use optimizer::{Diagnostics, LotPosition, Optimizer, RiskLimits, Stock};
 use risk::{daily_path, read, Benchmark, RiskModel};
 
 const TWAP_MINUTES: u16 = 30;
@@ -42,8 +42,14 @@ pub struct Strategy002 {
     calendar: TradingCalendar,
     risk: RiskModel,
     benchmark: Benchmark,
+    extra_indices: Option<[Benchmark; 2]>,
     sessions: usize,
     rebalance_days: usize,
+    rebalance_offset: usize,
+    one_way_turnover_limit: f64,
+    min_trade_fraction_of_initial_cash: f64,
+    alpha: alpha::Alpha,
+    limits: RiskLimits,
     parent_date: i32,
     legs: BTreeMap<String, Leg>,
     rebalance_risk: Option<RebalanceRisk>,
@@ -71,18 +77,75 @@ impl Strategy002 {
         if rebalance_days == 0 {
             return Err(err("strategy002 rebalance_days must be positive"));
         }
+        let rebalance_offset = config
+            .strategy_params
+            .get("rebalance_offset")
+            .map(|value| value.parse::<usize>())
+            .transpose()?
+            .unwrap_or(0);
+        if rebalance_offset >= rebalance_days {
+            return Err(err(
+                "strategy002 rebalance_offset must be less than rebalance_days",
+            ));
+        }
+        let turnover_limit = config
+            .strategy_params
+            .get("one_way_turnover_limit")
+            .map(|v| v.parse::<f64>())
+            .transpose()?
+            .unwrap_or(0.20);
+        let minimum = config
+            .strategy_params
+            .get("min_trade_fraction_of_initial_cash")
+            .map(|v| v.parse::<f64>())
+            .transpose()?
+            .unwrap_or(0.0);
+        if !(0.0..=1.0).contains(&turnover_limit) || !(0.0..=1.0).contains(&minimum) {
+            return Err(err(
+                "strategy002 turnover limit and minimum trade fraction must be in [0, 1]",
+            ));
+        }
         let calendar = TradingCalendar::load(&config.data_root, "SSE")?;
+        let limits = RiskLimits::from_params(&config.strategy_params)?;
+        let extra_indices = if limits.index_bands {
+            Some([
+                Benchmark::load_index(
+                    &config.data_root,
+                    config.start_date,
+                    config.end_date,
+                    "000905_SH",
+                )?,
+                Benchmark::load_index(
+                    &config.data_root,
+                    config.start_date,
+                    config.end_date,
+                    "000300_SH",
+                )?,
+            ])
+        } else {
+            None
+        };
         Ok(Self {
             risk: RiskModel::new(&config.data_root, calendar.clone())?,
             benchmark: Benchmark::load(&config.data_root, config.start_date, config.end_date)?,
             calendar,
             sessions: 0,
             rebalance_days,
+            rebalance_offset,
+            one_way_turnover_limit: turnover_limit,
+            min_trade_fraction_of_initial_cash: minimum,
+            alpha: alpha::Alpha::from_config(config)?,
+            limits,
+            extra_indices,
             parent_date: 0,
             legs: BTreeMap::new(),
             rebalance_risk: None,
             audit: None,
         })
+    }
+
+    fn is_rebalance_day(&self) -> bool {
+        self.sessions == 0 || self.sessions % self.rebalance_days == self.rebalance_offset
     }
 
     fn rebalance(&mut self, ctx: &StrategyContext, date: i32) -> Result<()> {
@@ -98,7 +161,12 @@ impl Strategy002 {
         let benchmark = self
             .benchmark
             .weights(&config.data_root, &self.calendar, as_of)?;
-        let alpha = signals(&config.model_root, as_of)?;
+        let (alpha, cost_in_objective) = self.alpha.signals(&config.model_root, as_of)?;
+        let membership = if let Some([csi500, csi300]) = &self.extra_indices {
+            Some([csi500.members_at(as_of)?, csi300.members_at(as_of)?])
+        } else {
+            None
+        };
         let excluded = st_stocks(&config.data_root, as_of)?;
         let account = ctx.account();
         let open = |symbol: &str| ctx.market().open_price(symbol);
@@ -136,8 +204,13 @@ impl Strategy002 {
                     replacement = self.risk.fallback_exposure(symbol);
                     &replacement
                 };
-                let mut lower = (benchmark_weight - 0.005).max(0.0);
-                let mut upper = (benchmark_weight + 0.005).min(0.01);
+                let deviation = if self.limits.member_active_only && benchmark_weight == 0.0 {
+                    f64::INFINITY
+                } else {
+                    self.limits.stock_deviation
+                };
+                let mut lower = (benchmark_weight - deviation).max(0.0);
+                let mut upper = (benchmark_weight + deviation).min(self.limits.stock_cap);
                 if open(symbol).is_none() || account.is_delisted(symbol) {
                     lower = lower.max(previous);
                     upper = upper.min(previous);
@@ -146,7 +219,14 @@ impl Strategy002 {
                         - account.sellable_quantity(symbol))
                     .max(0.0);
                     lower = lower.max(locked * open(symbol).unwrap_or(0.0) / equity);
-                    if excluded.contains(symbol) || !exposure.eligible {
+                    if self.limits.exclude_st
+                        && (excluded.contains(symbol) || symbol.ends_with(".BJ"))
+                    {
+                        if self.limits.member_active_only {
+                            lower = locked * open(symbol).unwrap_or(0.0) / equity;
+                        }
+                        upper = upper.min(lower);
+                    } else if excluded.contains(symbol) || !exposure.eligible {
                         upper = upper.min(previous);
                     }
                 }
@@ -154,6 +234,12 @@ impl Strategy002 {
                     alpha: alpha.get(symbol).copied().unwrap_or(0.0),
                     previous,
                     benchmark: benchmark_weight,
+                    member500: membership
+                        .as_ref()
+                        .is_some_and(|m| m[0].contains_key(symbol)),
+                    member300: membership
+                        .as_ref()
+                        .is_some_and(|m| m[1].contains_key(symbol)),
                     lower,
                     upper,
                     industry: exposure.industry,
@@ -168,7 +254,10 @@ impl Strategy002 {
             covariance_root: &covariance_root,
             buy: config.buy_commission_bps / 10_000.0,
             sell: (config.sell_commission_bps + config.stamp_tax_bps) / 10_000.0,
+            cost_in_objective,
+            limits: self.limits,
             initial,
+            one_way_turnover_limit: self.one_way_turnover_limit,
             available_budget: 1.0
                 - (account.dividend_receivable()
                     + config.min_commission * (300 + account.positions().len()) as f64)
@@ -219,21 +308,27 @@ impl Strategy002 {
             })
             .collect::<Vec<_>>();
         let rounded = optimizer.rounded_weights(&weights, &positions, lot);
-        for (index, symbol) in names.iter().enumerate() {
-            let Some(price) = open(symbol) else {
-                continue;
-            };
-            let current = account.position_quantity(symbol);
-            let target = (rounded[index] * equity / price).round();
-            if (target - current).abs() > 1e-8 {
-                self.legs.insert(
-                    symbol.clone(),
-                    Leg {
-                        start: current,
-                        target,
-                        session_start: current,
-                    },
-                );
+        let rounded_diagnostics = optimizer.diagnostics(&rounded);
+        let below_threshold = !initial
+            && rounded_diagnostics.turnover * equity
+                < self.min_trade_fraction_of_initial_cash * config.initial_cash;
+        if !below_threshold {
+            for (index, symbol) in names.iter().enumerate() {
+                let Some(price) = open(symbol) else {
+                    continue;
+                };
+                let current = account.position_quantity(symbol);
+                let target = (rounded[index] * equity / price).round();
+                if (target - current).abs() > 1e-8 {
+                    self.legs.insert(
+                        symbol.clone(),
+                        Leg {
+                            start: current,
+                            target,
+                            session_start: current,
+                        },
+                    );
+                }
             }
         }
         if let Some(audit) = &mut self.audit {
@@ -249,8 +344,17 @@ impl Strategy002 {
                 date,
                 "rounded_target",
                 equity,
-                &optimizer.diagnostics(&rounded),
+                &rounded_diagnostics,
             )?;
+            if below_threshold {
+                write_diagnostics(
+                    &mut audit.rebalance,
+                    date,
+                    "below_threshold",
+                    equity,
+                    &rounded_diagnostics,
+                )?;
+            }
             for ((symbol, stock), (weight, realized)) in
                 names.iter().zip(&stocks).zip(weights.iter().zip(&rounded))
             {
@@ -272,31 +376,7 @@ impl Strategy002 {
     }
 }
 
-fn signals(root: &Path, date: i32) -> Result<BTreeMap<String, f64>> {
-    let path = daily_path(root, "", date);
-    let table = read(
-        &path,
-        &["trade_date", "ts_code", "mdl_000043", "mdl_000044"],
-    )?;
-    let dates = table.required_i32_date_cast("trade_date")?;
-    let left = table.required_f64_cast("mdl_000043")?;
-    let right = table.required_f64_cast("mdl_000044")?;
-    let mut signals = BTreeMap::new();
-    for (i, symbol) in table.required_utf8("ts_code")?.iter().enumerate() {
-        if let (Some(symbol), Some(a), Some(b)) = (symbol, left[i], right[i]) {
-            if dates[i] == Some(date) && !symbol.ends_with(".BJ") && a.is_finite() && b.is_finite()
-            {
-                signals.insert(symbol.clone(), (a + b) * 0.5);
-            }
-        }
-    }
-    if signals.is_empty() {
-        return Err(err(format!("strategy002 missing paired signals on {date}")));
-    }
-    Ok(signals)
-}
-
-fn st_stocks(root: &Path, date: i32) -> Result<BTreeSet<String>> {
+fn st_stocks(root: &std::path::Path, date: i32) -> Result<BTreeSet<String>> {
     let table = read(
         &daily_path(root, "chn_stock_data/daily/trade_filter", date),
         &["ts_code", "is_st"],
@@ -327,7 +407,7 @@ fn write_diagnostics(
 ) -> Result<()> {
     writeln!(
         writer,
-        "{date},{stage},{equity},{},{},{},{},{},{},{},{},{}",
+        "{date},{stage},{equity},{},{},{},{},{},{},{},{},{},{:.10},{:.10},{:.10}",
         d.positions,
         d.invested,
         d.member,
@@ -336,7 +416,10 @@ fn write_diagnostics(
         d.industry,
         d.size,
         d.te,
-        d.stock_violation
+        d.stock_violation,
+        d.max_style,
+        d.member500,
+        d.member300
     )?;
     Ok(())
 }
@@ -352,7 +435,7 @@ impl Strategy for Strategy002 {
         account: &AccountState,
         _date: i32,
     ) -> Result<Option<BTreeSet<String>>> {
-        if self.sessions % self.rebalance_days == 0 {
+        if self.is_rebalance_day() {
             return Ok(None);
         }
         Ok(Some(
@@ -374,7 +457,7 @@ impl Strategy for Strategy002 {
             targets: open("targets.csv")?,
         };
         writeln!(audit.fills,"trade_date,trade_time,symbol,side,quantity,price,notional,fee,tax,slippage,cash_after,realized_pnl,net_realized_pnl")?;
-        writeln!(audit.rebalance,"trade_date,stage,equity,n_positions,stock_weight,member_weight,one_way_turnover,estimated_cost,max_industry_deviation,size_deviation,predicted_te,max_stock_violation")?;
+        writeln!(audit.rebalance,"trade_date,stage,equity,n_positions,stock_weight,member_weight,one_way_turnover,estimated_cost,max_industry_deviation,size_deviation,predicted_te,max_stock_violation,max_style_deviation,member500_weight,member300_weight")?;
         writeln!(
             audit.targets,
             "trade_date,symbol,previous_weight,target_weight,rounded_weight,benchmark_weight,alpha"
@@ -388,7 +471,7 @@ impl Strategy for Strategy002 {
         ctx: &mut StrategyContext,
         event: &SessionOpenEvent,
     ) -> Result<()> {
-        if self.sessions % self.rebalance_days == 0 {
+        if self.is_rebalance_day() {
             self.rebalance(ctx, event.trade_date)?;
         } else {
             for (symbol, leg) in &mut self.legs {
@@ -454,7 +537,10 @@ impl Strategy for Strategy002 {
                 covariance_root: &risk.covariance_root,
                 buy: ctx.config().buy_commission_bps / 10_000.0,
                 sell: (ctx.config().sell_commission_bps + ctx.config().stamp_tax_bps) / 10_000.0,
+                cost_in_objective: false,
+                limits: self.limits,
                 initial: false,
+                one_way_turnover_limit: self.one_way_turnover_limit,
                 available_budget: 1.0,
             };
             write_diagnostics(

@@ -23,7 +23,11 @@ Stock examples vary portfolio size, rank filters and execution assumptions; futu
 
 ## 配置内容 / Configuration contents
 
-`stock::strategy_002` 使用 043/044 等权信号、历史中证 1000 权重、申万一级行业及 CNE6 暴露构建指数增强组合。风险估计在回放进程中计算。调仓输出包括连续目标、整手目标和使用本轮风险估计计算的日终风险诊断。
+`stock::strategy_002` 使用历史中证 1000 权重、申万一级行业及 CNE6 暴露构建指数增强组合。示例采用 043、044、045 三模型排名等权。风险估计在回放进程中计算。调仓输出包括连续目标、整手目标和使用本轮风险估计计算的日终风险诊断。
+
+在 `[strategy]` 中选择 `risk_profile`，再用示例 TOML 中的字段覆盖其默认限制。权重、换手和年化跟踪误差用小数填写，风格偏离用标准化暴露表示。启用 `index_bands` 时，可以用 `csi1000_min_weight` 和 `csi1000_max_weight` 等字段分别设置中证 1000、中证 500 和沪深 300 的成分权重区间。
+
+HDFS 报告任务运行 `analysis_tools/scripts/report_strategy002.py <strategy_id> <HDFS项目相对输出目录> <commit>`，从回测输出中的 `run_config.toml` 读取资金、调仓周期、费率和风险限制。
 
 股票策略可设置 `[execution].min_commission`（元，默认 0）。001 与 002 的分钟拆单按同一调仓周期、同一股票、同一方向累计计提，印花税另计。
 

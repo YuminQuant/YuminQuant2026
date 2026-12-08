@@ -178,6 +178,15 @@ def _transform_zscore_fill_rank_gauss(frame, feature_columns, label_columns, fea
     return output
 
 
+@register_transform("zscore_fill_rank_gauss_raw_label")
+def _transform_zscore_fill_rank_gauss_raw_label(frame, feature_columns, label_columns, feature_fill_value):
+    output = _transform_zscore_fill_rank_gauss(frame, feature_columns, [], feature_fill_value)
+    for column in label_columns:
+        if column in output:
+            output[column] = output[column].replace([np.inf, -np.inf], np.nan)
+    return output
+
+
 def _zscore_log_rank_series(values: pd.Series) -> pd.Series:
     values = values.replace([np.inf, -np.inf], np.nan)
     ranks = values.rank(method="average", na_option="keep", ascending=True)

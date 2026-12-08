@@ -1,0 +1,479 @@
+run_id = "mdl_000046"
+alpha_id = "mdl_000046"
+data_root = "data"
+output_root = "data/models"
+
+[dates]
+train = [20160101, 20260331]
+predict = [20190101, 20260424]
+
+[sample]
+train_frequency = "5"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "quarterly_end"
+train_lookback = "36m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_vwap_return_10d"
+lookahead_days = 11
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "zscore_fill_rank_gauss"
+feature_fill_value = 0.0
+
+[features]
+type = "factor_frame"
+root = "data/factors/stock/daily"
+columns = [
+  "WQAlpha002",
+  "WQAlpha003",
+  "WQAlpha004",
+  "WQAlpha006",
+  "WQAlpha008",
+  "WQAlpha011",
+  "WQAlpha012",
+  "WQAlpha013",
+  "WQAlpha014",
+  "WQAlpha015",
+  "WQAlpha016",
+  "WQAlpha018",
+  "WQAlpha019",
+  "WQAlpha020",
+  "WQAlpha022",
+  "WQAlpha023",
+  "WQAlpha024",
+  "WQAlpha026",
+  "WQAlpha027",
+  "WQAlpha029",
+  "WQAlpha031",
+  "WQAlpha033",
+  "WQAlpha035",
+  "WQAlpha036",
+  "WQAlpha037",
+  "WQAlpha038",
+  "WQAlpha039",
+  "WQAlpha040",
+  "WQAlpha042",
+  "WQAlpha043",
+  "WQAlpha044",
+  "WQAlpha045",
+  "WQAlpha050",
+  "WQAlpha052",
+  "WQAlpha054",
+  "WQAlpha055",
+  "WQAlpha057",
+  "WQAlpha083",
+  "WQAlpha101",
+  "acf",
+  "act_positive_10",
+  "amihud_1min_5d",
+  "apb_5d",
+  "apbeta1",
+  "apbeta2",
+  "apbeta3",
+  "apbeta4",
+  "apl_beta",
+  "apm_new",
+  "arpp_5d_20d",
+  "barra_cne6_simi_mom",
+  "barrier_acceptance20",
+  "barrier_side_pressure20",
+  "barrier_volatility_compression",
+  "bayes_high_vol_onset",
+  "bayes_low_vol_onset",
+  "brave_peak_climb",
+  "cc",
+  "cdpdp",
+  "cdpdv_v",
+  "cdpp",
+  "cgo",
+  "close_apbeta4",
+  "closevolcorr_gamma3",
+  "cnir",
+  "complete_tide",
+  "composite_momentum",
+  "corr_rtn_mean_by_t",
+  "corr_rtn_mean_by_v",
+  "corr_rtn_std_by_t",
+  "corr_rtn_std_by_v",
+  "corr_std_mean_by_p",
+  "corr_std_mean_by_v",
+  "corr_std_std_by_p",
+  "corr_std_std_by_v",
+  "corr_vol_mean_by_p",
+  "corr_vol_mean_by_t",
+  "corr_vol_std_by_p",
+  "corr_vol_std_by_t",
+  "cpr_sw",
+  "cpv",
+  "crossday_intraday_spillover",
+  "csk_xyy_120d",
+  "csk_xyy_down_120d",
+  "csk_xyy_up_120d",
+  "cumsumvol_mean",
+  "cumsumvol_std",
+  "cutvol_entropy",
+  "cutvol_rtn_mean",
+  "cutvol_rtn_var",
+  "cutvol_time_cor",
+  "cutvol_time_mean",
+  "cutvol_time_var",
+  "cvar95_rt_week",
+  "cvar95_week",
+  "days_since_last_touch",
+  "denoised_eigen_centrality",
+  "diff_idx",
+  "diff_std",
+  "diff_vol",
+  "dlf",
+  "dripping_stone",
+  "dwf",
+  "err",
+  "ex_rtn_max_fre",
+  "ex_rtn_max_val",
+  "ex_rtn_min_fre",
+  "ex_rtn_min_val",
+  "flash_crash_prob",
+  "flash_crash_prob_v",
+  "flower_hidden_forest",
+  "fog_clearing",
+  "gamma1",
+  "gamma2",
+  "gamma3",
+  "gamma4",
+  "gmm_mean",
+  "gmm_mean2wgt",
+  "gmm_meandif",
+  "gmm_meandif2wgtdif",
+  "grass_trees_panic",
+  "gravity_field",
+  "gtr",
+  "hf_resid_std",
+  "hf_return_vol_concurrent",
+  "hf_return_vol_feedback",
+  "hf_v_fct",
+  "high_amp_turnover_accel_mean_dev",
+  "high_low_volatility_composite",
+  "high_std_rtn_mean",
+  "high_vol_onset",
+  "holding_ret",
+  "holding_ret_adj",
+  "holding_ret_adj_minus_2pct",
+  "holding_ret_enhanced",
+  "id_cvar95_rt_week",
+  "id_cvar95_week",
+  "id_rv_mean",
+  "id_var95_rt_week",
+  "id_var95_week",
+  "id_vocvar95",
+  "id_vocvar95_rt",
+  "id_vol_decorr",
+  "id_vov",
+  "id_vovar95",
+  "id_vovar95_rt",
+  "industry_joint_momentum",
+  "industry_mom_spillover",
+  "intra_ds2_rtn_by_t",
+  "intra_ds2_rtn_by_v",
+  "intra_ds2_std_by_p",
+  "intra_ds2_std_by_v",
+  "intra_ds2_vol_by_p",
+  "intra_ds2_vol_by_t",
+  "intra_ds_rtn_by_t",
+  "intra_ds_rtn_by_v",
+  "intra_ds_std_by_p",
+  "intra_ds_std_by_v",
+  "intra_ds_vol_by_p",
+  "intra_ds_vol_by_t",
+  "intraday_spillover_highcorr_1",
+  "intraday_spillover_highcorr_2",
+  "intraday_spillover_highcorr_3",
+  "ipca_compound",
+  "ircf_amt",
+  "jump_ctr",
+  "kplus",
+  "large_order_residual_flow_strength",
+  "lh_rtn_diff",
+  "lh_std_diff",
+  "lh_vol_diff",
+  "liqresid",
+  "logvol_10tail",
+  "logvol_90tail",
+  "logvol_skew",
+  "long_short_game",
+  "longmom2",
+  "loss",
+  "low_vol_onset",
+  "lr_beta2_aft_minus_mor",
+  "lr_score_mor",
+  "main_force_volatility",
+  "mif",
+  "moderate_risk_appetite",
+  "mom_1430_smart",
+  "mom_spring",
+  "momentum_pulse",
+  "moth_to_flame",
+  "mst_closeness_centrality",
+  "multi_barrier_touch_count",
+  "multi_scale_grid_consensus",
+  "multi_scale_grid_consensus_atr",
+  "negv_max",
+  "negv_mean",
+  "negvwgt_max",
+  "negvwgt_mean",
+  "new_momentum",
+  "new_ret240_40",
+  "new_small_mom",
+  "nos_gs",
+  "nos_sw",
+  "oc_pos_jump_t_avg",
+  "path_reversal",
+  "patv",
+  "pcf",
+  "pct_turn20",
+  "pct_turn20_turbo",
+  "peer_ds_by_p",
+  "peer_ds_by_t",
+  "peer_ds_by_v",
+  "polar_pv_rev",
+  "polar_pv_unified",
+  "position_reversal",
+  "price_jump_amount_corr",
+  "price_peak_minute_count",
+  "price_ridge_interval_skewness",
+  "price_ridge_minute_return",
+  "price_valley_relative_vwap",
+  "price_volume_tension",
+  "pv_corr_std_1430",
+  "q_fct",
+  "rapid_current_advance",
+  "rcp",
+  "real_var",
+  "rebound_ivol60",
+  "ret20_adj",
+  "retail_herding_rankcorr",
+  "retskew_spillover",
+  "retvolcorr_spillover",
+  "rhl_cor",
+  "rjvp_week",
+  "rljvp_week",
+  "rnbr",
+  "rpv",
+  "rsi_gamma3",
+  "rtn5_mean",
+  "rtn_amt_resonance",
+  "rtn_cond_var",
+  "rtn_corr_net_composite",
+  "rtn_dw",
+  "rtn_foc",
+  "rtn_kurt",
+  "rtn_lbq",
+  "rtn_rho",
+  "rtn_skew",
+  "rv_apbeta3",
+  "rv_down",
+  "rv_umd",
+  "rv_up",
+  "rvc_cor",
+  "sailing_with_current",
+  "salience_return",
+  "sccoiv",
+  "scov",
+  "scr",
+  "scr_turbo",
+  "significant_up_volume_return_distribution",
+  "similar_low_volatility",
+  "small_order_residual_flow_strength",
+  "sps",
+  "sps_turbo",
+  "sr_dispersion_mean_vwap",
+  "sr_dispersion_volume_absret_corr",
+  "srjv_week",
+  "srljv_week",
+  "srv",
+  "st_salience",
+  "str",
+  "str_5min_ma",
+  "str_5min_ma_sigma",
+  "str_turbo",
+  "stt",
+  "stt2",
+  "stv",
+  "subrhs_5min",
+  "subrht_5min",
+  "subrk_5min",
+  "subrs_5min",
+  "synergy_effect",
+  "t_fct_25",
+  "tail_chasing",
+  "taylorret_spillover",
+  "te_r2v",
+  "te_v2r",
+  "team_coin_reversal",
+  "tgd",
+  "touch_rate20",
+  "tps",
+  "tps_turbo",
+  "traction_lud",
+  "traction_ore",
+  "traction_si",
+  "trcf",
+  "treat_same",
+  "trend_capital_trading_composite",
+  "turn20_turbo",
+  "ubl",
+  "uid",
+  "umr_big_buy_deviation",
+  "umr_minute_skewness",
+  "umr_minute_volatility",
+  "umr_open_close_amount_ratio",
+  "umr_small_active_buy",
+  "umr_tr",
+  "umr_tr_intraday_excess",
+  "umr_tr_turnover",
+  "umr_turnover",
+  "undercurrent_surging",
+  "uret",
+  "utd",
+  "utr",
+  "utr2_0",
+  "v_fct_25",
+  "var95_rt_week",
+  "var95_week",
+  "varvar_gamma3",
+  "vcf",
+  "vocvar95",
+  "vocvar95_rt",
+  "voh_cor",
+  "vol_cor",
+  "vol_dw",
+  "vol_entropy",
+  "vol_foc",
+  "vol_lbq",
+  "vol_maxmean",
+  "vol_maxstd",
+  "vol_rho",
+  "volratio_gamma4",
+  "volroc_kurt",
+  "volroc_skew",
+  "volume_peak_interval_kurtosis",
+  "volume_peak_minute_count",
+  "volume_peak_ridge_same_time_count_corr",
+  "volume_price_distribution",
+  "volume_up_turnover_accel_mean_dev",
+  "volume_valley_relative_vwap",
+  "volume_valley_ridge_vwap_ratio",
+  "volume_valley_vwap_percentile",
+  "volume_weighted_intraday_rsi",
+  "vov",
+  "vovar95",
+  "vovar95_rt",
+  "vr_q80_ret_corr",
+  "vr_quantile_resid_corr",
+  "vsa_high2min",
+  "vsa_low2max",
+  "vsa_ratio",
+  "wait_and_rescue",
+  "weighted_excess_win_frequency_40d",
+]
+
+[features.params]
+include_model_generated = false
+
+[materialize]
+predict_batch_size = 20
+
+[diagnostics]
+enabled = true
+write_loss_history = true
+write_model_info = true
+write_window_summary = true
+
+[model]
+name = "xgb_cross_section_rank_ic"
+class = "yq_ml_alpha.models.xgb_cross_section_ic_model.XGBoostCrossSectionICModel"
+artifact_dir = "data/model_workspace/mdl_000046/artifacts"
+
+[model.params]
+correlation = "rank_ic"
+device = "cuda"
+tree_method = "hist"
+nthread = 4
+max_bin = 256
+base_score = 0.0
+seed = 42
+score_epsilon = 0.025
+gradient_scale = 0.05
+curvature = 1.0
+rank_temperature = 0.1
+rank_bins = 129
+rank_extent = 1.6
+
+[model.search]
+n_trials = 100
+early_stopping_patience = 10
+min_absolute_improvement = 0.0001
+
+[model.search.space.n_estimators]
+type = "int"
+low = 400
+high = 1000
+step = 100
+
+[model.search.space.max_depth]
+type = "int"
+low = 4
+high = 10
+
+[model.search.space.learning_rate]
+type = "float"
+low = 0.003
+high = 0.07
+log = true
+
+[model.search.space.subsample]
+type = "float"
+low = 0.5
+high = 0.85
+
+[model.search.space.colsample_bytree]
+type = "float"
+low = 0.45
+high = 0.8
+
+[model.search.space.min_child_weight]
+type = "float"
+low = 0.02
+high = 100
+log = true
+
+[model.search.space.gamma]
+type = "float"
+low = 1e-8
+high = 4
+log = true
+
+[model.search.space.reg_alpha]
+type = "float"
+low = 1e-7
+high = 5
+log = true
+
+[model.search.space.reg_lambda]
+type = "float"
+low = 0.001
+high = 50
+log = true

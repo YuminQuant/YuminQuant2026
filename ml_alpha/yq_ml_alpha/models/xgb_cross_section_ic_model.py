@@ -1,0 +1,232 @@
+"""Boost stock cross-sections against Pearson IC or differentiable RankIC."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from yq_ml_alpha.models.base import AlphaModel
+from yq_ml_alpha.models.optuna_space import suggest_params
+from yq_ml_alpha.output import artifact_io
+
+
+def _date_layout(frame, label):
+    dates = frame["trade_date"].to_numpy()
+    if not len(dates) or np.any(dates[1:] < dates[:-1]):
+        raise ValueError("Cross-sectional XGBoost requires nonempty, date-sorted data")
+    boundaries = np.r_[0, np.flatnonzero(dates[1:] != dates[:-1]) + 1, len(dates)]
+    targets = frame[label].to_numpy(dtype="float64")
+    if not np.isfinite(targets).all():
+        raise ValueError("Cross-sectional XGBoost requires finite labels")
+    return list(zip(boundaries[:-1], boundaries[1:])), targets
+
+
+def _standardized_targets(slices, labels, ranked):
+    from scipy.stats import rankdata
+
+    values = np.zeros(len(labels), dtype="float32")
+    active = []
+    for start, stop in slices:
+        target = labels[start:stop]
+        target = rankdata(target, method="average") if ranked else target
+        width = target.std()
+        keep = width > 0
+        if keep:
+            values[start:stop] = (target - target.mean()) / width
+        active.append(keep)
+    if not any(active):
+        raise ValueError("No cross-sections have varying labels")
+    return values, np.asarray(active, dtype=bool)
+
+
+class _SoftRankGrid:
+    """Approximate Sigmoid ranks through a compact histogram with cubic interpolation."""
+
+    def __init__(self, torch, device, n_dates, bins, extent, temperature):
+        self.torch = torch
+        self.bins = bins
+        self.step = 2 * extent / (bins - 1)
+        self.limit = extent - 2 * self.step
+        points = torch.linspace(-extent, extent, bins, device=device)
+        self.kernel = ((points[:, None] - points[None, :]) / temperature).sigmoid()
+        self.offsets = torch.arange(-1, 3, device=device)
+        self.shape = (n_dates, bins)
+
+    def _deposit(self, indices, weights):
+        flat = weights.new_zeros(self.shape[0] * self.bins)
+        flat.scatter_add_(0, indices.reshape(-1), weights.reshape(-1))
+        return flat.reshape(self.shape)
+
+    def forward(self, scores, date_ids, counts):
+        tanh = (scores / self.limit).tanh()
+        coordinate = tanh * (self.limit / self.step) + (self.bins - 1) / 2
+        center = coordinate.floor().long()
+        t = coordinate - center
+        left = 1 - t
+        weights = self.torch.stack((left**3, 4 - 6*t*t + 3*t**3,
+                                    1 + 3*t + 3*t*t - 3*t**3, t**3), dim=1) / 6
+        derivatives = self.torch.stack((-3*left**2, -12*t + 9*t*t,
+                                        3 + 6*t - 9*t*t, 3*t*t), dim=1) / 6
+        derivatives *= ((1 - tanh.square()) / self.step)[:, None]
+        indices = date_ids[:, None] * self.bins + center[:, None] + self.offsets
+        smoothed = self._deposit(indices, weights) @ self.kernel.T
+        sampled = smoothed.reshape(-1)[indices]
+        ranks = (weights * sampled).sum(dim=1) / counts
+        return ranks, (indices, weights, derivatives, sampled)
+
+    def backward(self, grad, counts, tape):
+        indices, weights, derivatives, sampled = tape
+        scaled = grad / counts
+        from_histogram = self._deposit(indices, scaled[:, None] * weights) @ self.kernel
+        both = scaled[:, None] * sampled + from_histogram.reshape(-1)[indices]
+        return (derivatives * both).sum(dim=1)
+
+
+class _DailyPearsonObjective:
+    def __init__(self, slices, targets, active, params, device):
+        import torch
+
+        self.torch = torch
+        self.device = device
+        self.counts = torch.tensor([stop - start for start, stop in slices], device=device)
+        self.date_ids = torch.repeat_interleave(
+            torch.arange(len(slices), device=device), self.counts, output_size=len(targets),
+        )
+        self.count_per_stock = self.counts[self.date_ids]
+        self.targets = torch.as_tensor(targets, device=device)
+        active_weights = torch.as_tensor(active, dtype=torch.float32, device=device)
+        self.day_weight = active_weights * (len(targets) / int(active.sum()))
+        self.scale = self.day_weight[self.date_ids] / self.count_per_stock
+        self.eps = params["score_epsilon"]
+        self.gradient_scale = params["gradient_scale"]
+        self.hessian = (self.scale * params["curvature"]).cpu().numpy()
+        self.grid = None
+        if params["correlation"] == "rank_ic":
+            self.grid = _SoftRankGrid(torch, device, len(slices), params["rank_bins"],
+                                      params["rank_extent"], params["rank_temperature"])
+
+    def _sum(self, vector):
+        return vector.new_zeros(len(self.counts)).scatter_add_(0, self.date_ids, vector)
+
+    def __call__(self, prediction, _matrix):
+        scores = self.torch.as_tensor(prediction, dtype=self.torch.float32, device=self.device)
+        if self.grid is not None:
+            scores, tape = self.grid.forward(scores, self.date_ids, self.count_per_stock)
+        centered = scores - (self._sum(scores) / self.counts)[self.date_ids]
+        std = (self._sum(centered.square()) / self.counts + self.eps**2).sqrt()
+        ic = self._sum(centered * self.targets) / self.counts / std
+        row_std = std[self.date_ids]
+        grad = (ic[self.date_ids] * centered / row_std.square() - self.targets / row_std) * self.scale
+        if self.grid is not None:
+            grad = self.grid.backward(grad, self.count_per_stock, tape)
+        return (grad * self.gradient_scale).cpu().numpy(), self.hessian
+
+
+def _mean_correlation(prediction, slices, target, active, ranked):
+    from scipy.stats import rankdata
+
+    scores = []
+    for (start, stop), keep in zip(slices, active):
+        if not keep:
+            continue
+        x = prediction[start:stop].astype("float64", copy=False)
+        x = rankdata(x, method="average") if ranked else x
+        x = x - x.mean()
+        scale = x.std()
+        scores.append(float(np.mean(x * target[start:stop]) / scale) if scale > 0 else 0.0)
+    return float(np.mean(scores))
+
+
+class XGBoostCrossSectionICModel(AlphaModel):
+    prediction_replay_safe = True
+    prediction_inputs_readonly = True
+
+    def fit(self, train_data, valid_data, context):
+        import optuna
+        import torch
+        import xgboost as xgb
+
+        params = dict(context.model_params)
+        device = params.get("device", "cuda")
+        if str(device).startswith("cuda") and not torch.cuda.is_available():
+            raise RuntimeError("A CUDA device is required for cross-sectional GPU XGBoost")
+        mode = params.pop("correlation")
+        if mode not in {"ic", "rank_ic"}:
+            raise ValueError("correlation must be ic or rank_ic")
+        ranked = mode == "rank_ic"
+        keys = ("score_epsilon", "gradient_scale", "curvature", "rank_bins", "rank_extent", "rank_temperature")
+        objective_params = {"correlation": mode, **{key: params.pop(key) for key in keys if key in params}}
+        train_dates, label = _date_layout(train_data, context.label_column)
+        valid_dates, y_valid = _date_layout(valid_data, context.label_column)
+        target, active = _standardized_targets(train_dates, label, ranked)
+        valid_target, valid_active = _standardized_targets(valid_dates, y_valid, ranked)
+        objective = _DailyPearsonObjective(train_dates, target, active, objective_params, device)
+        nthread = params["nthread"]
+        d_fit = xgb.QuantileDMatrix(train_data[context.feature_columns].to_numpy(dtype="float32", copy=False),
+                                    label=label, nthread=nthread, max_bin=params["max_bin"])
+        d_valid = xgb.QuantileDMatrix(valid_data[context.feature_columns].to_numpy(dtype="float32", copy=False),
+                                      ref=d_fit, nthread=nthread, max_bin=params["max_bin"])
+        search = context.model_search
+        study = optuna.create_study(direction="maximize",
+                                    sampler=optuna.samplers.TPESampler(seed=params["seed"]))
+        initial = json.loads(os.environ.get("YQ_XGB_IC_INITIAL_PARAMS", "{}"))
+        if context.artifact_dir.name in initial:
+            study.enqueue_trial(initial[context.artifact_dir.name])
+
+        best_score, best_model = -np.inf, None
+        anchor, stale = -np.inf, 0
+        history = []
+        patience, delta = int(search["early_stopping_patience"]), float(search["min_absolute_improvement"])
+
+        def evaluate(trial):
+            nonlocal best_score, best_model
+            candidate = suggest_params(trial, search["space"], {})
+            rounds = candidate.pop("n_estimators")
+            model = xgb.train({**params, **candidate}, d_fit, num_boost_round=rounds,
+                              obj=objective, verbose_eval=False)
+            values = model.predict(d_valid, output_margin=True)
+            if not np.isfinite(values).all():
+                raise ValueError("Cross-sectional XGBoost produced nonfinite validation predictions")
+            score = _mean_correlation(values, valid_dates, valid_target, valid_active, ranked)
+            if score > best_score:
+                best_score, best_model = score, model
+            history.append({"trial": trial.number, "valid_score": score, "n_estimators": rounds, **candidate})
+            return score
+
+        def stop(study, trial):
+            nonlocal anchor, stale
+            if trial.value is None:
+                return
+            if trial.value > anchor and trial.value - anchor >= delta:
+                anchor, stale = trial.value, 0
+            else:
+                stale += 1
+            if stale >= patience:
+                study.stop()
+
+        study.optimize(evaluate, n_trials=int(search["n_trials"]), callbacks=[stop])
+        self.model = best_model
+        self.feature_columns = list(context.feature_columns)
+        self.best_params_ = study.best_params
+        self.best_value_ = study.best_value
+        self.mode = mode
+        self.history = history
+
+    def predict(self, data, context):
+        if context.feature_columns != self.feature_columns:
+            raise ValueError("Prediction factors differ from the fitted columns")
+        values = np.ascontiguousarray(data[self.feature_columns].to_numpy(dtype="float32", copy=False))
+        self.model.set_param({"device": "cpu"})
+        score = self.model.inplace_predict(values, predict_type="margin")
+        return pd.Series(score, index=data.index, dtype="float32")
+
+    def write_diagnostics(self, context):
+        summary = context.artifact_dir / "model_info.json"
+        history = context.artifact_dir / "loss_history.parquet"
+        artifact_io.write_text(summary, json.dumps(dict(metric=self.mode, best_value=self.best_value_,
+                                                          best_params=self.best_params_, trials=len(self.history))))
+        artifact_io.write_parquet(pd.DataFrame(self.history), history, index=False)
+        return [summary, history]

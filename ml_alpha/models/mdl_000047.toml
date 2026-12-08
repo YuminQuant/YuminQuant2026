@@ -1,0 +1,262 @@
+run_id = "mdl_000047"
+alpha_id = "mdl_000047"
+data_root = "data"
+output_root = "data/models"
+
+[dates]
+train = [20160101, 20260331]
+predict = [20190101, 20260424]
+
+[sample]
+train_frequency = "5"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "quarterly_end"
+train_lookback = "36m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_vwap_return_20d"
+lookahead_days = 21
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "zscore_fill_rank_gauss"
+feature_fill_value = 0.0
+
+[features]
+type = "factor_frame"
+root = "data/factors/stock/daily"
+columns = [
+  "abcfo",
+  "abnormal_analyst_coverage",
+  "abnormal_gross_profit",
+  "adwm_model3_daily",
+  "aeg_ep",
+  "analyst_cf1_ret_20",
+  "analyst_cf_rev_20",
+  "analyst_cf_std_20",
+  "analyst_cf_turn_20",
+  "analyst_coverage_gat_40d",
+  "analyst_earnings_revision",
+  "anncov",
+  "aog_rank_demax_20d",
+  "astgnn_lfq_daily",
+  "bet_cagr_csv_std",
+  "business_linkage",
+  "business_linkage_complex",
+  "c_cafr",
+  "cash_sales_inventory_turnover_ts_resid",
+  "cash_value_gauss_resid",
+  "ccp",
+  "cfo_efficiency",
+  "cfp_sq_gauss_resid",
+  "cgva",
+  "comp_bp_dst",
+  "comp_bp_dst_zscore",
+  "comp_bp_prm",
+  "comp_bp_prm_zscore",
+  "comp_bp_wgt",
+  "comp_dp_dst",
+  "comp_dp_dst_zscore",
+  "comp_dp_prm",
+  "comp_dp_prm_zscore",
+  "comp_dp_wgt",
+  "comp_ebit2ev_dst",
+  "comp_ebit2ev_dst_zscore",
+  "comp_ep_dst",
+  "comp_ep_dst_zscore",
+  "comp_ep_fttm_dst",
+  "comp_ep_percentile_dst",
+  "comp_ep_percentile_dst_zscore",
+  "comp_ep_prm",
+  "comp_ep_prm_zscore",
+  "comp_ep_q_dst",
+  "comp_ep_q_dst_zscore",
+  "comp_ep_q_prm",
+  "comp_ep_q_prm_zscore",
+  "comp_ep_q_wgt2",
+  "comp_ocfp_dst",
+  "comp_ocfp_dst_zscore",
+  "comp_ocfp_prm",
+  "comp_ocfp_prm_zscore",
+  "comp_sales2ev_avg",
+  "comp_sales2ev_max",
+  "comp_sales2ev_med",
+  "competitive_advantage_delta",
+  "cov",
+  "crr_mod2",
+  "dafat_daily",
+  "delta_roe_gauss_resid",
+  "div_ttm_gauss_resid",
+  "dtlc_rl_daily",
+  "earnings_gap_ind_excess_gauss_resid",
+  "earnings_turnover_mkt_excess_gauss_resid",
+  "eb_two_var_gauss_resid",
+  "ep_sq_gauss_resid",
+  "ep_ttm_gauss_resid",
+  "epa_gauss_resid",
+  "eps_growth_jump",
+  "equity_duration",
+  "f_momentum_80pec",
+  "fin_quality_stability",
+  "firstcov",
+  "fom_123mean",
+  "fund_latest_value_sequence",
+  "fund_market_cap_sequence",
+  "fund_qoq_sequence",
+  "fund_ratio_sequence",
+  "fund_ratio_snapshot",
+  "fund_time_zscore_sequence",
+  "fund_yoy_sequence",
+  "glzq_ipca",
+  "hist_daily",
+  "icc",
+  "icv",
+  "improved_analyst_rating_roe",
+  "improved_analyst_rating_value",
+  "income_tax_ebit_yoy_gauss_resid",
+  "inv_cash_out_mv_gauss_resid",
+  "jones_modified_accrual",
+  "kd_ensemble",
+  "link_new",
+  "lpnp",
+  "mainbz_mom_resvol",
+  "moneyflow_lfq_gat",
+  "nol2",
+  "noninterest_cur_liab_inventory_turnover_ts_resid",
+  "ocfa",
+  "op_margin_ttm_skew",
+  "oper_cash_in_yoy_gauss_resid",
+  "oper_margin_surplus_reserve_ts_resid",
+  "oper_profit_cash_collection_ts_resid",
+  "oper_profit_eav",
+  "oper_profit_ebit_ts_resid",
+  "oper_profit_gross_profit_ts_resid",
+  "operating_cash_inflow_surprise",
+  "pafr",
+  "pafr_zscore",
+  "pb_roe_gauss_spread",
+  "peg_diff6",
+  "pop_skew",
+  "profit_yoy_sq_gauss_resid",
+  "qpt",
+  "rce_composite",
+  "rep",
+  "report_rptf_title",
+  "roe_efficiency",
+  "roe_enhance",
+  "roe_surplus_reserve_ts_resid",
+  "roic_wacc_state_growth",
+  "rollingepfy_12mean",
+  "rollingepfy_12mean_diff3",
+  "sfli2",
+  "sp_sq_gauss_resid",
+  "special_roa2",
+  "sue0",
+  "t_compr_income_mv_gauss_resid",
+  "td_m",
+  "total_assets_mv_gauss_resid",
+  "total_cost_ratio_surplus_reserve_ts_resid",
+  "unexpected_profitability",
+  "unexpected_roic_wacc",
+  "val",
+]
+
+[features.params]
+include_model_generated = true
+
+[materialize]
+predict_batch_size = 20
+
+[diagnostics]
+enabled = true
+write_loss_history = true
+write_model_info = true
+write_window_summary = true
+
+[model]
+name = "xgb_cross_section_rank_ic"
+class = "yq_ml_alpha.models.xgb_cross_section_ic_model.XGBoostCrossSectionICModel"
+artifact_dir = "data/model_workspace/mdl_000047/artifacts"
+
+[model.params]
+correlation = "rank_ic"
+device = "cuda"
+tree_method = "hist"
+nthread = 4
+max_bin = 256
+base_score = 0.0
+seed = 42
+score_epsilon = 0.025
+gradient_scale = 0.05
+curvature = 1.0
+rank_temperature = 0.1
+rank_bins = 129
+rank_extent = 1.6
+
+[model.search]
+n_trials = 100
+early_stopping_patience = 10
+min_absolute_improvement = 0.0001
+
+[model.search.space.n_estimators]
+type = "int"
+low = 300
+high = 1000
+step = 100
+
+[model.search.space.max_depth]
+type = "int"
+low = 2
+high = 9
+
+[model.search.space.learning_rate]
+type = "float"
+low = 0.004
+high = 0.08
+log = true
+
+[model.search.space.subsample]
+type = "float"
+low = 0.5
+high = 1
+
+[model.search.space.colsample_bytree]
+type = "float"
+low = 0.5
+high = 1
+
+[model.search.space.min_child_weight]
+type = "float"
+low = 0.02
+high = 30
+log = true
+
+[model.search.space.gamma]
+type = "float"
+low = 1e-8
+high = 4
+log = true
+
+[model.search.space.reg_alpha]
+type = "float"
+low = 1e-8
+high = 5
+log = true
+
+[model.search.space.reg_lambda]
+type = "float"
+low = 0.0001
+high = 100
+log = true

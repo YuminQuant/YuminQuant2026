@@ -729,6 +729,66 @@ features = "factor_frame: frozen price-volume end-to-end factors"
 tags = ["factor_combination", "price_volume", "optuna", "gpu"]
 
 [[models]]
+model_id = "mdl_000046"
+alpha_id = "mdl_000046"
+run_id = "mdl_000046"
+config = "models/mdl_000046.toml"
+status = "active"
+display_name = "Manual price-volume XGBoost RankIC"
+model_class = "yq_ml_alpha.models.xgb_cross_section_ic_model.XGBoostCrossSectionICModel"
+model_family = "xgboost"
+label = "future_vwap_return_10d"
+preprocess = "zscore_fill_rank_gauss"
+train_scheme = "rolling_36m_quarterly_33m_train_3m_valid_5d_sample"
+features = "factor_frame: manual_price_volume"
+tags = ["factor_combination", "rank_ic", "optuna", "gpu"]
+
+[[models]]
+model_id = "mdl_000047"
+alpha_id = "mdl_000047"
+run_id = "mdl_000047"
+config = "models/mdl_000047.toml"
+status = "active"
+display_name = "Broad fundamental XGBoost RankIC"
+model_class = "yq_ml_alpha.models.xgb_cross_section_ic_model.XGBoostCrossSectionICModel"
+model_family = "xgboost"
+label = "future_vwap_return_20d"
+preprocess = "zscore_fill_rank_gauss"
+train_scheme = "rolling_36m_quarterly_33m_train_3m_valid_5d_sample"
+features = "factor_frame: broad_fundamental"
+tags = ["factor_combination", "rank_ic", "optuna", "gpu"]
+
+[[models]]
+model_id = "mdl_000048"
+alpha_id = "mdl_000048"
+run_id = "mdl_000048"
+config = "models/mdl_000048.toml"
+status = "active"
+display_name = "End-to-end price-volume XGBoost RankIC"
+model_class = "yq_ml_alpha.models.xgb_cross_section_ic_model.XGBoostCrossSectionICModel"
+model_family = "xgboost"
+label = "future_vwap_return_10d"
+preprocess = "zscore_fill_rank_gauss"
+train_scheme = "rolling_36m_quarterly_33m_train_3m_valid_5d_sample"
+features = "factor_frame: e2e_price_volume"
+tags = ["factor_combination", "rank_ic", "optuna", "gpu"]
+
+[[models]]
+model_id = "mdl_000049"
+alpha_id = "mdl_000049"
+run_id = "mdl_000049"
+config = "models/mdl_000049.toml"
+status = "active"
+display_name = "All-factor XGBoost Pearson IC"
+model_class = "yq_ml_alpha.models.xgb_cross_section_ic_model.XGBoostCrossSectionICModel"
+model_family = "xgboost"
+label = "future_vwap_return_10d"
+preprocess = "zscore_fill_rank_gauss_raw_label"
+train_scheme = "rolling_36m_quarterly_33m_train_3m_valid_5d_sample"
+features = "factor_frame: all_factors"
+tags = ["factor_combination", "ic", "optuna", "gpu"]
+
+[[models]]
 model_id = "mdl_100000"
 alpha_id = "mdl_100000"
 run_id = "mdl_100000"

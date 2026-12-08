@@ -167,7 +167,7 @@ def _transform_zscore_fill_rank_gauss(frame, feature_columns, label_columns, fea
     output = cross_section_zscore_erfinv_rank(frame, label_columns)
     if frame.empty or not feature_columns:
         return output
-    values = frame[feature_columns].replace([np.inf, -np.inf], np.nan).astype("float64")
+    values = frame[feature_columns].replace([pd.NA, np.inf, -np.inf], np.nan).astype("float64")
     grouped = values.groupby(frame["trade_date"], sort=False)
     mean = grouped.transform("mean")
     std = grouped.transform("std", ddof=0)

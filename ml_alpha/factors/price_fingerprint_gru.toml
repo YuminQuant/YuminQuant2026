@@ -1,5 +1,4 @@
 factor_id = "price_fingerprint_gru"
-tags = ["GSZQ", "price_volume", "minute", "fingerprint", "deprecated"]
 data_root = "data"
 
 [output]

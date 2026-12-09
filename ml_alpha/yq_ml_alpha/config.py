@@ -1,6 +1,7 @@
 from __future__ import annotations
 from yq_ml_alpha.output import artifact_io as data_io
 from yq_ml_alpha.data.stores import KEY_COLUMNS, MINUTE_KEY_COLUMNS
+from yq_ml_alpha.factor_registry import FactorRegistration, factor_registration
 
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -180,7 +181,7 @@ class MlAlphaConfig:
     model: ModelConfig
     output: OutputConfig
     factor_id: str | None = None
-    tags: tuple[str, ...] = ()
+    registration: FactorRegistration | None = None
     data_root: Path = Path("data")
     output_root: Path = Path("data/models")
     data_version: str = "unversioned"
@@ -190,15 +191,21 @@ class MlAlphaConfig:
     def key_columns(self) -> list[str]:
         return MINUTE_KEY_COLUMNS if self.features.type == "minute_factor_frame" else KEY_COLUMNS
 
+    @property
+    def tags(self) -> tuple[str, ...]:
+        return self.registration.tags if self.registration is not None else ()
+
+
+def _read_toml(config_path: Path):
+    if _TOML_BINARY_LOAD:
+        with data_io.open_file(config_path, "rb") as file:
+            return _tomllib.load(file)
+    return _tomllib.loads(data_io.read_text(config_path, encoding="utf-8"))
+
 
 def load_config(path: str | Path) -> MlAlphaConfig:
     config_path = Path(path)
-    if _TOML_BINARY_LOAD:
-        with data_io.open_file(config_path, "rb") as file:
-            raw = _tomllib.load(file)
-    else:
-        raw = _tomllib.loads(data_io.read_text(config_path, encoding='utf-8'))
-
+    raw = _read_toml(config_path)
     data_root = _project_path(raw.get("data_root", "data"))
     factor_id = raw.get("factor_id")
     output = raw.get("output", {})
@@ -334,7 +341,7 @@ def load_config(path: str | Path) -> MlAlphaConfig:
             write_metadata=bool(output.get("write_metadata", True)),
         ),
         factor_id=factor_id,
-        tags=tuple(raw.get("tags", [])),
+        registration=factor_registration(factor_id, config_path) if factor_id is not None else None,
         data_root=data_root,
         output_root=output_root,
     )

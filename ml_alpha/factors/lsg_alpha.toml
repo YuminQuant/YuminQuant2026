@@ -1,5 +1,4 @@
 factor_id = "lsg_alpha"
-tags = ["XNZQ", "lsg", "market_style", "barra", "fundamental", "fractional_difference", "phase_space", "transformer", "ic_loss"]
 
 data_root = "data"
 data_version = "lsg_cne6_market16_v1"

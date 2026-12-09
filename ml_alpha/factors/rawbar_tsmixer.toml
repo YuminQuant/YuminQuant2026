@@ -1,5 +1,4 @@
 factor_id = "rawbar_tsmixer"
-tags = ["HCZQ", "rawbar", "tsmixer", "ic_loss"]
 data_root = "data"
 
 [output]

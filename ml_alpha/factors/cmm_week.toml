@@ -1,5 +1,4 @@
 factor_id = "cmm_week"
-tags = ["HYZQ", "cmm", "week", "momentum", "reversal", "ic_loss"]
 data_root = "data"
 
 [output]

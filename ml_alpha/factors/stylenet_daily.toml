@@ -1,5 +1,4 @@
 factor_id = "stylenet_daily"
-tags = ["HYZQ", "stylenet", "rawbar", "style_rotation", "mse_loss", "deprecated"]
 data_root = "data"
 
 [output]

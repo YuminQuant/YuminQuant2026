@@ -1,5 +1,4 @@
 factor_id = "v_fct_dbd"
-tags = ["KYZQ", "dbd_gru", "amplitude", "ic_loss"]
 data_root = "data"
 data_version = "dbd_amplitude_v1"
 

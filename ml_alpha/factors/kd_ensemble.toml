@@ -1,5 +1,4 @@
 factor_id = "kd_ensemble"
-tags = ["DFZQ", "knowledge_distillation", "astgnn", "fundamental", "price_volume"]
 data_root = "data"
 data_version = "astgnn_kd_staged60m_v3"
 

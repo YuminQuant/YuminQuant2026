@@ -1,5 +1,4 @@
 factor_id = "multimodal_multiscale_cnn_gru"
-tags = ["GFZQ", "price_volume", "multimodal", "cnn", "gru", "multitask"]
 data_root = "data"
 
 [output]

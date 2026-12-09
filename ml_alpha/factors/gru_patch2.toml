@@ -1,5 +1,4 @@
 factor_id = "gru_patch2"
-tags = ["HTZQ"]
 data_root = "data"
 
 [output]

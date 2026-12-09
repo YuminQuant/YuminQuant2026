@@ -1,5 +1,4 @@
 factor_id = "resnet_gru_msnew"
-tags = ["DFZQ", "resnet_gru", "msnew", "orthogonal", "mse_loss"]
 data_root = "data"
 
 [output]

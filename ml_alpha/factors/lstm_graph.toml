@@ -1,5 +1,4 @@
 factor_id = "lstm_graph"
-tags = ["KYZQ", "GSZQ", "XNZQ", "lstm", "candlestick", "technical_states", "ic_loss"]
 data_root = "data"
 data_version = "lstm_graph_states_v1"
 

@@ -1,5 +1,4 @@
 factor_id = "struct_learning"
-tags = ["MSZQ", "rawbar", "visibility_graph", "darnn", "caan", "classification", "deprecated"]
 data_root = "data"
 
 [output]

@@ -1,5 +1,4 @@
 factor_id = "astgnn_msnew"
-tags = ["DFZQ", "astgnn", "adaptive_graph", "msnew", "orthogonal", "mse_loss"]
 data_root = "data"
 
 [output]

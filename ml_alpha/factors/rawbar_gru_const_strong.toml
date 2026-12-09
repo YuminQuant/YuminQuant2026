@@ -1,5 +1,4 @@
 factor_id = "rawbar_gru_const_strong"
-tags = ["e2e", "HCZQ", "rawbar", "gru", "style_const"]
 data_root = "data"
 
 [output]

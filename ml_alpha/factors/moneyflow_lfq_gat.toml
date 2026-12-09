@@ -1,5 +1,4 @@
 factor_id = "moneyflow_lfq_gat"
-tags = ["CTZQ", "moneyflow", "fundamental", "astgnn", "gat"]
 data_root = "data"
 data_version = "moneyflow_lfq_gat_v1"
 

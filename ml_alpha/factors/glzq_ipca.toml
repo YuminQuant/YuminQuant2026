@@ -1,5 +1,4 @@
 factor_id = "glzq_ipca"
-tags = ["GLZQ", "price_volume", "fundamental", "ipca", "risk_momentum"]
 data_root = "data"
 data_version = "glzq_ipca_raw_daily_pit_v1"
 

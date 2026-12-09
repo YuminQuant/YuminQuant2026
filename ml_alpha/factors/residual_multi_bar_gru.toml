@@ -1,5 +1,4 @@
 factor_id = "residual_multi_bar_gru"
-tags = ["HTZQ"]
 data_root = "data"
 
 [output]

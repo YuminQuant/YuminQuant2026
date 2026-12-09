@@ -1,5 +1,4 @@
 factor_id = "mamba_risk_flow"
-tags = ["DBZQ", "mamba", "logsig", "price_volume", "moneyflow", "graph_risk", "neutralized"]
 data_root = "data"
 data_version = "dbzq_minute_ohlcv_logsig_v1"
 

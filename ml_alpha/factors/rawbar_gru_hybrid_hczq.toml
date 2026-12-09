@@ -1,5 +1,4 @@
 factor_id = "rawbar_gru_hybrid_hczq"
-tags = ["e2e", "HCZQ", "rawbar", "gru", "two_stage"]
 data_root = "data"
 
 [output]

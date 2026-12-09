@@ -1,5 +1,4 @@
 factor_id = "dtlc_rl_daily"
-tags = ["XNZQ", "price_volume", "fundamental", "market_state", "contrastive_learning", "ppo"]
 data_root = "data"
 data_version = "xnzq_dtlc_rl_daily_v2"
 

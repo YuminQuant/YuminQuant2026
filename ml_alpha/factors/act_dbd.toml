@@ -1,5 +1,4 @@
 factor_id = "act_dbd"
-tags = ["KYZQ", "dbd_gru", "moneyflow", "ic_loss"]
 data_root = "data"
 data_version = "dbd_act_v1"
 

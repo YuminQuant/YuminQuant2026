@@ -1,5 +1,4 @@
 factor_id = "crossgru2_daily_90d"
-tags = ["HCZQ", "crossgru2", "cross_sectional", "rawbar", "daily", "ic_loss"]
 data_root = "data"
 
 [output]

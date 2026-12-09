@@ -1,5 +1,4 @@
 factor_id = "resnet_gru_week"
-tags = ["DFZQ", "resnet_gru", "week", "orthogonal", "mse_loss"]
 data_root = "data"
 
 [output]

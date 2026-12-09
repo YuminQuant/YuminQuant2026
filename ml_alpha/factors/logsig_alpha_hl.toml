@@ -1,5 +1,4 @@
 factor_id = "logsig_alpha_hl"
-tags = ["DBZQ", "logsig", "price_volume"]
 data_root = "data"
 
 [output]

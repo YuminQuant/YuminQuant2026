@@ -1,5 +1,4 @@
 factor_id = "multigranularity_biagru"
-tags = ["e2e", "HTSEC", "biagru", "rawbar", "30m", "mse_loss"]
 data_root = "data"
 
 [output]

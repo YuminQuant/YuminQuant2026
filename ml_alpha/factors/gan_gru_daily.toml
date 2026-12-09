@@ -1,5 +1,4 @@
 factor_id = "gan_gru_daily"
-tags = ["XNZQ", "price_volume", "gru", "adversarial", "ic_loss"]
 data_root = "data"
 data_version = "xnzq_gan_gru_daily_v1"
 

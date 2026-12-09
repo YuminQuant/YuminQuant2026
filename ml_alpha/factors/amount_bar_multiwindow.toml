@@ -1,5 +1,4 @@
 factor_id = "amount_bar_multiwindow"
-tags = ["DBZQ", "price_volume", "logsig", "multiwindow", "amount_bar"]
 data_root = "data"
 data_version = "dbzq_amount_bar_multiwindow_v3"
 

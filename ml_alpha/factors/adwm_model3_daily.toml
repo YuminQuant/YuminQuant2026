@@ -1,5 +1,4 @@
 factor_id = "adwm_model3_daily"
-tags = ["DFZQ", "adwm", "fundamental", "barra", "adaptive_graph", "mse_loss"]
 data_root = "data"
 data_version = "adwm_model3_daily_v1"
 

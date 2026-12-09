@@ -1,5 +1,4 @@
 factor_id = "rawbar_restcn"
-tags = ["DFZQ", "rawbar", "restcn", "tcn", "ic_loss"]
 data_root = "data"
 
 [output]

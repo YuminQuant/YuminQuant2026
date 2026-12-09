@@ -1,5 +1,4 @@
 factor_id = "decomp_gru_daily_mse"
-tags = ["HCZQ", "decomp_gru", "price_volume", "size_grouped", "daily_bar", "weighted_mse", "deprecated"]
 data_root = "data"
 data_version = "size_grouped_market_v1"
 

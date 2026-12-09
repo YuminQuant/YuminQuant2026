@@ -1,5 +1,4 @@
 factor_id = "siglip_kline_daily"
-tags = ["SWHYZQ", "siglip", "kline_image", "ridge", "deprecated"]
 data_root = "data"
 data_version = "siglip_kline_r0_v1"
 

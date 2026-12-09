@@ -44,7 +44,10 @@ def predict_only(config_path: str | Path) -> list[Path]:
 def metadata_only(config_paths: list[str | Path] | None = None, config_dir: str | Path | None = None) -> list[Path]:
     paths = _metadata_config_paths(config_paths, config_dir)
     from yq_ml_alpha.output.factor_metadata import write_factor_metadata_many
-    return write_factor_metadata_many([_load_factor_config(path, allow_deprecated=True) for path in paths])
+    return write_factor_metadata_many(
+        [_load_factor_config(path, allow_deprecated=True) for path in paths],
+        replace_all=not config_paths and config_dir is None,
+    )
 
 
 def all_metadata(
@@ -268,7 +271,10 @@ def _window_with_predict_dates(window: TrainingWindow, predict_dates: list[int])
 def _metadata_config_paths(config_paths: list[str | Path] | None, config_dir: str | Path | None) -> list[Path]:
     if config_paths:
         return [Path(path) for path in config_paths]
-    root = Path(config_dir) if config_dir is not None else Path(__file__).resolve().parents[2] / "factors"
+    if config_dir is None:
+        from yq_ml_alpha.factor_registry import factor_registry
+        return [entry.config for entry in factor_registry().values()]
+    root = Path(config_dir)
     paths = sorted(data_io.glob(root, "*.toml"))
     if not paths:
         raise FileNotFoundError(f"no factor TOML files found under {root}")

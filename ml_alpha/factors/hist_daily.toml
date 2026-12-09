@@ -1,5 +1,4 @@
 factor_id = "hist_daily"
-tags = ["DFZQ", "hist", "price_volume", "concept_graph", "gru"]
 data_root = "data"
 data_version = "hist_daily_price_volume_v1"
 

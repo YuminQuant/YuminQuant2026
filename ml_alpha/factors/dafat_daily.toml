@@ -1,5 +1,4 @@
 factor_id = "dafat_daily"
-tags = ["XNZQ", "price_volume", "fundamental", "transformer", "market_state", "ic_loss"]
 data_root = "data"
 data_version = "xnzq_dafat_daily_v2"
 

@@ -1,5 +1,4 @@
 factor_id = "fund_ratio_snapshot"
-tags = ["DWZQ", "fundamental", "quarterly_financial", "mlp"]
 data_root = "data"
 data_version = "financial_pit_quarterly_v1_59"
 

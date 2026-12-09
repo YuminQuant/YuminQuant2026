@@ -1,5 +1,4 @@
 factor_id = "csagru_daily"
-tags = ["HCZQ", "csagru", "cross_sectional", "rawbar", "daily", "ic_loss"]
 data_root = "data"
 
 [output]

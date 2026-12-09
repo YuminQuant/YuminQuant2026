@@ -1,5 +1,4 @@
 factor_id = "astgnn_week"
-tags = ["DFZQ", "astgnn", "adaptive_graph", "week", "orthogonal", "mse_loss"]
 data_root = "data"
 
 [output]

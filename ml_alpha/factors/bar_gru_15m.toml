@@ -1,5 +1,4 @@
 factor_id = "bar_gru_15m"
-tags = ["HTZQ"]
 data_root = "data"
 
 [output]

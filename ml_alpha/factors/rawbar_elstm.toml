@@ -1,5 +1,4 @@
 factor_id = "rawbar_elstm"
-tags = ["DBZQ", "rawbar", "elstm", "exponential_gate", "ic_loss"]
 data_root = "data"
 data_version = "rawbar_elstm_panel60_ic_v2"
 

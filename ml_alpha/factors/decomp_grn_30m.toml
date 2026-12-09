@@ -1,5 +1,4 @@
 factor_id = "decomp_grn_30m"
-tags = ["HCZQ", "decomp_grn", "price_volume", "size_grouped", "bar_30m", "ic_loss"]
 data_root = "data"
 data_version = "size_grouped_market_v1"
 

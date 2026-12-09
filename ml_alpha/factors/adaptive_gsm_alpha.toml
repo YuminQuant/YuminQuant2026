@@ -1,5 +1,4 @@
 factor_id = "adaptive_gsm_alpha"
-tags = ["DBZQ", "gsm", "logsig", "price_volume", "stock_attention", "market_regime", "risk_attention", "neutralized"]
 data_root = "data"
 data_version = "dbzq_adaptive_gsm_v1"
 

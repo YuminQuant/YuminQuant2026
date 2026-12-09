@@ -1,5 +1,4 @@
 factor_id = "patchstock_flow_daily"
-tags = ["DBZQ", "patchstock", "price_volume", "moneyflow", "stock_attention", "neutralized"]
 data_root = "data"
 data_version = "dbzq_patchstock_daily_flow_v1"
 

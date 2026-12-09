@@ -1,5 +1,4 @@
 factor_id = "visibility_graph_cnn_60d"
-tags = ["GFZQ", "rawbar", "visibility_graph", "cnn", "classification"]
 data_root = "data"
 
 [output]

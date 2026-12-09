@@ -1,5 +1,4 @@
 factor_id = "rawbar_multi_gru"
-tags = ["DFZQ", "rawbar", "multivariate_gru", "orthogonal", "ic_loss"]
 data_root = "data"
 
 [output]

@@ -1,5 +1,4 @@
 factor_id = "astgnn_lfq_daily"
-tags = ["DFZQ", "astgnn", "fundamental", "adaptive_graph", "mse_loss"]
 data_root = "data"
 data_version = "astgnn_lfq_daily_v1"
 

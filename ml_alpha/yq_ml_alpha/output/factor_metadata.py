@@ -110,11 +110,8 @@ def _read_existing(path: Path) -> pd.DataFrame:
 
 
 def _metadata_row(config: MlAlphaConfig, factor_id: str) -> dict[str, str]:
-    tags = ["e2e", "model_generated"]
-    tags.extend(tag for tag in config.tags if tag not in tags)
-    model_name = str(config.model.name)
-    if model_name:
-        tags.append(model_name)
+    registration = config.registration
+    tags = list(dict.fromkeys(("e2e", "model_generated", *config.tags)))
     dependencies = {
         "label": config.label.id,
         "features_type": config.features.type,
@@ -131,12 +128,12 @@ def _metadata_row(config: MlAlphaConfig, factor_id: str) -> dict[str, str]:
         "aliases_json": "[]",
         "version": "0.1.0",
         "output_column": factor_id,
-        "name": factor_id,
+        "name": registration.display_name,
         "asset_class": config.output.asset,
         "frequency": config.output.frequency,
         "tags_json": json.dumps(tags, separators=(",", ":")),
         "dependencies_json": json.dumps([dependencies], separators=(",", ":")),
-        "description": description,
+        "description": registration.description or description,
         "updated_at": str(int(time.time())),
         "storage_partition": "ml",
     }

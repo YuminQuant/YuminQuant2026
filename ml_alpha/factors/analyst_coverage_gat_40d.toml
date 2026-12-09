@@ -1,6 +1,5 @@
 # HTZQ AI 58: raw 40-day reversal/turnover/volatility inputs and co-coverage GAT.
 factor_id = "analyst_coverage_gat_40d"
-tags = ["HTZQ", "gat", "analyst_coverage", "raw40", "mse_loss"]
 data_root = "data"
 data_version = "analyst_coverage_gat_raw40_v1"
 

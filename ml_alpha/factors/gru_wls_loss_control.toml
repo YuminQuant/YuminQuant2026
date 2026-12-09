@@ -1,5 +1,4 @@
 factor_id = "gru_wls_loss_control"
-tags = ["XBZQ", "gru", "moneyflow", "bar_15m", "barra", "risk_loss"]
 data_root = "data"
 data_version = "gru_wls_loss_control_market_cap_v1"
 

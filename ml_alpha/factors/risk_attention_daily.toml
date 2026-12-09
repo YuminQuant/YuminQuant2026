@@ -1,5 +1,4 @@
 factor_id = "risk_attention_daily"
-tags = ["DFZQ", "risk_attention", "rawbar", "barra", "citic_industry", "ccc_loss"]
 data_root = "data"
 data_version = "risk_attention_daily_cne6_ci_v1"
 

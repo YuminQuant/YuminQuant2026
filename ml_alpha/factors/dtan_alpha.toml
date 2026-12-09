@@ -1,5 +1,4 @@
 factor_id = "dtan_alpha"
-tags = ["XNZQ", "dtan", "market_style", "barra", "fundamental", "transformer", "adversarial", "wgan_gp", "ic_loss"]
 
 data_root = "data"
 data_version = "dtan_cne6_market16_v1"

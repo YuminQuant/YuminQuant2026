@@ -1,5 +1,4 @@
 factor_id = "ranking_agru_daily"
-tags = ["GJZQ", "rawbar", "agru", "learning_to_rank"]
 data_root = "data"
 
 [output]

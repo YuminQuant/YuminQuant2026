@@ -1,5 +1,4 @@
 factor_id = "rawbar_transformer"
-tags = ["DFZQ", "rawbar", "transformer", "time2vec", "ic_loss"]
 data_root = "data"
 
 [output]

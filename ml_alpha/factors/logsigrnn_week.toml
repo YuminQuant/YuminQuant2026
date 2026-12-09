@@ -1,5 +1,4 @@
 factor_id = "logsigrnn_week"
-tags = ["DBZQ", "logsignature", "lstm", "price_volume", "ic_loss"]
 data_root = "data"
 data_version = "logsigrnn_seven_channel_order4_v1"
 

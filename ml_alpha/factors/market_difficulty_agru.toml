@@ -1,5 +1,4 @@
 factor_id = "market_difficulty_agru"
-tags = ["GFZQ", "market_difficulty", "rawbar", "agru", "ic_loss"]
 data_root = "data"
 
 [output]

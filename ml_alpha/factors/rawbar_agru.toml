@@ -1,5 +1,4 @@
 factor_id = "rawbar_agru"
-tags = ["DFZQ", "rawbar", "agru", "ic_loss"]
 data_root = "data"
 
 [output]

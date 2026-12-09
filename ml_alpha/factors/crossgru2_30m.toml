@@ -1,5 +1,4 @@
 factor_id = "crossgru2_30m"
-tags = ["HCZQ", "crossgru2", "cross_sectional", "minute_bar", "30m", "ic_loss"]
 data_root = "data"
 
 [output]

@@ -1,5 +1,4 @@
 factor_id = "gsm_alpha_min"
-tags = ["DBZQ", "gsm", "logsig", "price_volume", "stock_attention", "neutralized"]
 data_root = "data"
 data_version = "dbzq_gsm_fixed_pairs_v1"
 

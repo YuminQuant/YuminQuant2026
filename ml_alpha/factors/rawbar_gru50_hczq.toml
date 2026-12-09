@@ -1,5 +1,4 @@
 factor_id = "rawbar_gru50_hczq"
-tags = ["e2e", "HCZQ", "rawbar", "gru", "ic"]
 data_root = "data"
 
 [output]

@@ -1,5 +1,4 @@
 factor_id = "rawbar_tcn_1m"
-tags = ["CJZQ", "rawbar", "tcn", "minute_1m", "ic_loss"]
 data_root = "data"
 data_version = "cjzq_tcn_1m_ohlcva_v1"
 

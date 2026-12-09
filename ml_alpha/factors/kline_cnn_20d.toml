@@ -1,5 +1,4 @@
 factor_id = "kline_cnn_20d"
-tags = ["GFZQ", "rawbar", "kline_image", "cnn", "classification", "neutralized", "deprecated"]
 data_root = "data"
 
 [output]

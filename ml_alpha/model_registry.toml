@@ -1,805 +1,397 @@
 version = 1
+
 [[models]]
 model_id = "mdl_000001"
-alpha_id = "mdl_000001"
-run_id = "mdl_000001"
 config = "models/mdl_000001.toml"
-status = "active"
 display_name = "OLS factor-frame combo"
 description = "Linear regression model using all formal daily factors with rank_gauss preprocessing."
-model_class = "yq_ml_alpha.models.linear_model.LinearRegressionAlphaModel"
 model_family = "linear"
-label = "future_vwap_return_20d"
-preprocess = "rank_gauss"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_frame: data/factors/stock/daily, columns=__all__"
-components = ["all formal stock daily factors"]
 tags = ["linear", "ols", "factor_frame", "rank_gauss"]
 
 [[models]]
 model_id = "mdl_000002"
-alpha_id = "mdl_000002"
-run_id = "mdl_000002"
 config = "models/mdl_000002.toml"
-status = "active"
 display_name = "Lasso factor-frame combo"
 description = "Lasso regression model using all formal daily factors with rank_gauss preprocessing and internal alpha search."
-model_class = "yq_ml_alpha.models.regularized_linear_model.LassoAlphaModel"
 model_family = "linear_regularized"
-label = "future_vwap_return_20d"
-preprocess = "rank_gauss"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_frame: data/factors/stock/daily, columns=__all__"
-components = ["all formal stock daily factors"]
 tags = ["linear", "lasso", "factor_frame", "rank_gauss", "tuned"]
 
 [[models]]
 model_id = "mdl_000003"
-alpha_id = "mdl_000003"
-run_id = "mdl_000003"
 config = "models/mdl_000003.toml"
-status = "active"
 display_name = "Ridge factor-frame combo"
 description = "Ridge regression model using all formal daily factors with rank_gauss preprocessing and internal alpha search."
-model_class = "yq_ml_alpha.models.regularized_linear_model.RidgeAlphaModel"
 model_family = "linear_regularized"
-label = "future_vwap_return_20d"
-preprocess = "rank_gauss"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_frame: data/factors/stock/daily, columns=__all__"
-components = ["all formal stock daily factors"]
 tags = ["linear", "ridge", "factor_frame", "rank_gauss", "tuned"]
 
 [[models]]
 model_id = "mdl_000004"
-alpha_id = "mdl_000004"
-run_id = "mdl_000004"
 config = "models/mdl_000004.toml"
-status = "active"
 display_name = "ElasticNet factor-frame combo"
 description = "ElasticNet regression model using all formal daily factors with rank_gauss preprocessing and internal alpha/l1_ratio search."
-model_class = "yq_ml_alpha.models.regularized_linear_model.ElasticNetAlphaModel"
 model_family = "linear_regularized"
-label = "future_vwap_return_20d"
-preprocess = "rank_gauss"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_frame: data/factors/stock/daily, columns=__all__"
-components = ["all formal stock daily factors"]
 tags = ["linear", "elasticnet", "factor_frame", "rank_gauss", "tuned"]
 
 [[models]]
 model_id = "mdl_000005"
-alpha_id = "mdl_000005"
-run_id = "mdl_000005"
 config = "models/mdl_000005.toml"
-status = "active"
 display_name = "PCA OLS factor-frame combo"
 description = "OLS regression on PCA components fitted from rank_gauss transformed formal daily factors, retaining 95% cumulative explained variance."
-model_class = "yq_ml_alpha.models.pca_ols_model.PCAOLSAlphaModel"
 model_family = "linear_pca"
-label = "future_vwap_return_20d"
-preprocess = "rank_gauss"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_frame: data/factors/stock/daily, columns=__all__"
-components = ["all formal stock daily factors", "PCA cumulative explained variance 0.95", "OLS"]
 tags = ["linear", "pca", "ols", "factor_frame", "rank_gauss"]
 
 [[models]]
 model_id = "mdl_000006"
-alpha_id = "mdl_000006"
-run_id = "mdl_000006"
 config = "models/mdl_000006.toml"
-status = "active"
 display_name = "HTZQ Logistic tail classifier"
 description = "Per-date top/bottom 30% return classes; middle excluded only from training labels. Formal factor inputs; quarterly refit with 57/3-month train/validation with 5-day sampling."
-model_class = "yq_ml_alpha.models.classical_model.LogisticRegressionAlphaModel"
 model_family = "logistic"
-label = "future_vwap_return_10d"
-preprocess = "mad5_zscore_features"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_frame: data/factors/stock/daily, columns=__all__"
 tags = ["HTZQ", "logistic", "classification", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000007"
-alpha_id = "mdl_000007"
-run_id = "mdl_000007"
 config = "models/mdl_000007.toml"
-status = "active"
 display_name = "HTZQ SGD linear SVM tail classifier"
 description = "Per-date top/bottom 30% return classes; middle excluded only from training labels. Formal factor inputs; quarterly refit with 57/3-month train/validation with 5-day sampling."
-model_class = "yq_ml_alpha.models.classical_model.SGDLinearSVMAlphaModel"
 model_family = "sgd_hinge"
-label = "future_vwap_return_10d"
-preprocess = "mad5_zscore_features"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_frame: data/factors/stock/daily, columns=__all__"
 tags = ["HTZQ", "sgd_hinge", "classification", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000008"
-alpha_id = "mdl_000008"
-run_id = "mdl_000008"
 config = "models/mdl_000008.toml"
-status = "active"
 display_name = "HTZQ SGD modified Huber tail classifier"
 description = "Per-date top/bottom 30% return classes; middle excluded only from training labels. Formal factor inputs; quarterly refit with 57/3-month train/validation with 5-day sampling."
-model_class = "yq_ml_alpha.models.classical_model.SGDModifiedHuberAlphaModel"
 model_family = "sgd_modified_huber"
-label = "future_vwap_return_10d"
-preprocess = "mad5_zscore_features"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_frame: data/factors/stock/daily, columns=__all__"
 tags = ["HTZQ", "sgd_modified_huber", "classification", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000009"
-alpha_id = "mdl_000009"
-run_id = "mdl_000009"
 config = "models/mdl_000009.toml"
-status = "active"
 display_name = "HTZQ RBF support vector return regression"
 description = "Raw 10-day VWAP return regression. Formal factor inputs; quarterly refit with 57/3-month train/validation with 5-day sampling."
-model_class = "yq_ml_alpha.models.classical_model.SVRAlphaModel"
 model_family = "svr"
-label = "future_vwap_return_10d"
-preprocess = "mad5_zscore_features"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_frame: data/factors/stock/daily, columns=__all__"
 tags = ["HTZQ", "svr", "regression", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000010"
-alpha_id = "mdl_000010"
-run_id = "mdl_000010"
 config = "models/mdl_000010.toml"
-status = "active"
 display_name = "HTZQ Gaussian Naive Bayes tail classifier"
 description = "Per-date top/bottom 30% return classes; middle excluded only from training labels. Formal factor inputs; quarterly refit with 57/3-month train/validation with 5-day sampling."
-model_class = "yq_ml_alpha.models.classical_model.GaussianNBAlphaModel"
 model_family = "gaussian_nb"
-label = "future_vwap_return_10d"
-preprocess = "mad5_zscore_features"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_frame: data/factors/stock/daily, columns=__all__"
 tags = ["HTZQ", "gaussian_nb", "classification", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000011"
-alpha_id = "mdl_000011"
-run_id = "mdl_000011"
 config = "models/mdl_000011.toml"
-status = "active"
 display_name = "HTZQ Linear discriminant tail classifier"
 description = "Per-date top/bottom 30% return classes; middle excluded only from training labels. Formal factor inputs; quarterly refit with 57/3-month train/validation with 5-day sampling."
-model_class = "yq_ml_alpha.models.classical_model.LDAAlphaModel"
 model_family = "lda"
-label = "future_vwap_return_10d"
-preprocess = "mad5_zscore_features"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_frame: data/factors/stock/daily, columns=__all__"
 tags = ["HTZQ", "lda", "classification", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000012"
-alpha_id = "mdl_000012"
-run_id = "mdl_000012"
 config = "models/mdl_000012.toml"
-status = "active"
 display_name = "HTZQ Quadratic discriminant tail classifier"
 description = "Per-date top/bottom 30% return classes; middle excluded only from training labels. Formal factor inputs; quarterly refit with 57/3-month train/validation with 5-day sampling."
-model_class = "yq_ml_alpha.models.classical_model.QDAAlphaModel"
 model_family = "qda"
-label = "future_vwap_return_10d"
-preprocess = "mad5_zscore_features"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_frame: data/factors/stock/daily, columns=__all__"
 tags = ["HTZQ", "qda", "classification", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000013"
-alpha_id = "mdl_000013"
-run_id = "mdl_000013"
 config = "models/mdl_000013.toml"
-status = "active"
 display_name = "HTZQ Random forest return regression"
 description = "Raw 10-day VWAP return regression. Formal factor inputs; quarterly refit with 57/3-month train/validation with 5-day sampling."
-model_class = "yq_ml_alpha.models.tree_model.RandomForestAlphaModel"
 model_family = "random_forest"
-label = "future_vwap_return_10d"
-preprocess = "mad5_zscore_features"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_frame: data/factors/stock/daily, columns=__all__"
 tags = ["HTZQ", "random_forest", "regression", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000014"
-alpha_id = "mdl_000014"
-run_id = "mdl_000014"
 config = "models/mdl_000014.toml"
-status = "active"
 display_name = "HTZQ AdaBoost tree return regression"
 description = "Raw 10-day VWAP return regression. Formal factor inputs; quarterly refit with 57/3-month train/validation with 5-day sampling."
-model_class = "yq_ml_alpha.models.classical_model.AdaBoostAlphaModel"
 model_family = "adaboost"
-label = "future_vwap_return_10d"
-preprocess = "mad5_zscore_features"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_frame: data/factors/stock/daily, columns=__all__"
 tags = ["HTZQ", "adaboost", "regression", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000015"
-alpha_id = "mdl_000015"
-run_id = "mdl_000015"
 config = "models/mdl_000015.toml"
-status = "active"
 display_name = "HTZQ Gradient boosting tree return regression"
 description = "Raw 10-day VWAP return regression. Formal factor inputs; quarterly refit with 57/3-month train/validation with 5-day sampling."
-model_class = "yq_ml_alpha.models.classical_model.GradientBoostingAlphaModel"
 model_family = "gbdt"
-label = "future_vwap_return_10d"
-preprocess = "mad5_zscore_features"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_frame: data/factors/stock/daily, columns=__all__"
 tags = ["HTZQ", "gbdt", "regression", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000016"
-alpha_id = "mdl_000016"
-run_id = "mdl_000016"
 config = "models/mdl_000016.toml"
-status = "active"
 display_name = "HTZQ Tanh 40-10 MLP return regression"
 description = "Raw 10-day VWAP return regression. Formal factor inputs; quarterly refit with 57/3-month train/validation with 5-day sampling."
-model_class = "yq_ml_alpha.models.mlp_model.MLPAlphaModel"
 model_family = "mlp"
-label = "future_vwap_return_10d"
-preprocess = "mad5_zscore_features"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_frame: data/factors/stock/daily, columns=__all__"
 tags = ["HTZQ", "mlp", "regression", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000017"
-alpha_id = "mdl_000017"
-run_id = "mdl_000017"
 config = "models/mdl_000017.toml"
-status = "active"
 display_name = "HTZQ Two-layer RNN factor-sequence return regression"
 description = "Raw 10-day VWAP return regression. Formal factor inputs; quarterly refit with 57/3-month train/validation with 5-day sampling."
-model_class = "yq_ml_alpha.models.sequence_model.RNNAlphaModel"
 model_family = "rnn"
-label = "future_vwap_return_10d"
-preprocess = "mad5_zscore_features"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_frame: data/factors/stock/daily, columns=__all__"
 tags = ["HTZQ", "rnn", "regression", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000018"
-alpha_id = "mdl_000018"
-run_id = "mdl_000018"
 config = "models/mdl_000018.toml"
-status = "active"
 display_name = "HTZQ Two-layer GRU factor-sequence return regression"
 description = "Raw 10-day VWAP return regression. Formal factor inputs; quarterly refit with 57/3-month train/validation with 5-day sampling."
-model_class = "yq_ml_alpha.models.sequence_model.GRUAlphaModel"
 model_family = "gru"
-label = "future_vwap_return_10d"
-preprocess = "mad5_zscore_features"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_frame: data/factors/stock/daily, columns=__all__"
 tags = ["HTZQ", "gru", "regression", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000019"
-alpha_id = "mdl_000019"
-run_id = "mdl_000019"
 config = "models/mdl_000019.toml"
-status = "active"
 display_name = "LSTM 5D daily factor-frame combo"
 description = "LSTM model using 5-day daily formal factor sequences to predict 10-day future VWAP return."
-model_class = "yq_ml_alpha.models.sequence_model.LSTMAlphaModel"
 model_family = "sequence_lstm"
-label = "future_vwap_return_5d"
-preprocess = "rank_gauss"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_frame: data/factors/stock/daily, columns=__all__"
-components = ["all formal stock daily factors", "daily sequence length 5", "LSTM"]
 tags = ["lstm", "factor_frame", "rank_gauss", "daily_sequence", "10d_label"]
 
 [[models]]
 model_id = "mdl_000020"
-alpha_id = "mdl_000020"
-run_id = "mdl_000020"
 config = "models/mdl_000020.toml"
-status = "active"
 display_name = "lightgbm Optuna GPU rolling factor combo"
 description = "Annual 60-month rolling windows with 57/3-month train/validation and 5-day sampling; tune then refit, predict from 2021."
-model_class = "yq_ml_alpha.models.lgbm_optuna_model.LightGBMOptunaAlphaModel"
 model_family = "lightgbm"
-label = "future_vwap_return_5d"
-preprocess = "rank_gauss"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_frame: data/factors/stock/daily, columns=__all__"
 tags = ["optuna", "gpu", "rolling", "factor_frame"]
 
 [[models]]
 model_id = "mdl_000021"
-alpha_id = "mdl_000021"
-run_id = "mdl_000021"
 config = "models/mdl_000021.toml"
-status = "active"
 display_name = "XGBoost Optuna GPU quarterly rolling factor combo"
 description = "Quarterly 60-month rolling windows with 57/3-month train/validation and 5-day sampling; GPU Optuna with mature 10-day VWAP labels."
-model_class = "yq_ml_alpha.models.xgb_optuna_model.XGBoostOptunaAlphaModel"
 model_family = "xgboost"
-label = "future_vwap_return_10d"
-preprocess = "rank_gauss"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_frame: data/factors/stock/daily, columns=__all__"
 tags = ["optuna", "gpu", "rolling", "factor_frame"]
 
 [[models]]
 model_id = "mdl_000022"
-alpha_id = "mdl_000022"
-run_id = "mdl_000022"
 config = "models/mdl_000022.toml"
-status = "active"
 display_name = "XGBoost GPU fixed 600-tree rolling factor combo"
 description = "Annual 60-month rolling windows, 57/3-month train/validation, 5-day sampling and 10-day VWAP labels; fixed 600 trees at learning rate 0.001."
-model_class = "yq_ml_alpha.models.xgb_model.XGBoostAlphaModel"
 model_family = "xgboost"
-label = "future_vwap_return_10d"
-preprocess = "rank_gauss"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_frame: data/factors/stock/daily, columns=__all__"
 tags = ["fixed_params", "gpu", "rolling", "factor_frame"]
 
 [[models]]
 model_id = "mdl_000023"
-alpha_id = "mdl_000023"
-run_id = "mdl_000023"
 config = "models/mdl_000023.toml"
-status = "active"
 display_name = "Single-gate adaptive-depth factor combo"
 description = "All eligible formal factors; single hard Gumbel gate controlling the middle hidden layer; return-rank exponential weighted MSE plus gate-rate penalty; quarterly refit with 57/3-month train/validation with 5-day sampling."
-model_class = "yq_ml_alpha.models.adaptive_gate_model.AdaptiveGateAlphaModel"
 model_family = "adaptive_gate_mlp"
-label = "future_vwap_return_10d"
-preprocess = "mad5_zscore_rank_label"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_frame: data/factors/stock/daily, columns=__all__"
 tags = ["adaptive_gate", "mlp", "factor_frame", "rolling", "rank_weighted_mse"]
 
 [[models]]
 model_id = "mdl_000024"
-alpha_id = "mdl_000024"
-run_id = "mdl_000024"
 config = "models/mdl_000024.toml"
-status = "active"
 display_name = "DFZQ heterogeneous GNN + temporal GRU + two XGBoost rankers"
 description = "Three announcement-date stock relations; current formal factors and 40 daily factor snapshots; two frozen encoders, 20 Optuna trials per ranker, standardized scores summed."
-model_class = "yq_ml_alpha.models.graph_temporal_model.GraphTemporalAlphaModel"
 model_family = "graph_temporal_ranker"
-label = "future_vwap_return_10d"
-preprocess = "provider_mad5_zscore"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "graph_factor_frame: data/factors/stock/daily, columns=__all__"
-components = ["CI L1", "fund top10 coholdings", "analyst 6m coverage", "3-layer GNN", "40-day GRU", "two Optuna XGBoost rankers"]
 tags = ["DFZQ", "gnn", "gru", "factor_combination", "optuna", "xgboost"]
 
 [[models]]
 model_id = "mdl_000025"
-alpha_id = "mdl_000025"
-run_id = "mdl_000025"
 config = "models/mdl_000025.toml"
-status = "active"
 display_name = "HTZQ factor-time convolutional return regression"
 description = "5 daily formal-factor snapshots; one 10-channel 5x5 valid convolution, no pooling, 100/70/40 dense layers and scalar MSE head; report dropout probability 0.8."
-model_class = "yq_ml_alpha.models.cnn_model.CNNAlphaModel"
 model_family = "factor_time_cnn"
-label = "future_vwap_return_10d"
-preprocess = "mad5_zscore_features"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_frame: data/factors/stock/daily, columns=__all__, daily sequence length 5"
 tags = ["HTZQ", "cnn", "regression", "factor_combination", "daily_sequence"]
 
 [[models]]
 model_id = "mdl_000026"
-alpha_id = "mdl_000026"
-run_id = "mdl_000026"
 config = "models/mdl_000026.toml"
-status = "active"
 display_name = "HTZQ investor recognition and disagreement ensemble"
 description = "50 fixed-parameter LightGBM GPU regressors, each using a seeded half-factor subset; equal-weight daily zscores of mean prediction and negative population standard deviation."
-model_class = "yq_ml_alpha.models.investor_disagreement_model.InvestorDisagreementAlphaModel"
 model_family = "investor_disagreement"
-label = "future_vwap_return_10d"
-preprocess = "mad5_zscore_features"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_frame: data/factors/stock/daily, columns=__all__"
 tags = ["HTZQ", "lightgbm", "gpu", "ensemble", "disagreement", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000027"
-alpha_id = "mdl_000027"
-run_id = "mdl_000027"
 config = "models/mdl_000027.toml"
-status = "active"
 display_name = "HTZQ sample-weighted ordinal neural network"
 description = "One 64-unit NN with per-date 10-class logistic ordinal loss and return-rank half-life sample weights; scalar score, single seed42, no ensemble."
-model_class = "yq_ml_alpha.models.ordinal_model.OrdinalAlphaModel"
 model_family = "ordinal_nn"
-label = "future_vwap_return_10d"
-preprocess = "mad5_zscore_rank_label"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_frame: data/factors/stock/daily, columns=__all__"
 tags = ["HTZQ", "nn", "ordinal_regression", "sample_weighted", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000028"
-alpha_id = "mdl_000028"
-run_id = "mdl_000028"
 config = "models/mdl_000028.toml"
-status = "active"
 display_name = "DFQ-TimesNet local factor sequence alpha"
 description = "60 daily formal-factor snapshots; token convolution, fixed 5/60 periods, shared two-stage Inception with equal means and residual; scalar last-step output, seed42."
-model_class = "yq_ml_alpha.models.timesnet_model.TimesNetAlphaModel"
 model_family = "timesnet"
-label = "future_vwap_return_10d"
-preprocess = "provider_zscore_clip3_label_zscore"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_sequence: data/factors/stock/daily, columns=__all__, length=60"
 tags = ["DFZQ", "timesnet", "inception", "fixed_periods", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000029"
-alpha_id = "mdl_000029"
-run_id = "mdl_000029"
 config = "models/mdl_000029.toml"
-status = "active"
 display_name = "DFQ-FactorGCL hypergraph and temporal residual contrastive alpha"
 description = "30-day local factor histories, binary main-business I concepts, 48 learned prototypes; training-only 10-day future GRU, shared historical incidence, temporal/cross-sectional contrastive losses and scalar historical prediction."
-model_class = "yq_ml_alpha.models.factor_gcl_model.FactorGCLAlphaModel"
 model_family = "factor_gcl"
-label = "future_vwap_return_10d"
-preprocess = "provider_zscore_clip3_label_rank_pct_zscore"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "concept_factor_sequence: data/factors/stock/daily, columns=__all__, length=30"
 tags = ["DFZQ", "factor_gcl", "hypergraph", "gru", "contrastive_learning", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000030"
-alpha_id = "mdl_000030"
-run_id = "mdl_000030"
 config = "models/mdl_000030.toml"
-status = "active"
 display_name = "DFQ variational Neural ODE local factor alpha"
 description = "30-day factor histories; GRU Gaussian initial state, time-conditioned latent ODE with fixed RK4, Gaussian history reconstruction and terminal reconstructed-observation MLP; deterministic posterior-mean inference."
-model_class = "yq_ml_alpha.models.neural_ode_model.NeuralODEAlphaModel"
 model_family = "neural_ode"
-label = "future_vwap_return_10d"
-preprocess = "provider_zscore_clip3_label_zscore"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_sequence: data/factors/stock/daily, columns=__all__, length=30"
 tags = ["DFZQ", "neural_ode", "vae", "gru", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000031"
-alpha_id = "mdl_000031"
-run_id = "mdl_000031"
 config = "models/mdl_000031.toml"
-status = "active"
 display_name = "HTZQ hard-sharing multi-task MLP with uncertainty weighting"
 description = "Single-date formal factors; two shared 256-unit layers, independent 10/20-day rank-return heads, learned uncertainty loss weights; equal mean prediction, seed42."
-model_class = "yq_ml_alpha.models.multi_task_model.MultiTaskAlphaModel"
 model_family = "multi_task_uw"
-label = "future_vwap_return_10d + future_vwap_return_20d"
-preprocess = "mad5_zscore_features_model_rank_zscore_targets"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_frame: data/factors/stock/daily, columns=__all__"
 tags = ["HTZQ", "mlp", "multi_task", "uncertainty_weight", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000032"
-alpha_id = "mdl_000032"
-run_id = "mdl_000032"
 config = "models/mdl_000032.toml"
-status = "active"
 display_name = "HTZQ hard-sharing multi-task MLP with dynamic weight averaging"
 description = "Single-date formal factors; two shared 256-unit layers, independent 10/20-day rank-return heads, DWA from preceding two epoch task losses; equal mean prediction, seed42."
-model_class = "yq_ml_alpha.models.multi_task_model.MultiTaskAlphaModel"
 model_family = "multi_task_dwa"
-label = "future_vwap_return_10d + future_vwap_return_20d"
-preprocess = "mad5_zscore_features_model_rank_zscore_targets"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_frame: data/factors/stock/daily, columns=__all__"
 tags = ["HTZQ", "mlp", "multi_task", "dynamic_weight_average", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000033"
-alpha_id = "mdl_000033"
-run_id = "mdl_000033"
 config = "models/mdl_000033.toml"
-status = "active"
 display_name = "HTZQ analyst co-coverage residual graph attention alpha"
 description = "Current formal factors for analyst-covered stocks; quarterly six-month coverage, binary adjacency with self-loops, single-head 5D GAT and independent linear skip; scalar return score, seed42."
-model_class = "yq_ml_alpha.models.analyst_coverage_gat_model.AnalystCoverageGATAlphaModel"
 model_family = "analyst_coverage_gat"
-label = "future_vwap_return_10d"
-preprocess = "provider_covered_mad5_zscore_label_zscore"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "analyst_factor_sequence: data/factors/stock/daily, columns=__all__, length=1"
 tags = ["HTZQ", "gat", "analyst_coverage", "residual", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000034"
-alpha_id = "mdl_000034"
-run_id = "mdl_000034"
 config = "models/mdl_000034.toml"
-status = "active"
 display_name = "HTZQ own-company event XGBoost alpha"
 description = "28 event categories over three calendar months, 20-session half-life; GPU ternary XGBoost, daily return terciles, P(top)-P(bottom). Requires complete canonical event data, not yet supplied."
-model_class = "yq_ml_alpha.models.event_xgb_model.EventXGBoostAlphaModel"
 model_family = "event_xgboost"
-label = "future_vwap_return_10d"
-preprocess = "raw_complete_decayed_event_counts"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "stock_events: own 28 categories, source completeness required"
 tags = ["HTZQ", "xgboost", "events", "classification", "alpha_model"]
 
 [[models]]
 model_id = "mdl_000035"
-alpha_id = "mdl_000035"
-run_id = "mdl_000035"
 config = "models/mdl_000035.toml"
-status = "active"
 display_name = "HTZQ own and associated-company event XGBoost alpha"
 description = "Own 28 plus summed 28 event features of Top3 quarterly co-covered companies, selected without event/label filtering; GPU ternary XGBoost. Complete canonical event data pending."
-model_class = "yq_ml_alpha.models.event_xgb_model.EventXGBoostAlphaModel"
 model_family = "related_event_xgboost"
-label = "future_vwap_return_10d"
-preprocess = "raw_complete_decayed_event_counts"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "stock_events: own28 + summed Top3 related28; six-month quarterly analyst coverage"
 tags = ["HTZQ", "xgboost", "events", "analyst_coverage", "classification", "alpha_model"]
 
 [[models]]
 model_id = "mdl_000036"
-alpha_id = "mdl_000036"
-run_id = "mdl_000036"
 config = "models/mdl_000036.toml"
-status = "active"
 display_name = "HTZQ full-cross-section stock Transformer alpha"
 description = "Current formal factors as stock tokens, no position encoding; two post-norm encoders with global keys/values and bounded query blocks, DWA 10/20-day heads and equal mean prediction."
-model_class = "yq_ml_alpha.models.stock_transformer_model.StockTransformerAlphaModel"
 model_family = "stock_transformer"
-label = "future_vwap_return_10d + future_vwap_return_20d"
-preprocess = "provider_mad5_zscore_model_rank_zscore_dual_targets"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_sequence: data/factors/stock/daily, columns=__all__, length=1, complete eligible date"
 tags = ["HTZQ", "transformer", "stock_attention", "multi_task", "dwa", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000037"
-alpha_id = "mdl_000037"
-run_id = "mdl_000037"
 config = "models/mdl_000037.toml"
-status = "active"
 display_name = "XGBoost Optuna GPU price-volume factor combo"
 description = "Manual price-volume and price-volume end-to-end factors; exclude fundamental, analyst and event inputs. Quarterly 60-month rolling windows with 57/3-month train/validation, 5-day sampling and mature 5-day VWAP labels."
-model_class = "yq_ml_alpha.models.xgb_optuna_model.XGBoostOptunaAlphaModel"
 model_family = "xgboost"
-label = "future_vwap_return_5d"
-preprocess = "rank_gauss"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_frame: metadata price_volume or e2e tags, excluding fundamental/analyst/event tags"
 tags = ["optuna", "gpu", "rolling", "factor_frame", "price_volume"]
 
 [[models]]
 model_id = "mdl_000038"
-alpha_id = "mdl_000038"
-run_id = "mdl_000038"
 config = "models/mdl_000038.toml"
-status = "active"
 display_name = "XGBoost Optuna GPU fundamental factor combo"
 description = "Fundamental factors excluding price-volume, analyst, event and model-generated inputs. Quarterly 60-month rolling windows with 57/3-month train/validation, 20-day sampling and mature 20-day VWAP labels."
-model_class = "yq_ml_alpha.models.xgb_optuna_model.XGBoostOptunaAlphaModel"
 model_family = "xgboost"
-label = "future_vwap_return_20d"
-preprocess = "rank_gauss"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_20d_sample"
-features = "factor_frame: metadata fundamental tag, excluding price_volume/analyst/event/model_generated tags"
 tags = ["optuna", "gpu", "rolling", "factor_frame", "fundamental"]
 
 [[models]]
 model_id = "mdl_000039"
-alpha_id = "mdl_000039"
-run_id = "mdl_000039"
 config = "models/mdl_000039.toml"
-status = "active"
 display_name = "DFZQ TRA2 formal-factor and CNE6 routed alpha"
 description = "Independently fit formal-factor and CNE6 Transformer routes with five heads and mature error feedback, then average their scores."
-model_class = "yq_ml_alpha.models.tra_model.TRAAlphaModel"
 model_family = "tra2"
-label = "future_vwap_return_10d"
-preprocess = "feature_mad5_zscore_label_rank_zscore"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "60-day histories of valid formal factors and nine CNE6 styles in separate branches"
 tags = ["DFZQ", "tra", "transformer", "barra", "optimal_transport", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000040"
-alpha_id = "mdl_000040"
-run_id = "mdl_000040"
 config = "models/mdl_000040.toml"
-status = "active"
 display_name = "DBZQ recurrent reinforcement learning factor weights"
 description = "Learns daily long-only factor weights from historical mature RankIC and ICIR with a recurrent policy."
-model_class = "yq_ml_alpha.models.rrl_model.RRLAlphaModel"
 model_family = "recurrent_reinforcement_learning"
-label = "future_vwap_return_20d"
-preprocess = "mad5_zscore_observed"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "rrl_factor_frame: formal daily manual and end-to-end factors"
-components = ["mature RankIC and ICIR", "GRU", "softmax factor weights"]
 tags = ["DBZQ", "gru", "rrl", "factor_frame"]
 
 [[models]]
 model_id = "mdl_000041"
-alpha_id = "mdl_000041"
-run_id = "mdl_000041"
 config = "models/mdl_000041.toml"
-status = "active"
 display_name = "HAZQ DAM-GAT attribute-sensitive momentum spillover"
 description = "Bilinear fusion and a shared GRU encode price-volume and fundamental/analyst factor histories. A dynamic multi-head graph learns signed attribute spillovers across stocks."
-model_class = "yq_ml_alpha.models.dam_gat_model.DamGatAlphaModel"
 model_family = "dam_gat"
-label = "future_vwap_return_5d"
-preprocess = "daily_mad5_center_price_volume_zscore_fundamental_analyst_rank_zscore_label"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "30 completed daily snapshots of price-volume factors and fundamental/analyst factors"
 tags = ["HAZQ", "dam_gat", "gru", "factor_combination", "ic_loss"]
 
 [[models]]
 model_id = "mdl_000042"
-alpha_id = "mdl_000042"
-run_id = "mdl_000042"
 config = "models/mdl_000042.toml"
-status = "active"
 display_name = "Price-volume end-to-end Ridge"
 description = "Combines end-to-end factors whose scoring inputs are price-volume or trading data."
-model_class = "yq_ml_alpha.models.regularized_linear_model.RidgeAlphaModel"
 model_family = "ridge"
-label = "future_vwap_return_10d"
-preprocess = "zscore_fill_rank_gauss"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_frame: ridge_e2e_price_volume"
 tags = ["factor_combination", "price_volume", "ridge"]
 
 [[models]]
 model_id = "mdl_000043"
-alpha_id = "mdl_000043"
-run_id = "mdl_000043"
 config = "models/mdl_000043.toml"
-status = "active"
 display_name = "Manual price-volume XGBoost Optuna"
 description = "Combines formal manually constructed price-volume factors."
-model_class = "yq_ml_alpha.models.xgb_optuna_model.XGBoostOptunaAlphaModel"
 model_family = "xgboost"
-label = "future_vwap_return_10d"
-preprocess = "zscore_fill_rank_gauss"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_frame: xgb_manual_price_volume"
 tags = ["factor_combination", "price_volume", "optuna", "gpu"]
 
 [[models]]
 model_id = "mdl_000044"
-alpha_id = "mdl_000044"
-run_id = "mdl_000044"
 config = "models/mdl_000044.toml"
-status = "active"
 display_name = "Broad fundamental XGBoost Optuna"
 description = "Combines accounting, analyst, and mixed fundamental/price-volume factors, including end-to-end scores."
-model_class = "yq_ml_alpha.models.xgb_optuna_model.XGBoostOptunaAlphaModel"
 model_family = "xgboost"
-label = "future_vwap_return_20d"
-preprocess = "zscore_fill_rank_gauss"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_frame: xgb_broad_fundamental"
 tags = ["factor_combination", "fundamental", "optuna", "gpu"]
-
 
 [[models]]
 model_id = "mdl_000045"
-alpha_id = "mdl_000045"
-run_id = "mdl_000045"
 config = "models/mdl_000045.toml"
-status = "active"
 display_name = "Price-volume end-to-end XGBoost Optuna"
 description = "Uses the same price-volume end-to-end inputs and chronological splits as the Ridge baseline."
-model_class = "yq_ml_alpha.models.xgb_optuna_model.XGBoostOptunaAlphaModel"
 model_family = "xgboost"
-label = "future_vwap_return_10d"
-preprocess = "zscore_fill_rank_gauss"
-train_scheme = "rolling_60m_quarterly_57m_train_3m_valid_5d_sample"
-features = "factor_frame: frozen price-volume end-to-end factors"
 tags = ["factor_combination", "price_volume", "optuna", "gpu"]
 
 [[models]]
 model_id = "mdl_000046"
-alpha_id = "mdl_000046"
-run_id = "mdl_000046"
 config = "models/mdl_000046.toml"
-status = "active"
 display_name = "Manual price-volume XGBoost RankIC"
-model_class = "yq_ml_alpha.models.xgb_cross_section_ic_model.XGBoostCrossSectionICModel"
 model_family = "xgboost"
-label = "future_vwap_return_10d"
-preprocess = "zscore_fill_rank_gauss"
-train_scheme = "rolling_36m_quarterly_33m_train_3m_valid_5d_sample"
-features = "factor_frame: manual_price_volume"
 tags = ["factor_combination", "rank_ic", "optuna", "gpu"]
 
 [[models]]
 model_id = "mdl_000047"
-alpha_id = "mdl_000047"
-run_id = "mdl_000047"
 config = "models/mdl_000047.toml"
-status = "active"
 display_name = "Broad fundamental XGBoost RankIC"
-model_class = "yq_ml_alpha.models.xgb_cross_section_ic_model.XGBoostCrossSectionICModel"
 model_family = "xgboost"
-label = "future_vwap_return_20d"
-preprocess = "zscore_fill_rank_gauss"
-train_scheme = "rolling_36m_quarterly_33m_train_3m_valid_5d_sample"
-features = "factor_frame: broad_fundamental"
 tags = ["factor_combination", "rank_ic", "optuna", "gpu"]
 
 [[models]]
 model_id = "mdl_000048"
-alpha_id = "mdl_000048"
-run_id = "mdl_000048"
 config = "models/mdl_000048.toml"
-status = "active"
 display_name = "End-to-end price-volume XGBoost RankIC"
-model_class = "yq_ml_alpha.models.xgb_cross_section_ic_model.XGBoostCrossSectionICModel"
 model_family = "xgboost"
-label = "future_vwap_return_10d"
-preprocess = "zscore_fill_rank_gauss"
-train_scheme = "rolling_36m_quarterly_33m_train_3m_valid_5d_sample"
-features = "factor_frame: e2e_price_volume"
 tags = ["factor_combination", "rank_ic", "optuna", "gpu"]
 
 [[models]]
 model_id = "mdl_000049"
-alpha_id = "mdl_000049"
-run_id = "mdl_000049"
 config = "models/mdl_000049.toml"
-status = "active"
 display_name = "All-factor XGBoost Pearson IC"
-model_class = "yq_ml_alpha.models.xgb_cross_section_ic_model.XGBoostCrossSectionICModel"
 model_family = "xgboost"
-label = "future_vwap_return_10d"
-preprocess = "zscore_fill_rank_gauss_raw_label"
-train_scheme = "rolling_36m_quarterly_33m_train_3m_valid_5d_sample"
-features = "factor_frame: all_factors"
 tags = ["factor_combination", "ic", "optuna", "gpu"]
 
 [[models]]
 model_id = "mdl_100000"
-alpha_id = "mdl_100000"
-run_id = "mdl_100000"
 config = "models/mdl_100000.toml"
-status = "active"
 display_name = "Futures minute XGBoost factor combination"
 description = "GPU XGBoost with Optuna selection on the final three months, refitted on 60 months with five-trading-day sampling and semiannual updates."
-model_class = "yq_ml_alpha.models.xgb_optuna_model.XGBoostOptunaAlphaModel"
 model_family = "xgboost"
-label = "future_open_return_5m"
-preprocess = "none"
-train_scheme = "rolling_60m_semiannual_57m_train_3m_valid_5d_sample"
-features = "minute_factor_frame: yq_001 through yq_119, HDFS inputs"
 tags = ["future", "minute_1m", "rolling", "factor_combination", "optuna", "gpu"]

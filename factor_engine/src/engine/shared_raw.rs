@@ -469,79 +469,129 @@ pub(super) fn prepare(
             steps.len()
         ));
         let mut output = Vec::new();
-        let mut first_rows = BTreeMap::new();
-        for step in steps {
-            let before = output.len();
-            let started = Instant::now();
-            let pool = step
-                .input
-                .load(calendar, |requests, context| inputs.load(requests, context))?;
-            load_ms += started.elapsed().as_millis();
-            let started = Instant::now();
-            match step.job {
-                StepJob::Stateless(jobs) => {
-                    let compute = |job: &RawJob| {
-                        raw_outputs(
-                            job.factor
-                                .minute_compute_many(&job.raw_ids, &job.context, &pool)?,
-                            &job.raw_ids,
-                            date,
-                            true,
-                        )
-                    };
-                    let results = if let Some(threads) = threads {
-                        threads.install(|| jobs.par_iter().map(compute).collect::<Vec<_>>())
-                    } else {
-                        jobs.iter().map(compute).collect()
-                    };
-                    for result in results {
-                        output.extend(result?);
+        let mut scopes = Vec::new();
+        let (send, receive) = std::sync::mpsc::channel();
+        let dispatch = |scope: &rayon::Scope<'_>| -> Result<()> {
+            let mut order = 0;
+            for step in steps {
+                let started = Instant::now();
+                let pool = Arc::new(
+                    step.input
+                        .load(calendar, |requests, context| inputs.load(requests, context))?,
+                );
+                load_ms += started.elapsed().as_millis();
+                match step.job {
+                    StepJob::Stateless(jobs) => {
+                        for job in jobs {
+                            let index = order;
+                            order += 1;
+                            let pool = Arc::clone(&pool);
+                            let send = send.clone();
+                            let scope_id = step.scope;
+                            scope.spawn(move |_| {
+                                let started = Instant::now();
+                                let result = job
+                                    .factor
+                                    .minute_compute_many(&job.raw_ids, &job.context, &pool)
+                                    .and_then(|series| {
+                                        raw_outputs(series, &job.raw_ids, date, true)
+                                    });
+                                send.send((
+                                    index,
+                                    scope_id,
+                                    result,
+                                    None,
+                                    started.elapsed().as_micros(),
+                                ))
+                                .unwrap();
+                            });
+                        }
                     }
-                }
-                StepJob::Stateful {
-                    session,
-                    write,
-                    last,
-                } => {
-                    let session = &mut plan.sessions[session];
-                    let state = session.state.get_or_insert_with(|| {
-                        session.factor.initial_intraday_raw_state(&session.raw_ids)
-                    });
-                    let series = session.factor.minute_compute_stateful_many(
-                        &session.raw_ids,
-                        &step.input.context,
-                        &pool,
-                        state.as_mut(),
-                    )?;
-                    output.extend(raw_outputs(series, &session.raw_ids, date, write)?);
-                    if last {
-                        session.state = None;
+                    StepJob::Stateful {
+                        session,
+                        write,
+                        last,
+                    } => {
+                        let entry = &mut plan.sessions[session];
+                        let factor = Arc::clone(&entry.factor);
+                        let raw_ids = entry.raw_ids.clone();
+                        let mut state = entry
+                            .state
+                            .take()
+                            .unwrap_or_else(|| factor.initial_intraday_raw_state(&raw_ids));
+                        let context = step.input.context;
+                        let scope_id = step.scope;
+                        let index = order;
+                        order += 1;
+                        let send = send.clone();
+                        scope.spawn(move |_| {
+                            let started = Instant::now();
+                            let result = factor
+                                .minute_compute_stateful_many(
+                                    &raw_ids,
+                                    &context,
+                                    &pool,
+                                    state.as_mut(),
+                                )
+                                .and_then(|series| raw_outputs(series, &raw_ids, date, write));
+                            let state = (!last).then_some((session, state));
+                            send.send((
+                                index,
+                                scope_id,
+                                result,
+                                state,
+                                started.elapsed().as_micros(),
+                            ))
+                            .unwrap();
+                        });
                     }
                 }
             }
-            compute_ms += started.elapsed().as_millis();
-            for series in &output[before..] {
-                for item in &series.values {
-                    if let FactorRowKey::Daily { ts_code, .. } = &item.key {
-                        first_rows
-                            .entry(ts_code.as_str().to_owned())
-                            .or_insert(step.scope);
-                    }
-                }
+            Ok(())
+        };
+        if let Some(threads) = threads {
+            threads.in_place_scope(dispatch)?;
+        } else {
+            rayon::in_place_scope(dispatch)?;
+        }
+        drop(send);
+        let mut completed = receive.into_iter().collect::<Vec<_>>();
+        completed.sort_unstable_by_key(|(index, _, _, _, _)| *index);
+        for (_, scope, result, state, elapsed_us) in completed {
+            if let Some((session, state)) = state {
+                plan.sessions[session].state = Some(state);
             }
+            let series = result?;
+            compute_ms += elapsed_us / 1000;
+            scopes.extend(std::iter::repeat_n(scope, series.len()));
+            output.extend(series);
         }
         inputs.release_through(date);
         if !output.is_empty() {
             let started = Instant::now();
+            let mut first_rows = BTreeMap::new();
+            for (series, scope) in output.iter().zip(scopes) {
+                for item in &series.values {
+                    if let FactorRowKey::Daily { ts_code, .. } = &item.key {
+                        first_rows.entry(ts_code.as_str()).or_insert(scope);
+                    }
+                }
+            }
             first_rows
                 .retain(|_, scope| first_read.get(&date).is_some_and(|first| *scope > *first));
             if !first_rows.is_empty() {
                 let existing = storage.load_raw_by_dates(request.asset_class, &[], &[date])?;
                 for code in existing.required_utf8("ts_code")?.iter().flatten() {
-                    first_rows.remove(code);
+                    first_rows.remove(code.as_str());
                 }
                 if !first_rows.is_empty() {
-                    visibility.late.insert(date, first_rows);
+                    visibility.late.insert(
+                        date,
+                        first_rows
+                            .into_iter()
+                            .map(|(code, scope)| (code.to_owned(), scope))
+                            .collect(),
+                    );
                 }
             }
             storage.write_results(&output)?;
@@ -553,7 +603,7 @@ pub(super) fn prepare(
     }
     if request.profile {
         println!(
-            "shared_minute_profile dates={dates} hits={} peak_tables={} peak_bytes={} plan_ms={plan_ms} load_ms={load_ms} compute_ms={compute_ms} raw_write_ms={write_ms}",
+            "shared_minute_profile dates={dates} hits={} peak_tables={} peak_bytes={} plan_ms={plan_ms} load_ms={load_ms} compute_work_ms={compute_ms} raw_write_ms={write_ms}",
             inputs.hits, inputs.peak_tables, inputs.peak_bytes
         );
     }

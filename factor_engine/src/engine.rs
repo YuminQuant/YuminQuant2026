@@ -24,6 +24,7 @@ use crate::storage::{FactorMetadata, FactorStorage, IntradayDailyRawStorage};
 use rayon::prelude::*;
 
 mod shared_raw;
+mod parallel_daily;
 use shared_raw::{RawInput, SharedRawPlan};
 
 pub const DEFAULT_FACTOR_BATCH_SIZE: usize = 10;
@@ -443,7 +444,30 @@ impl Engine {
         }
 
         let mut raw_visibility = None;
+        let parallel_groups = if share_minute {
+            parallel_daily::independent_groups(&execution_groups, &factors)
+        } else {
+            BTreeSet::new()
+        };
         for (group_index, group) in execution_groups.iter().enumerate() {
+            if parallel_groups.contains(&group_index) {
+                if parallel_groups.first() == Some(&group_index) {
+                    if !raw_requirements.is_empty() && raw_visibility.is_none() {
+                        raw_visibility = Some(shared_raw::prepare(
+                            &execution_groups, &target_dates, &specs, &factors, &raw_requirements,
+                            &raw_providers, &loader, &raw_storage, &calendar, request,
+                            thread_pool.as_ref(), &progress,
+                        )?);
+                    }
+                    parallel_daily::compute(
+                        &parallel_groups, &execution_groups, &target_dates, &specs, &factors, request,
+                        &factor_calendar, &loader, &storage, &raw_storage, raw_visibility.as_ref(),
+                        thread_pool.as_ref().expect("factor thread pool"), &progress,
+                        &mut disclosure_cache, &mut compute_states, &mut profiles, &mut output_paths,
+                    )?;
+                }
+                continue;
+            }
             if share_minute && !raw_requirements.is_empty() && raw_visibility.is_none()
                 && !matches!(group.stage, ExecutionStage::DailyNoMinute)
             {

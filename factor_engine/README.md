@@ -54,11 +54,11 @@ Parquet random reads use a per-file block buffer shared by page-header and page-
 
 股票日频 `run` 共享按日期解码的分钟 raw 输入。HDFS 读取默认开启，本地读取默认关闭。用 `--shared-minute-cache true|false` 可以覆盖默认行为。
 
-分钟表在最后一个需要它的窗口消费后立即释放，不设独立容量上限。该开关只影响分钟 raw 的物化，不改变直接消费分钟行情的因子、因子公式或输出路径。使用 `--profile` 可查看分钟文件打开、解码与缓存峰值统计。
+同日各组的分钟 raw 计算共享同一线程池，输入一到即可计算。分钟表在最后一个需要它的窗口消费后释放，不设独立容量上限。正式日频计算在同一日期批次内并行推进没有共同 provider 状态的执行组，每组仍只看自己的日期窗口。直接消费分钟行情的执行组保持原有调度。使用 `--profile` 可查看分钟文件打开、解码与缓存峰值统计。
 
 Stock daily `run` shares decoded minute raw inputs by default when reading from HDFS. Local reads retain the low-memory path by default. Override with `--shared-minute-cache true|false`.
 
-Tables are released immediately after their last consuming window, without a separate capacity limit. Only minute raw materialization is affected. Use `--profile` for minute opens, decode counts and cache peaks.
+Same-day raw work starts when its input is ready and uses the existing compute pool. Tables are released after their last consuming window, without a separate capacity limit. Daily execution groups with independent provider state run together within a date batch, each with its own exact date window. Groups consuming minute data directly retain their existing schedule. Use `--profile` for minute opens, decode counts and cache peaks.
 
 ## 期货分钟复权 / Futures minute adjustment
 

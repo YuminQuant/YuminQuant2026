@@ -411,6 +411,19 @@ impl DataPool {
         self.trading_calendar = Some(calendar);
     }
 
+    pub(crate) fn set_financial_context(&mut self, context: Option<Arc<FinancialBatchContext>>) {
+        self.financial_context = context;
+    }
+
+    pub(crate) fn load_stock_universe(
+        &mut self, loader: &MarketDataLoader, context: &FactorContext,
+    ) -> Result<()> {
+        let table = loader.load_stock_basic(&stock_universe_columns())?;
+        self.stock_universe_panel = Some(DailyPanel::from_stock_basic(&table, context)?);
+        self.daily.entry(DatasetId::StockBasic).or_insert_with(|| Arc::new(table));
+        Ok(())
+    }
+
     pub(crate) fn share_intraday_daily_raw(&mut self, source: &Self, context: &FactorContext) {
         let dates = context.load_dates.iter().copied().collect();
         self.intraday_daily_raw = source.intraday_daily_raw.as_ref()
@@ -494,11 +507,7 @@ impl DataPool {
             .keys()
             .any(|(dataset, _, _)| needs_stock_universe(*dataset))
         {
-            let table = loader.load_stock_basic(&stock_universe_columns())?;
-            pool.stock_universe_panel = Some(DailyPanel::from_stock_basic(&table, context)?);
-            pool.daily
-                .entry(DatasetId::StockBasic)
-                .or_insert_with(|| Arc::new(table));
+            pool.load_stock_universe(loader, context)?;
         }
         for ((dataset, entity_id, bar_size), (columns, financial_quarters, load_dates)) in grouped
         {

@@ -95,7 +95,6 @@ columns = [
   "resnet_gru_week",
   "resnet_gru_week_adv",
   "v_fct_dbd",
-  "visibility_graph_cnn_60d",
 ]
 
 [features.params]

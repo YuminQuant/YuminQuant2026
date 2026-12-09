@@ -200,7 +200,7 @@ tags = ["e2e", "MSZQ", "rawbar", "visibility_graph", "darnn", "caan", "classific
 factor_id = "visibility_graph_cnn_60d"
 config = "factors/visibility_graph_cnn_60d.toml"
 display_name = "60-session natural visibility graph CNN"
-tags = ["e2e", "GFZQ", "rawbar", "visibility_graph", "cnn", "classification", "visibility_graph_cnn_60d"]
+tags = ["e2e", "GFZQ", "rawbar", "visibility_graph", "cnn", "classification", "visibility_graph_cnn_60d", "deprecated"]
 
 [[factors]]
 factor_id = "market_difficulty_agru"

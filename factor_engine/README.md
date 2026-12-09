@@ -50,6 +50,16 @@ Parquet 随机读使用文件生命周期内的内存块缓冲，复用页头和
 
 Parquet random reads use a per-file block buffer shared by page-header and page-body reads. Factor, label and Barra results are merged into daily files and released after each compute batch. Remote publication allows up to 50 concurrent writes and uses file locking, Snappy compression and atomic replacement while preserving untouched columns. Profile bytes, opens, range reads and cache hits count client activity.
 
+## 股票分钟行情共享 / Shared stock minute inputs
+
+股票日频 `run` 可用 `--shared-minute-cache-mib N` 启用按日期共享的分钟 raw 输入缓存，适合一次生成多组分钟因子。默认关闭，本机继续使用原来的低内存路径。
+
+缓存上限指定已解码的分钟表，不是整个进程的内存上限；还需为单文件解码、因子状态和结果留空间。窗口消费完即释放，预算不足直接报错，不缩短预热。该开关只影响分钟 raw 的物化，不改变直接消费分钟行情的因子、因子公式或输出路径。使用 `--profile` 可查看分钟文件打开、解码与缓存峰值统计。
+
+For stock daily `run`, opt into shared minute raw inputs with `--shared-minute-cache-mib N` when producing multiple minute-based factor groups. The default remains the low-memory path.
+
+The budget covers retained decoded tables, not total process memory. Leave headroom for a file being decoded, provider state and results. Tables are released after their last window, and an insufficient budget is an error rather than a shorter warmup. Only minute raw materialization is affected. Use `--profile` for minute opens, decode counts and cache peaks.
+
 ## 期货分钟复权 / Futures minute adjustment
 
 期货时序因子按排序后的交易分钟序列计算。夜盘到日盘、早盘短休、午休和跨交易日均连接到上一根可用 bar，预热数据参与该序列。公共连续标记仅在组装后序列的第一根 bar 为 0，其后为 1。原始字段缺失、零方差、样本不足等情况按各因子公式处理。价格由复权开关调整，默认日间复权开启，日内各休盘复权关闭。

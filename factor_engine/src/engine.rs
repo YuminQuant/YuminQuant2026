@@ -23,6 +23,9 @@ use crate::progress::ProgressBar;
 use crate::storage::{FactorMetadata, FactorStorage, IntradayDailyRawStorage};
 use rayon::prelude::*;
 
+mod shared_raw;
+use shared_raw::{RawInput, SharedRawPlan};
+
 pub const DEFAULT_FACTOR_BATCH_SIZE: usize = 10;
 pub const DEFAULT_RUN_DATE_BATCH_SIZE: usize = 120;
 pub const DEFAULT_DATE_BATCH_SIZE: usize = 1;
@@ -44,6 +47,7 @@ pub struct RunRequest {
     pub threads: Option<usize>,
     pub profile: bool,
     pub refresh_minute_cache: bool,
+    pub shared_minute_cache_bytes: Option<usize>,
     pub future_minute: crate::factor::future::minute_input::FutureMinuteOptions,
 }
 
@@ -167,6 +171,12 @@ impl Engine {
     }
 
     fn execute(&self, request: &RunRequest, dry_run: bool, raw_mode: RawMode) -> Result<RunReport> {
+        if request.shared_minute_cache_bytes.is_some()
+            && (raw_mode != RawMode::Inline || request.asset_class != AssetClass::Stock
+                || request.frequency != Frequency::Daily)
+        {
+            return Err(err("--shared-minute-cache-mib requires stock daily run in automatic raw mode"));
+        }
         validate_date_value(request.start_date, "start-date")?;
         validate_date_value(request.end_date, "end-date")?;
 
@@ -369,7 +379,8 @@ impl Engine {
         let catalog = DataCatalog::new(self.config.data_root.clone())
             .with_stock_sw_classification_path(self.config.stock_sw_classification_path.clone())
             .with_stock_ci_classification_path(self.config.stock_ci_classification_path.clone());
-        let loader = MarketDataLoader::new(catalog);
+        let mut loader = MarketDataLoader::new(catalog);
+        let minute_profile = request.profile.then(|| loader.profile_minute_reads());
         let future_minute = if request.asset_class == AssetClass::Future
             && request.frequency == Frequency::Minute1
         {
@@ -412,7 +423,7 @@ impl Engine {
                         load_dates:calendar.open_dates_between(load_start,end),target_dates:dates };
                     let (_, mut batch_profiles) = materialize_intraday_raw_table(&ids,&raw_requirements,&raw_providers,
                         &loader,&raw_storage,&calendar,request,&context,index+1,1,thread_pool.as_ref(),
-                        &mut materialized_intraday_raw_dates,&progress,raw_mode == RawMode::Owned)?;
+                        &mut materialized_intraday_raw_dates,&progress,raw_mode == RawMode::Owned, None)?;
                     profiles.append(&mut batch_profiles);
                     if raw_mode == RawMode::Owned {
                         raw_storage.complete_prepared_dates(request.asset_class, &ids, &context.target_dates)?;
@@ -420,6 +431,9 @@ impl Engine {
                 }
             }
             progress.finish();
+            if let Some(profile) = &minute_profile {
+                profile.lock().expect("minute read profile").print();
+            }
             return Ok(RunReport { factor_count:0,output_file_count:0,load_start_date,target_dates,
                 effective_start_date:Some(effective_start_date),effective_end_date:Some(effective_end_date),
                 execution_stages,date_batch_count,factor_batch_count,execution_batch_count,
@@ -427,7 +441,18 @@ impl Engine {
                 loaded_intraday_raw_requests,profiles,status_message:Some("Raw preparation complete".into()) });
         }
 
-        for group in &execution_groups {
+        let mut shared_raw_budget = request.shared_minute_cache_bytes.filter(|_| !raw_requirements.is_empty());
+        let mut raw_visibility = None;
+        for (group_index, group) in execution_groups.iter().enumerate() {
+            if !matches!(group.stage, ExecutionStage::DailyNoMinute) {
+                if let Some(budget) = shared_raw_budget.take() {
+                    raw_visibility = Some(shared_raw::prepare(
+                        &execution_groups, &target_dates, &specs, &factors, &raw_requirements,
+                        &raw_providers, &loader, &raw_storage, &calendar, request, budget,
+                        thread_pool.as_ref(), &progress,
+                    )?);
+                }
+            }
             let group_specs = group
                 .factor_indices
                 .iter()
@@ -557,7 +582,10 @@ impl Engine {
                     pool.set_trading_calendar(Arc::clone(&factor_calendar));
                     let raw_ids = raw_ids_for_specs(&batch_specs);
                     if !raw_ids.is_empty() {
-                        let (raw_table, mut raw_profiles) = if raw_mode == RawMode::Prepared {
+                        let (raw_table, mut raw_profiles) = if let Some(visibility) = &raw_visibility {
+                            let table = raw_storage.load_raw_by_dates(request.asset_class, &raw_ids, &context.load_dates)?;
+                            (visibility.at(table, (group_index, date_batch_index, factor_batch_index))?, Vec::new())
+                        } else if raw_mode == RawMode::Prepared {
                             let specs = raw_ids.iter().map(|id| &raw_providers[id].spec).collect::<Vec<_>>();
                             let missing = raw_storage.missing_dates_many(&specs, &context.load_dates, false)?;
                             if let Some((id, dates)) = missing.iter().find(|(_, dates)| !dates.is_empty()) {
@@ -579,6 +607,7 @@ impl Engine {
                             &mut materialized_intraday_raw_dates,
                             &progress,
                             false,
+                            None,
                         )? };
                         profiles.append(&mut raw_profiles);
                         progress.update(format!(
@@ -664,6 +693,9 @@ impl Engine {
             }
         }
         progress.finish();
+        if let Some(profile) = &minute_profile {
+            profile.lock().expect("minute read profile").print();
+        }
 
         Ok(RunReport {
             factor_count: specs.len(),
@@ -811,6 +843,7 @@ fn materialize_intraday_raw_table(
     materialized_intraday_raw_dates: &mut BTreeSet<(String, i32)>,
     progress: &ProgressBar,
     owned_targets: bool,
+    mut shared_plan: Option<&mut SharedRawPlan>,
 ) -> Result<(crate::data::Table, Vec<BatchProfile>)> {
     let raw_id_set =
         expand_raw_ids_to_selected_provider_siblings(raw_ids, requirements, providers)?;
@@ -824,11 +857,11 @@ fn materialize_intraday_raw_table(
         .iter()
         .filter(|requirement| raw_id_set.contains(&requirement.spec.raw_id))
         .collect::<Vec<_>>();
-    progress.update(format!(
+    if shared_plan.is_none() { progress.update(format!(
         "stage=intraday_raw_cache_check raws={} dates={}",
         selected_requirements.len(),
         context.load_dates.len()
-    ));
+    )); }
     let mut missing_by_raw = storage.missing_dates_many(
         &selected_requirements
             .iter()
@@ -929,49 +962,11 @@ fn materialize_intraday_raw_table(
                 panel_only: false,
             }];
 
-            let load_started = Instant::now();
-            let mut raw_pool = DataPool::load(loader, &batch_requests, &raw_context)?;
-            let auxiliary_requests =
-                auxiliary_requests_for_raw_batch(&plans, providers, &date_batch)?;
-            let auxiliary_target_dates =
-                auxiliary_target_dates(source_dataset, source_bar_size, &raw_pool, &date_batch);
-            if !auxiliary_requests.is_empty() && !auxiliary_target_dates.is_empty() {
-                let max_auxiliary_lookback = auxiliary_requests
-                    .iter()
-                    .map(|request| request.daily_lookback)
-                    .max()
-                    .unwrap_or(0);
-                let auxiliary_start_date = *auxiliary_target_dates
-                    .first()
-                    .expect("auxiliary target dates are not empty");
-                let auxiliary_end_date = *auxiliary_target_dates
-                    .last()
-                    .expect("auxiliary target dates are not empty");
-                let auxiliary_load_start_date =
-                    calendar.warmup_start(auxiliary_start_date, max_auxiliary_lookback);
-                let auxiliary_context = FactorContext {
-                    asset_class: request.asset_class,
-                    frequency: Frequency::Daily,
-                    start_date: auxiliary_start_date,
-                    end_date: auxiliary_end_date,
-                    load_start_date: auxiliary_load_start_date,
-                    load_dates: calendar
-                        .open_dates_between(auxiliary_load_start_date, auxiliary_end_date),
-                    target_dates: auxiliary_target_dates,
-                };
-                let auxiliary_pool = DataPool::load(
-                    loader,
-                    &merge_requests(
-                        auxiliary_requests
-                            .into_iter()
-                            .map(|request| request.request),
-                    ),
-                    &auxiliary_context,
-                )?;
-                raw_pool.extend(auxiliary_pool);
-            }
-            let load_ms = load_started.elapsed().as_millis();
-            let compute_started = Instant::now();
+            let input = RawInput {
+                requests: batch_requests.clone(),
+                auxiliary: auxiliary_requests_for_raw_batch(&plans, providers, &date_batch)?,
+                context: raw_context.clone(),
+            };
             let mut grouped_jobs =
                 BTreeMap::<String, (Arc<dyn Factor>, BTreeSet<String>, BTreeSet<i32>, usize)>::new(
                 );
@@ -1038,6 +1033,21 @@ fn materialize_intraday_raw_table(
                 })
                 .collect::<Vec<_>>();
 
+            if let Some(plan) = shared_plan.as_deref_mut() {
+                for job in &jobs {
+                    for raw_id in &job.raw_ids {
+                        for date in &job.context.target_dates {
+                            materialized_intraday_raw_dates.insert((raw_id.clone(), *date));
+                        }
+                    }
+                }
+                plan.push_stateless(input, jobs);
+                continue;
+            }
+            let load_started = Instant::now();
+            let raw_pool = input.load(calendar, |requests, context| DataPool::load(loader, requests, context))?;
+            let load_ms = load_started.elapsed().as_millis();
+            let compute_started = Instant::now();
             let compute_raw = || {
                 jobs.par_iter()
                     .map(|job| {
@@ -1215,6 +1225,15 @@ fn materialize_intraday_raw_table(
             let stream_dates = calendar.open_dates_between(stream_start, last_target);
             let target_set = target_dates.iter().copied().collect::<BTreeSet<_>>();
             let auxiliary_requirements = factor.intraday_raw_auxiliary_requirements(&raw_ids_vec);
+            if let Some(plan) = shared_plan.as_deref_mut() {
+                plan.push_stateful(
+                    factor, raw_ids_vec, target_set, stream_dates,
+                    batch_requests.clone(), auxiliary_requirements, request.asset_class,
+                    materialized_intraday_raw_dates,
+                )?;
+                materialized_specs.extend(specs);
+                continue;
+            }
             let auxiliary_max_lookback = auxiliary_requirements
                 .iter()
                 .map(|request| request.daily_lookback)
@@ -1366,6 +1385,10 @@ fn materialize_intraday_raw_table(
             }
             materialized_specs.extend(specs);
         }
+    }
+    if let Some(plan) = shared_plan {
+        plan.add_specs(materialized_specs);
+        return Ok((crate::data::Table::default(), profiles));
     }
     if !owned_targets && !materialized_specs.is_empty() {
         storage.write_metadata(&materialized_specs)?;

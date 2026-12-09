@@ -2,6 +2,8 @@ use crate::artifact_io::StoragePathExt;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::Mutex;
+use std::time::Instant;
 
 use crate::core::{AssetClass, DatasetId};
 use crate::data::catalog::DataCatalog;
@@ -15,6 +17,25 @@ use crate::data::FundPortfolioIndex;
 #[derive(Clone, Debug)]
 pub struct MarketDataLoader {
     catalog: DataCatalog,
+    minute_reads: Option<Arc<Mutex<MinuteReadProfile>>>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct MinuteReadProfile {
+    files: BTreeSet<PathBuf>,
+    opens: usize,
+    decoded: usize,
+    elapsed_us: u128,
+}
+
+impl MinuteReadProfile {
+    pub(crate) fn print(&self) {
+        println!(
+            "minute_source_profile opens={} decoded={} unique_files={} repeated_opens={} read_decode_ms={}",
+            self.opens, self.decoded, self.files.len(),
+            self.opens - self.files.len(), self.elapsed_us / 1000
+        );
+    }
 }
 
 pub type IndexMembership = BTreeMap<i32, BTreeSet<String>>;
@@ -281,7 +302,27 @@ struct DisclosureCacheEntry {
 
 impl MarketDataLoader {
     pub fn new(catalog: DataCatalog) -> Self {
-        Self { catalog }
+        Self { catalog, minute_reads: None }
+    }
+
+    pub(crate) fn profile_minute_reads(&mut self) -> Arc<Mutex<MinuteReadProfile>> {
+        let profile = Arc::new(Mutex::new(MinuteReadProfile::default()));
+        self.minute_reads = Some(Arc::clone(&profile));
+        profile
+    }
+
+    fn read_minute_parquet(&self, path: &std::path::Path, columns: &[String]) -> Result<Table> {
+        let Some(profile) = &self.minute_reads else {
+            return read_parquet(path, Some(columns));
+        };
+        let started = Instant::now();
+        let result = read_parquet(path, Some(columns));
+        let mut profile = profile.lock().expect("minute read profile");
+        profile.opens += 1;
+        profile.files.insert(path.to_owned());
+        profile.decoded += usize::from(result.is_ok());
+        profile.elapsed_us += started.elapsed().as_micros();
+        result
     }
 
     pub fn load_fund_portfolio_sources_cached(
@@ -900,7 +941,7 @@ impl MarketDataLoader {
         let mut tables = HashMap::new();
         for trade_date in target_dates {
             if let Some(file) = self.catalog.minute_file(dataset, *trade_date) {
-                let mut table = read_parquet(&file, Some(&columns))?;
+                let mut table = self.read_minute_parquet(&file, &columns)?;
                 if !table.columns.contains_key("trade_date") {
                     table.insert(
                         "trade_date",
@@ -994,7 +1035,7 @@ impl MarketDataLoader {
         let mut tables = HashMap::new();
         for trade_date in target_dates {
             if let Some(file) = self.catalog.stock_derived_bar_file(bar_size, *trade_date) {
-                let mut table = match read_parquet(&file, Some(&columns)) {
+                let mut table = match self.read_minute_parquet(&file, &columns) {
                     Ok(table) => table,
                     Err(error) => {
                         eprintln!(

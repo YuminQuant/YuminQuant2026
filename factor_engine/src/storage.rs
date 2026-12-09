@@ -180,6 +180,18 @@ struct RawMetadataRow {
     updated_at: String,
 }
 
+impl RawMetadataRow {
+    fn matches(&self, spec: &IntradayDailyRawSpec) -> bool {
+        self.raw_id == spec.raw_id
+            && self.asset_class == spec.asset_class.as_str()
+            && self.version == spec.version
+            && self.source_dataset == spec.source_dataset.as_str()
+            && self.source_bar_size == spec.source_bar_size.map(|value| value as i32)
+            && self.window_days == spec.window_days as i32
+            && parse_string_list_json(&self.columns_json) == spec.columns
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct FactorMetadata {
     pub factor_id: String,
@@ -811,15 +823,7 @@ impl IntradayDailyRawStorage {
         let rows = read_raw_metadata_records(&metadata_path)?;
         let mut by_asset = BTreeMap::<AssetClass, Vec<&IntradayDailyRawSpec>>::new();
         for spec in specs {
-            let matches = rows.iter().any(|row| {
-                row.raw_id == spec.raw_id
-                    && row.asset_class == spec.asset_class.as_str()
-                    && row.version == spec.version
-                    && row.source_dataset == spec.source_dataset.as_str()
-                    && row.source_bar_size == spec.source_bar_size.map(|value| value as i32)
-                    && row.window_days == spec.window_days as i32
-                    && parse_string_list_json(&row.columns_json) == spec.columns
-            });
+            let matches = rows.iter().any(|row| row.matches(spec));
             if matches {
                 by_asset.entry(spec.asset_class).or_default().push(spec);
             } else {
@@ -989,6 +993,27 @@ impl IntradayDailyRawStorage {
 
     fn metadata_path(&self) -> PathBuf {
         self.cache_root.join("raw_metadata.parquet")
+    }
+
+    pub(crate) fn validate_shared_raw_versions<'a>(
+        &self, specs: impl IntoIterator<Item = &'a IntradayDailyRawSpec>,
+    ) -> Result<()> {
+        let path = self.metadata_path();
+        if !crate::artifact_io::exists(&path)? {
+            return Ok(());
+        }
+        let rows = read_raw_metadata_records(&path)?;
+        for spec in specs {
+            if rows.iter().any(|row| row.raw_id == spec.raw_id
+                && row.asset_class == spec.asset_class.as_str() && !row.matches(spec))
+            {
+                return Err(err(format!(
+                    "shared minute cache found outdated raw {}; use --refresh-minute-cache or a fresh raw root",
+                    spec.raw_id
+                )));
+            }
+        }
+        Ok(())
     }
 }
 

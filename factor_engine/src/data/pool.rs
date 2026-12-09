@@ -1022,6 +1022,12 @@ impl DataPool {
             .map(Arc::as_ref)
     }
 
+    pub(crate) fn insert_shared_minute(
+        &mut self, dataset: DatasetId, bar_size: Option<usize>, date: i32, table: Arc<Table>,
+    ) {
+        self.minute.insert((dataset, bar_size, date), table);
+    }
+
     pub fn derived_bar(&self, bar_size: usize, trade_date: i32) -> Option<&Table> {
         self.minute
             .get(&(DatasetId::StockDerivedBar, Some(bar_size), trade_date))

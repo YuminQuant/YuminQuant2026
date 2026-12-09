@@ -12,8 +12,6 @@ from types import MappingProxyType
 class FactorRegistration:
     factor_id: str
     config: Path
-    display_name: str
-    description: str
     tags: tuple[str, ...]
 
 
@@ -51,9 +49,7 @@ def _read_registry(path, _mtime_ns):
         if not isinstance(tags, list) or any(not isinstance(tag, str) or not tag for tag in tags):
             raise ValueError(f"Invalid registration tags in {path} for {factor_id}")
         configs.add(config)
-        entries[factor_id] = FactorRegistration(
-            factor_id, path.parent / config, row["display_name"], row.get("description", ""), tuple(tags),
-        )
+        entries[factor_id] = FactorRegistration(factor_id, path.parent / config, tuple(tags))
     return MappingProxyType(entries)
 
 

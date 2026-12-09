@@ -1,601 +1,494 @@
 [[factors]]
 factor_id = "dtlc_rl_daily"
 config = "factors/dtlc_rl_daily.toml"
-display_name = "XNZQ DTLC-RL three-space PPO fusion"
 tags = ["e2e", "XNZQ", "price_volume", "fundamental", "market_state", "contrastive_learning", "ppo", "dtlc_rl_daily"]
 
 [[factors]]
 factor_id = "dafat_daily"
 config = "factors/dafat_daily.toml"
-display_name = "XNZQ dynamic adaptive fusion attention Transformer"
 tags = ["e2e", "XNZQ", "price_volume", "fundamental", "transformer", "market_state", "ic_loss", "dafat_daily"]
 
 [[factors]]
 factor_id = "dtan_alpha"
 config = "factors/dtan_alpha.toml"
-display_name = "XNZQ DTAN dual-track adversarial alpha"
 tags = ["e2e", "XNZQ", "dtan", "market_style", "barra", "fundamental", "transformer", "adversarial", "wgan_gp", "ic_loss"]
 
 [[factors]]
 factor_id = "gan_gru_daily"
 config = "factors/gan_gru_daily.toml"
-display_name = "XNZQ daily price-volume GAN-GRU alpha"
 tags = ["e2e", "XNZQ", "price_volume", "gru", "adversarial", "ic_loss", "gan_gru_daily"]
 
 [[factors]]
 factor_id = "logsigrnn_week"
 config = "factors/logsigrnn_week.toml"
-display_name = "DBZQ multivariate Logsig-RNN alpha"
 tags = ["e2e", "DBZQ", "logsignature", "lstm", "price_volume", "ic_loss", "logsigrnn_week"]
 
 [[factors]]
 factor_id = "lsg_alpha"
 config = "factors/lsg_alpha.toml"
-display_name = "XNZQ LSG market-style alpha"
 tags = ["e2e", "XNZQ", "lsg", "market_style", "barra", "fundamental", "fractional_difference", "phase_space", "transformer", "ic_loss"]
 
 [[factors]]
 factor_id = "factor_vae_daily"
 config = "factors/factor_vae_daily.toml"
-display_name = "DFZQ FactorVAE daily price-volume alpha"
 tags = ["e2e", "DFZQ", "vae", "price_volume", "gru", "probabilistic_factor_model", "dfq_factor_vae"]
 
 [[factors]]
 factor_id = "factor_vae_pro_daily"
 config = "factors/factor_vae_pro_daily.toml"
-display_name = "DFZQ FactorVAE-pro daily price-volume alpha"
 tags = ["e2e", "DFZQ", "vae", "price_volume", "gru", "probabilistic_factor_model", "dfq_factor_vae_pro"]
 
 [[factors]]
 factor_id = "hist_daily"
 config = "factors/hist_daily.toml"
-display_name = "DFZQ HIST daily price-volume and business concept alpha"
 tags = ["e2e", "DFZQ", "hist", "price_volume", "concept_graph", "gru", "dfq_hist"]
 
 [[factors]]
 factor_id = "diversify_daily"
 config = "factors/diversify_daily.toml"
-display_name = "DFZQ Diversify daily domain-adversarial alpha"
 tags = ["e2e", "DFZQ", "diversify", "price_volume", "gru", "domain_adversarial", "diversify_daily"]
 
 [[factors]]
 factor_id = "abcm1_daily"
 config = "factors/abcm1_daily.toml"
-display_name = "ABCM1 daily co-mined alpha and latent beta"
 tags = ["e2e", "DFZQ", "abcm1", "rawbar", "barra", "adaptive_graph", "mse_loss", "deprecated"]
 
 [[factors]]
 factor_id = "adwm_model3_daily"
 config = "factors/adwm_model3_daily.toml"
-display_name = "DFZQ ADWM Model3 daily state-gated alpha"
 tags = ["e2e", "DFZQ", "adwm", "fundamental", "barra", "adaptive_graph", "mse_loss", "adwm_model3"]
 
 [[factors]]
 factor_id = "analyst_coverage_gat_40d"
 config = "factors/analyst_coverage_gat_40d.toml"
-display_name = "40-day raw reversal, turnover and volatility analyst-coverage GAT"
 tags = ["e2e", "HTZQ", "gat", "analyst_coverage", "raw40", "mse_loss", "analyst_coverage_gat_40d"]
 
 [[factors]]
 factor_id = "astgnn_week"
 config = "factors/astgnn_week.toml"
-display_name = "ASTGNN weekly-image adaptive graph alpha"
 tags = ["e2e", "DFZQ", "astgnn", "adaptive_graph", "week", "orthogonal", "mse_loss", "astgnn_week"]
 
 [[factors]]
 factor_id = "astgnn_lfq_daily"
 config = "factors/astgnn_lfq_daily.toml"
-display_name = "ASTGNN point-in-time fundamental daily alpha"
 tags = ["e2e", "DFZQ", "fundamental", "astgnn", "adaptive_graph", "mse_loss", "astgnn_lfq_daily"]
 
 [[factors]]
 factor_id = "astgnn_msnew"
 config = "factors/astgnn_msnew.toml"
-display_name = "ASTGNN half-hour-image adaptive graph alpha"
 tags = ["e2e", "DFZQ", "astgnn", "adaptive_graph", "msnew", "orthogonal", "mse_loss", "astgnn_msnew"]
 
 [[factors]]
 factor_id = "cmm_week"
 config = "factors/cmm_week.toml"
-display_name = "CMM weekly-bar momentum and reversal alpha"
 tags = ["e2e", "HYZQ", "cmm", "week", "momentum", "reversal", "mse_loss", "ic_loss", "cmm_week"]
 
 [[factors]]
 factor_id = "stylenet_daily"
 config = "factors/stylenet_daily.toml"
-display_name = "StyleNet daily raw-bar alpha with implicit style rotation"
 tags = ["e2e", "HYZQ", "stylenet", "rawbar", "style_rotation", "mse_loss", "deprecated", "stylenet_daily"]
 
 [[factors]]
 factor_id = "risk_attention_daily"
 config = "factors/risk_attention_daily.toml"
-display_name = "Risk-Attention over daily OHLCV, CNE6 and CITIC industry"
 tags = ["e2e", "DFZQ", "risk_attention", "rawbar", "barra", "citic_industry", "ccc_loss"]
 
 [[factors]]
 factor_id = "rawbar_restcn"
 config = "factors/rawbar_restcn.toml"
-display_name = "Rawbar residual temporal convolution single-output alpha"
 tags = ["e2e", "DFZQ", "rawbar", "restcn", "tcn", "ic_loss", "rawbar_restcn"]
 
 [[factors]]
 factor_id = "rawbar_tcn"
 config = "factors/rawbar_tcn.toml"
-display_name = "Changjiang 64-component daily bar TCN"
 tags = ["e2e", "CJZQ", "rawbar", "tcn", "ic_loss", "rawbar_tcn"]
 
 [[factors]]
 factor_id = "rawbar_tcn_1m"
 config = "factors/rawbar_tcn_1m.toml"
-display_name = "Changjiang five-branch one-minute bar TCN"
 tags = ["e2e", "CJZQ", "rawbar", "tcn", "minute_1m", "ic_loss", "rawbar_tcn_1m"]
 
 [[factors]]
 factor_id = "rawbar_transformer"
 config = "factors/rawbar_transformer.toml"
-display_name = "Rawbar Time2Vec Transformer single-output alpha"
 tags = ["e2e", "DFZQ", "rawbar", "transformer", "time2vec", "ic_loss", "rawbar_transformer"]
 
 [[factors]]
 factor_id = "resnet_gru_week"
 config = "factors/resnet_gru_week.toml"
-display_name = "ResNet-GRU 150-day weekly-image alpha"
 tags = ["e2e", "resnet_gru", "week", "orthogonal", "mse_loss", "DFZQ", "resnet_gru_week"]
 
 [[factors]]
 factor_id = "resnet_gru_msnew"
 config = "factors/resnet_gru_msnew.toml"
-display_name = "ResNet-GRU half-hour-image alpha"
 tags = ["e2e", "resnet_gru", "msnew", "orthogonal", "mse_loss", "DFZQ", "resnet_gru_msnew"]
 
 [[factors]]
 factor_id = "resnet_gru_week_adv"
 config = "factors/resnet_gru_week_adv.toml"
-display_name = "ResNet-GRU weekly-image alpha with adversarial input training"
 tags = ["e2e", "DFZQ", "resnet_gru", "week", "adversarial", "orthogonal", "mse_loss", "resnet_gru_week_adv"]
 
 [[factors]]
 factor_id = "resnet_gru_msnew_adv"
 config = "factors/resnet_gru_msnew_adv.toml"
-display_name = "ResNet-GRU half-hour-image alpha with adversarial input training"
 tags = ["e2e", "DFZQ", "resnet_gru", "msnew", "adversarial", "orthogonal", "mse_loss", "deprecated", "resnet_gru_msnew_adv"]
 
 [[factors]]
 factor_id = "rawbar_multi_gru"
 config = "factors/rawbar_multi_gru.toml"
-display_name = "Daily multivariate GRU with 64 equal-weight base factors"
 tags = ["e2e", "rawbar", "multivariate_gru", "orthogonal", "ic_loss", "DFZQ", "rawbar_multi_gru"]
 
 [[factors]]
 factor_id = "rawbar_agru"
 config = "factors/rawbar_agru.toml"
-display_name = "Rawbar attention GRU single-output alpha"
 tags = ["e2e", "DFZQ", "rawbar", "agru", "ic_loss", "rawbar_agru"]
 
 [[factors]]
 factor_id = "kline_cnn_20d"
 config = "factors/kline_cnn_20d.toml"
-display_name = "K-line image CNN for 20-day return tercile"
 tags = ["e2e", "GFZQ", "rawbar", "kline_image", "cnn", "classification", "neutralized", "deprecated", "kline_cnn_20d"]
 
 [[factors]]
 factor_id = "multimodal_multiscale_cnn_gru"
 config = "factors/multimodal_multiscale_cnn_gru.toml"
-display_name = "Guangfa four-branch multimodal multiscale CNN-GRU"
 tags = ["e2e", "GFZQ", "price_volume", "multimodal", "cnn", "gru", "multitask", "multimodal_multiscale_cnn_gru"]
 
 [[factors]]
 factor_id = "LSTM_DA"
 config = "factors/LSTM_DA.toml"
-display_name = "Daily-bar LSTM with DoubleAdapt online learning"
 tags = ["e2e", "MSZQ", "rawbar", "lstm", "doubleadapt", "online_learning", "deprecated", "LSTM_DA"]
 
 [[factors]]
 factor_id = "struct_learning"
 config = "factors/struct_learning.toml"
-display_name = "20-session visibility graph DA-RNN with cross-asset attention"
 tags = ["e2e", "MSZQ", "rawbar", "visibility_graph", "darnn", "caan", "classification", "deprecated", "struct_learning"]
 
 [[factors]]
 factor_id = "visibility_graph_cnn_60d"
 config = "factors/visibility_graph_cnn_60d.toml"
-display_name = "60-session natural visibility graph CNN"
 tags = ["e2e", "GFZQ", "rawbar", "visibility_graph", "cnn", "classification", "visibility_graph_cnn_60d", "deprecated"]
 
 [[factors]]
 factor_id = "market_difficulty_agru"
 config = "factors/market_difficulty_agru.toml"
-display_name = "Dual attention GRU trained on market difficulty states"
 tags = ["e2e", "GFZQ", "market_difficulty", "rawbar", "agru", "ic_loss", "market_difficulty_agru"]
 
 [[factors]]
 factor_id = "rawbar_lstm"
 config = "factors/rawbar_lstm.toml"
-display_name = "Rawbar LSTM single-output alpha"
 tags = ["e2e", "DFZQ", "rawbar", "lstm", "ic_loss", "rawbar_lstm"]
 
 [[factors]]
 factor_id = "gru_patch1"
 config = "factors/gru_patch1.toml"
-display_name = "GRUPatch1 shared intraday GRU with daily attention"
 tags = ["e2e", "gru_patch", "minute", "attention", "ic_loss", "HTZQ", "gru_patch1"]
 
 [[factors]]
 factor_id = "gru_patch2"
 config = "factors/gru_patch2.toml"
-display_name = "GRUPatch2 independent feature GRUs over daily patches"
 tags = ["e2e", "gru_patch", "minute", "ic_loss", "HTZQ", "gru_patch2"]
 
 [[factors]]
 factor_id = "chip_age_alpha"
 config = "factors/chip_age_alpha.toml"
-display_name = "Chip-age CNN-GRU annual rolling alpha"
 tags = ["e2e", "chip_age", "cnn_gru", "ic_loss", "HTZQ", "chip_age_cnn_gru"]
 
 [[factors]]
 factor_id = "chip_dist_tcn"
 config = "factors/chip_dist_tcn.toml"
-display_name = "Changjiang minute-price chip distribution statistics TCN"
 tags = ["e2e", "CJZQ", "chip_distribution", "tcn", "minute_1m", "ic_loss", "chip_dist_tcn"]
 
 [[factors]]
 factor_id = "bar_gru_15m"
 config = "factors/bar_gru_15m.toml"
-display_name = "15m bar GRU end-to-end factor"
 tags = ["e2e", "bar_gru", "minute", "ic_loss", "HTZQ"]
 
 [[factors]]
 factor_id = "bar_gru_attention_15m"
 config = "factors/bar_gru_attention_15m.toml"
-display_name = "15m bar GRU with temporal attention end-to-end factor"
 tags = ["e2e", "bar_gru_attention", "minute", "attention", "ic_loss", "HTZQ"]
 
 [[factors]]
 factor_id = "multi_bar_gru_daily_15m"
 config = "factors/multi_bar_gru_daily_15m.toml"
-display_name = "Daily + 15m multi-bar GRU end-to-end factor"
 tags = ["e2e", "multi_bar_gru", "daily", "minute", "ic_loss", "HTZQ"]
 
 [[factors]]
 factor_id = "residual_multi_bar_gru"
 config = "factors/residual_multi_bar_gru.toml"
-display_name = "Residual multi-bar GRU end-to-end factor"
 tags = ["e2e", "residual_multi_bar_gru", "daily", "minute", "ic_loss", "HTZQ"]
 
 [[factors]]
 factor_id = "gsm_alpha"
 config = "factors/gsm_alpha.toml"
-display_name = "DBZQ GSM-Alpha minute and daily"
 tags = ["e2e", "DBZQ", "gsm", "logsig", "price_volume", "stock_attention", "neutralized", "gsm_alpha"]
 
 [[factors]]
 factor_id = "gsm_alpha_min"
 config = "factors/gsm_alpha_min.toml"
-display_name = "DBZQ GSM-Alpha minute only"
 tags = ["e2e", "DBZQ", "gsm", "logsig", "price_volume", "stock_attention", "neutralized", "gsm_alpha"]
 
 [[factors]]
 factor_id = "logsig_alpha_c"
 config = "factors/logsig_alpha_c.toml"
-display_name = "DBZQ Logsig-Alpha close lead-lag"
 tags = ["e2e", "logsig", "signature", "price_volume", "orthogonal_mlp", "neutralized", "DBZQ", "logsig_orthogonal_mlp"]
 
 [[factors]]
 factor_id = "logsig_alpha_oc"
 config = "factors/logsig_alpha_oc.toml"
-display_name = "DBZQ Logsig-Alpha open/close"
 tags = ["e2e", "logsig", "signature", "price_volume", "orthogonal_mlp", "neutralized", "DBZQ", "logsig_orthogonal_mlp"]
 
 [[factors]]
 factor_id = "logsig_alpha_hl"
 config = "factors/logsig_alpha_hl.toml"
-display_name = "DBZQ Logsig-Alpha high/low"
 tags = ["e2e", "logsig", "signature", "price_volume", "orthogonal_mlp", "neutralized", "DBZQ", "logsig_orthogonal_mlp"]
 
 [[factors]]
 factor_id = "logsig_alpha_v"
 config = "factors/logsig_alpha_v.toml"
-display_name = "Logsig-Alpha-v"
 tags = ["e2e", "logsig", "signature", "volume", "orthogonal_mlp", "neutralized", "DBZQ", "logsig_orthogonal_mlp"]
 
 [[factors]]
 factor_id = "report_rptf_title"
 config = "factors/report_rptf_title.toml"
-display_name = "Report title RPTF sentiment (local report_rc adaptation)"
 tags = ["e2e", "DFZQ", "analyst", "text", "rptf", "title_only", "daily_rolling", "report_term_frequency"]
 
 [[factors]]
 factor_id = "report_asas_title"
 config = "factors/report_asas_title.toml"
-display_name = "Report title ASAS sentiment with Transformer and CNN"
 tags = ["e2e", "DFZQ", "analyst", "text", "asas", "title_only", "daily_rolling", "deprecated", "report_asas_title"]
 
 [[factors]]
 factor_id = "kd_ensemble"
 config = "factors/kd_ensemble.toml"
-display_name = "KD-Ensemble distilled ASTGNN end-to-end alpha"
 tags = ["e2e", "DFZQ", "knowledge_distillation", "astgnn", "fundamental", "price_volume", "kd_ensemble"]
 
 [[factors]]
 factor_id = "rawbar_gru50_hczq"
 config = "factors/rawbar_gru50_hczq.toml"
-display_name = "Huachuang AI+HI GRU_50 return IC"
 tags = ["e2e", "HCZQ", "rawbar", "gru", "ic", "rawbar_gru50_hczq"]
 
 [[factors]]
 factor_id = "rawbar_gru3_hczq"
 config = "factors/rawbar_gru3_hczq.toml"
-display_name = "Huachuang AI+HI GRU_3 price-path classification"
 tags = ["e2e", "HCZQ", "rawbar", "gru", "classification", "deprecated", "rawbar_gru3_hczq"]
 
 [[factors]]
 factor_id = "rawbar_gru_hybrid_hczq"
 config = "factors/rawbar_gru_hybrid_hczq.toml"
-display_name = "Huachuang AI+HI two-stage GRU"
 tags = ["e2e", "HCZQ", "rawbar", "gru", "two_stage", "rawbar_gru_hybrid_hczq"]
 
 [[factors]]
 factor_id = "rawbar_patchtst"
 config = "factors/rawbar_patchtst.toml"
-display_name = "Huachuang PatchTST daily bars"
 tags = ["e2e", "HCZQ", "rawbar", "patchtst", "ic_loss", "rawbar_patchtst"]
 
 [[factors]]
 factor_id = "rawbar_tsmixer"
 config = "factors/rawbar_tsmixer.toml"
-display_name = "Huachuang TSMixer daily bars"
 tags = ["e2e", "HCZQ", "rawbar", "tsmixer", "ic_loss", "rawbar_tsmixer"]
 
 [[factors]]
 factor_id = "rawbar_moderntcn"
 config = "factors/rawbar_moderntcn.toml"
-display_name = "Huachuang ModernTCN daily bars"
 tags = ["e2e", "HCZQ", "rawbar", "moderntcn", "ic_loss", "rawbar_moderntcn"]
 
 [[factors]]
 factor_id = "crossgru_daily"
 config = "factors/crossgru_daily.toml"
-display_name = "Huachuang CrossGRU daily bars"
 tags = ["e2e", "HCZQ", "crossgru", "cross_sectional", "rawbar", "daily", "ic_loss", "crossgru_daily"]
 
 [[factors]]
 factor_id = "csagru_daily"
 config = "factors/csagru_daily.toml"
-display_name = "Huachuang CsAGRU daily bars"
 tags = ["e2e", "HCZQ", "csagru", "cross_sectional", "rawbar", "daily", "ic_loss", "csagru_daily"]
 
 [[factors]]
 factor_id = "crossgru2_daily_30d"
 config = "factors/crossgru2_daily_30d.toml"
-display_name = "Huachuang CrossGRU-2 30-day input"
 tags = ["e2e", "HCZQ", "crossgru2", "cross_sectional", "rawbar", "daily", "ic_loss", "crossgru2_daily_30d"]
 
 [[factors]]
 factor_id = "crossgru2_daily_90d"
 config = "factors/crossgru2_daily_90d.toml"
-display_name = "Huachuang CrossGRU-2 90-day input"
 tags = ["e2e", "HCZQ", "crossgru2", "cross_sectional", "rawbar", "daily", "ic_loss", "crossgru2_daily_90d"]
 
 [[factors]]
 factor_id = "crossgru2_30m"
 config = "factors/crossgru2_30m.toml"
-display_name = "Huachuang CrossGRU-2 half-hour bars"
 tags = ["e2e", "HCZQ", "crossgru2", "cross_sectional", "minute_bar", "30m", "ic_loss", "crossgru2_30m"]
 
 [[factors]]
 factor_id = "rawbar_gru_dro"
 config = "factors/rawbar_gru_dro.toml"
-display_name = "Huachuang GRU GroupDRO by liquidity"
 tags = ["e2e", "HCZQ", "rawbar", "gru", "style_dro", "rawbar_gru_dro"]
 
 [[factors]]
 factor_id = "rawbar_gru_const"
 config = "factors/rawbar_gru_const.toml"
-display_name = "Huachuang GRU style constraint 0.01"
 tags = ["e2e", "HCZQ", "rawbar", "gru", "style_const", "rawbar_gru_const"]
 
 [[factors]]
 factor_id = "rawbar_gru_const_strong"
 config = "factors/rawbar_gru_const_strong.toml"
-display_name = "Huachuang GRU style constraint 0.1"
 tags = ["e2e", "HCZQ", "rawbar", "gru", "style_const", "rawbar_gru_const_strong"]
 
 [[factors]]
 factor_id = "decomp_gru_daily"
 config = "factors/decomp_gru_daily.toml"
-display_name = "Huachuang DecompGRU daily IC"
 tags = ["e2e", "HCZQ", "decomp_gru", "price_volume", "size_grouped", "daily_bar", "ic_loss", "decomp_gru_daily"]
 
 [[factors]]
 factor_id = "decomp_gru_daily_mse"
 config = "factors/decomp_gru_daily_mse.toml"
-display_name = "Huachuang DecompGRU daily weighted MSE"
 tags = ["e2e", "HCZQ", "decomp_gru", "price_volume", "size_grouped", "daily_bar", "weighted_mse", "deprecated", "decomp_gru_daily_mse"]
 
 [[factors]]
 factor_id = "decomp_grn_daily"
 config = "factors/decomp_grn_daily.toml"
-display_name = "Huachuang DecompGRN v1 daily IC"
 tags = ["e2e", "HCZQ", "decomp_grn", "price_volume", "size_grouped", "daily_bar", "ic_loss", "decomp_grn_daily"]
 
 [[factors]]
 factor_id = "decomp_grn_daily_mse"
 config = "factors/decomp_grn_daily_mse.toml"
-display_name = "Huachuang DecompGRN v1 daily weighted MSE"
 tags = ["e2e", "HCZQ", "decomp_grn", "price_volume", "size_grouped", "daily_bar", "weighted_mse", "deprecated", "decomp_grn_daily_mse"]
 
 [[factors]]
 factor_id = "decomp_grn_30m"
 config = "factors/decomp_grn_30m.toml"
-display_name = "Huachuang DecompGRN v1 half-hour IC"
 tags = ["e2e", "HCZQ", "decomp_grn", "price_volume", "size_grouped", "bar_30m", "ic_loss", "decomp_grn_30m"]
 
 [[factors]]
 factor_id = "moneyflow_lfq_gat"
 config = "factors/moneyflow_lfq_gat.toml"
-display_name = "Caitong Money Flow and Fundamental GAT"
 tags = ["e2e", "CTZQ", "moneyflow", "fundamental", "astgnn", "gat", "moneyflow_lfq_gat"]
 
 [[factors]]
 factor_id = "gru_wls_loss_control"
 config = "factors/gru_wls_loss_control.toml"
-display_name = "Western Securities GRU WLS Loss Control"
 tags = ["e2e", "XBZQ", "gru", "moneyflow", "bar_15m", "barra", "risk_loss", "gru_wls_loss_control"]
 
 [[factors]]
 factor_id = "lstm_graph"
 config = "factors/lstm_graph.toml"
-display_name = "Kaiyuan LSTM Candlestick and Technical States"
 tags = ["e2e", "KYZQ", "GSZQ", "XNZQ", "lstm", "candlestick", "technical_states", "ic_loss", "lstm_graph"]
 
 [[factors]]
 factor_id = "v_fct_dbd"
 config = "factors/v_fct_dbd.toml"
-display_name = "Kaiyuan Ideal Amplitude DBD-GRU"
 tags = ["e2e", "KYZQ", "dbd_gru", "amplitude", "ic_loss"]
 
 [[factors]]
 factor_id = "act_dbd"
 config = "factors/act_dbd.toml"
-display_name = "Kaiyuan Small-Order Imbalance DBD-GRU"
 tags = ["e2e", "KYZQ", "dbd_gru", "moneyflow", "ic_loss"]
 
 [[factors]]
 factor_id = "fund_ratio_snapshot"
 config = "factors/fund_ratio_snapshot.toml"
-display_name = "Quarterly financial ratios (snapshot)"
-description = "Learns from quarterly financial ratios (snapshot) using 59 point-in-time financial statement fields and 20-day VWAP supervision."
 tags = ["e2e", "DWZQ", "fundamental", "quarterly_financial", "mlp", "fund_ratio_snapshot"]
 
 [[factors]]
 factor_id = "fund_ratio_sequence"
 config = "factors/fund_ratio_sequence.toml"
-display_name = "Quarterly financial ratio sequence"
-description = "Learns from quarterly financial ratio sequence using 59 point-in-time financial statement fields and 20-day VWAP supervision."
 tags = ["e2e", "DWZQ", "fundamental", "quarterly_financial", "gru", "fund_ratio_sequence"]
 
 [[factors]]
 factor_id = "multigranularity_biagru"
 config = "factors/multigranularity_biagru.toml"
-display_name = "Haitong Daily and 30-Minute Bidirectional Attention GRU"
-description = "Equal-weights independently fitted daily and 30-minute bidirectional attention GRUs."
 tags = ["e2e", "HTSEC", "biagru", "rawbar", "30m", "mse_loss", "multigranularity_biagru"]
 
 [[factors]]
 factor_id = "fund_market_cap_sequence"
 config = "factors/fund_market_cap_sequence.toml"
-display_name = "Quarterly financial amounts scaled by market cap"
-description = "Learns from quarterly financial amounts scaled by market cap using 59 point-in-time financial statement fields and 20-day VWAP supervision."
 tags = ["e2e", "DWZQ", "fundamental", "quarterly_financial", "gru", "fund_market_cap_sequence"]
 
 [[factors]]
 factor_id = "fund_latest_value_sequence"
 config = "factors/fund_latest_value_sequence.toml"
-display_name = "Quarterly financial amounts relative to the latest value"
-description = "Learns from quarterly financial amounts relative to the latest value using 59 point-in-time financial statement fields and 20-day VWAP supervision."
 tags = ["e2e", "DWZQ", "fundamental", "quarterly_financial", "gru", "fund_latest_value_sequence"]
 
 [[factors]]
 factor_id = "fund_time_zscore_sequence"
 config = "factors/fund_time_zscore_sequence.toml"
-display_name = "Quarterly financial time-series standardization"
-description = "Learns from quarterly financial time-series standardization using 59 point-in-time financial statement fields and 20-day VWAP supervision."
 tags = ["e2e", "DWZQ", "fundamental", "quarterly_financial", "gru", "fund_time_zscore_sequence"]
 
 [[factors]]
 factor_id = "fund_qoq_sequence"
 config = "factors/fund_qoq_sequence.toml"
-display_name = "Quarter-over-quarter financial growth"
-description = "Learns from quarter-over-quarter financial growth using 59 point-in-time financial statement fields and 20-day VWAP supervision."
 tags = ["e2e", "DWZQ", "fundamental", "quarterly_financial", "gru", "fund_qoq_sequence"]
 
 [[factors]]
 factor_id = "fund_yoy_sequence"
 config = "factors/fund_yoy_sequence.toml"
-display_name = "Year-over-year quarterly financial growth"
-description = "Learns from year-over-year quarterly financial growth using 59 point-in-time financial statement fields and 20-day VWAP supervision."
 tags = ["e2e", "DWZQ", "fundamental", "quarterly_financial", "gru", "fund_yoy_sequence"]
 
 [[factors]]
 factor_id = "adaptive_gsm_alpha"
 config = "factors/adaptive_gsm_alpha.toml"
-display_name = "DBZQ market-state adaptive GSM alpha"
 tags = ["e2e", "DBZQ", "gsm", "logsig", "price_volume", "stock_attention", "market_regime", "risk_attention", "neutralized", "adaptive_gsm_alpha"]
 
 [[factors]]
 factor_id = "amount_bar_multiwindow"
 config = "factors/amount_bar_multiwindow.toml"
-display_name = "DBZQ amount-bar multi-window Logsig alpha"
 tags = ["e2e", "DBZQ", "price_volume", "logsig", "multiwindow", "amount_bar", "amount_bar_multiwindow"]
 
 [[factors]]
 factor_id = "glzq_ipca"
 config = "factors/glzq_ipca.toml"
-display_name = "GLZQ IPCA conditional momentum alpha"
 tags = ["e2e", "GLZQ", "price_volume", "fundamental", "ipca", "risk_momentum", "glzq_ipca"]
 
 [[factors]]
 factor_id = "gsm_factor_vae"
 config = "factors/gsm_factor_vae.toml"
-display_name = "DBZQ GSM FactorVAE alpha"
 tags = ["e2e", "DBZQ", "gsm", "logsig", "vae", "price_volume", "risk_attention", "neutralized", "gsm_factor_vae"]
 
 [[factors]]
 factor_id = "mamba_risk_flow"
 config = "factors/mamba_risk_flow.toml"
-display_name = "DBZQ Mamba risk and money-flow alpha"
 tags = ["e2e", "DBZQ", "mamba", "logsig", "price_volume", "moneyflow", "graph_risk", "neutralized", "mamba_risk_flow"]
 
 [[factors]]
 factor_id = "patchstock_flow_daily"
 config = "factors/patchstock_flow_daily.toml"
-display_name = "DBZQ PatchStock daily money-flow alpha"
 tags = ["e2e", "DBZQ", "patchstock", "price_volume", "moneyflow", "stock_attention", "neutralized", "patchstock_flow_daily"]
 
 [[factors]]
 factor_id = "ranking_agru_daily"
 config = "factors/ranking_agru_daily.toml"
-display_name = "GJZQ daily learning-to-rank AGRU"
 tags = ["e2e", "GJZQ", "rawbar", "agru", "learning_to_rank", "ranking_agru_daily"]
 
 [[factors]]
 factor_id = "rawbar_elstm"
 config = "factors/rawbar_elstm.toml"
-display_name = "DBZQ daily raw-bar eLSTM alpha"
 tags = ["e2e", "DBZQ", "rawbar", "elstm", "exponential_gate", "ic_loss", "rawbar_elstm"]
 
 [[factors]]
 factor_id = "price_fingerprint_gru"
 config = "factors/price_fingerprint_gru.toml"
-display_name = "Guosheng price-fingerprint GRU"
 tags = ["e2e", "GSZQ", "price_volume", "minute", "fingerprint", "deprecated", "price_fingerprint_gru"]
 
 [[factors]]
 factor_id = "price_fingerprint_purealpha"
 config = "factors/price_fingerprint_purealpha.toml"
-display_name = "Guosheng price-fingerprint PureAlpha"
 tags = ["e2e", "GSZQ", "price_volume", "minute", "fingerprint", "deprecated", "price_fingerprint_purealpha"]
 
 [[factors]]
 factor_id = "siglip_chip_daily"
 config = "factors/siglip_chip_daily.toml"
-display_name = "Shenwan SigLIP chip-image Ridge"
 tags = ["e2e", "SWHYZQ", "siglip", "kline_image", "chip", "ridge", "deprecated", "siglip_chip_daily"]
 
 [[factors]]
 factor_id = "siglip_fusion_gru_daily"
 config = "factors/siglip_fusion_gru_daily.toml"
-display_name = "Shenwan SigLIP feature fusion GRU"
 tags = ["e2e", "SWHYZQ", "siglip", "kline_image", "feature_fusion", "gru", "deprecated", "siglip_fusion_gru_daily"]
 
 [[factors]]
 factor_id = "siglip_fusion_lgbm_daily"
 config = "factors/siglip_fusion_lgbm_daily.toml"
-display_name = "Shenwan SigLIP feature fusion LightGBM"
 tags = ["e2e", "SWHYZQ", "siglip", "kline_image", "feature_fusion", "lightgbm", "deprecated", "siglip_fusion_lgbm_daily"]
 
 [[factors]]
 factor_id = "siglip_kline_daily"
 config = "factors/siglip_kline_daily.toml"
-display_name = "Shenwan SigLIP candlestick Ridge"
 tags = ["e2e", "SWHYZQ", "siglip", "kline_image", "ridge", "deprecated", "siglip_kline_daily"]

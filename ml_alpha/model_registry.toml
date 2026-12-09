@@ -3,395 +3,249 @@ version = 1
 [[models]]
 model_id = "mdl_000001"
 config = "models/mdl_000001.toml"
-display_name = "OLS factor-frame combo"
-description = "Linear regression model using all formal daily factors with rank_gauss preprocessing."
-model_family = "linear"
 tags = ["linear", "ols", "factor_frame", "rank_gauss"]
 
 [[models]]
 model_id = "mdl_000002"
 config = "models/mdl_000002.toml"
-display_name = "Lasso factor-frame combo"
-description = "Lasso regression model using all formal daily factors with rank_gauss preprocessing and internal alpha search."
-model_family = "linear_regularized"
 tags = ["linear", "lasso", "factor_frame", "rank_gauss", "tuned"]
 
 [[models]]
 model_id = "mdl_000003"
 config = "models/mdl_000003.toml"
-display_name = "Ridge factor-frame combo"
-description = "Ridge regression model using all formal daily factors with rank_gauss preprocessing and internal alpha search."
-model_family = "linear_regularized"
 tags = ["linear", "ridge", "factor_frame", "rank_gauss", "tuned"]
 
 [[models]]
 model_id = "mdl_000004"
 config = "models/mdl_000004.toml"
-display_name = "ElasticNet factor-frame combo"
-description = "ElasticNet regression model using all formal daily factors with rank_gauss preprocessing and internal alpha/l1_ratio search."
-model_family = "linear_regularized"
 tags = ["linear", "elasticnet", "factor_frame", "rank_gauss", "tuned"]
 
 [[models]]
 model_id = "mdl_000005"
 config = "models/mdl_000005.toml"
-display_name = "PCA OLS factor-frame combo"
-description = "OLS regression on PCA components fitted from rank_gauss transformed formal daily factors, retaining 95% cumulative explained variance."
-model_family = "linear_pca"
 tags = ["linear", "pca", "ols", "factor_frame", "rank_gauss"]
 
 [[models]]
 model_id = "mdl_000006"
 config = "models/mdl_000006.toml"
-display_name = "HTZQ Logistic tail classifier"
-description = "Per-date top/bottom 30% return classes; middle excluded only from training labels. Formal factor inputs; quarterly refit with 57/3-month train/validation with 5-day sampling."
-model_family = "logistic"
 tags = ["HTZQ", "logistic", "classification", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000007"
 config = "models/mdl_000007.toml"
-display_name = "HTZQ SGD linear SVM tail classifier"
-description = "Per-date top/bottom 30% return classes; middle excluded only from training labels. Formal factor inputs; quarterly refit with 57/3-month train/validation with 5-day sampling."
-model_family = "sgd_hinge"
 tags = ["HTZQ", "sgd_hinge", "classification", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000008"
 config = "models/mdl_000008.toml"
-display_name = "HTZQ SGD modified Huber tail classifier"
-description = "Per-date top/bottom 30% return classes; middle excluded only from training labels. Formal factor inputs; quarterly refit with 57/3-month train/validation with 5-day sampling."
-model_family = "sgd_modified_huber"
 tags = ["HTZQ", "sgd_modified_huber", "classification", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000009"
 config = "models/mdl_000009.toml"
-display_name = "HTZQ RBF support vector return regression"
-description = "Raw 10-day VWAP return regression. Formal factor inputs; quarterly refit with 57/3-month train/validation with 5-day sampling."
-model_family = "svr"
 tags = ["HTZQ", "svr", "regression", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000010"
 config = "models/mdl_000010.toml"
-display_name = "HTZQ Gaussian Naive Bayes tail classifier"
-description = "Per-date top/bottom 30% return classes; middle excluded only from training labels. Formal factor inputs; quarterly refit with 57/3-month train/validation with 5-day sampling."
-model_family = "gaussian_nb"
 tags = ["HTZQ", "gaussian_nb", "classification", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000011"
 config = "models/mdl_000011.toml"
-display_name = "HTZQ Linear discriminant tail classifier"
-description = "Per-date top/bottom 30% return classes; middle excluded only from training labels. Formal factor inputs; quarterly refit with 57/3-month train/validation with 5-day sampling."
-model_family = "lda"
 tags = ["HTZQ", "lda", "classification", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000012"
 config = "models/mdl_000012.toml"
-display_name = "HTZQ Quadratic discriminant tail classifier"
-description = "Per-date top/bottom 30% return classes; middle excluded only from training labels. Formal factor inputs; quarterly refit with 57/3-month train/validation with 5-day sampling."
-model_family = "qda"
 tags = ["HTZQ", "qda", "classification", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000013"
 config = "models/mdl_000013.toml"
-display_name = "HTZQ Random forest return regression"
-description = "Raw 10-day VWAP return regression. Formal factor inputs; quarterly refit with 57/3-month train/validation with 5-day sampling."
-model_family = "random_forest"
 tags = ["HTZQ", "random_forest", "regression", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000014"
 config = "models/mdl_000014.toml"
-display_name = "HTZQ AdaBoost tree return regression"
-description = "Raw 10-day VWAP return regression. Formal factor inputs; quarterly refit with 57/3-month train/validation with 5-day sampling."
-model_family = "adaboost"
 tags = ["HTZQ", "adaboost", "regression", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000015"
 config = "models/mdl_000015.toml"
-display_name = "HTZQ Gradient boosting tree return regression"
-description = "Raw 10-day VWAP return regression. Formal factor inputs; quarterly refit with 57/3-month train/validation with 5-day sampling."
-model_family = "gbdt"
 tags = ["HTZQ", "gbdt", "regression", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000016"
 config = "models/mdl_000016.toml"
-display_name = "HTZQ Tanh 40-10 MLP return regression"
-description = "Raw 10-day VWAP return regression. Formal factor inputs; quarterly refit with 57/3-month train/validation with 5-day sampling."
-model_family = "mlp"
 tags = ["HTZQ", "mlp", "regression", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000017"
 config = "models/mdl_000017.toml"
-display_name = "HTZQ Two-layer RNN factor-sequence return regression"
-description = "Raw 10-day VWAP return regression. Formal factor inputs; quarterly refit with 57/3-month train/validation with 5-day sampling."
-model_family = "rnn"
 tags = ["HTZQ", "rnn", "regression", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000018"
 config = "models/mdl_000018.toml"
-display_name = "HTZQ Two-layer GRU factor-sequence return regression"
-description = "Raw 10-day VWAP return regression. Formal factor inputs; quarterly refit with 57/3-month train/validation with 5-day sampling."
-model_family = "gru"
 tags = ["HTZQ", "gru", "regression", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000019"
 config = "models/mdl_000019.toml"
-display_name = "LSTM 5D daily factor-frame combo"
-description = "LSTM model using 5-day daily formal factor sequences to predict 10-day future VWAP return."
-model_family = "sequence_lstm"
 tags = ["lstm", "factor_frame", "rank_gauss", "daily_sequence", "10d_label"]
 
 [[models]]
 model_id = "mdl_000020"
 config = "models/mdl_000020.toml"
-display_name = "lightgbm Optuna GPU rolling factor combo"
-description = "Annual 60-month rolling windows with 57/3-month train/validation and 5-day sampling; tune then refit, predict from 2021."
-model_family = "lightgbm"
 tags = ["optuna", "gpu", "rolling", "factor_frame"]
 
 [[models]]
 model_id = "mdl_000021"
 config = "models/mdl_000021.toml"
-display_name = "XGBoost Optuna GPU quarterly rolling factor combo"
-description = "Quarterly 60-month rolling windows with 57/3-month train/validation and 5-day sampling; GPU Optuna with mature 10-day VWAP labels."
-model_family = "xgboost"
 tags = ["optuna", "gpu", "rolling", "factor_frame"]
 
 [[models]]
 model_id = "mdl_000022"
 config = "models/mdl_000022.toml"
-display_name = "XGBoost GPU fixed 600-tree rolling factor combo"
-description = "Annual 60-month rolling windows, 57/3-month train/validation, 5-day sampling and 10-day VWAP labels; fixed 600 trees at learning rate 0.001."
-model_family = "xgboost"
 tags = ["fixed_params", "gpu", "rolling", "factor_frame"]
 
 [[models]]
 model_id = "mdl_000023"
 config = "models/mdl_000023.toml"
-display_name = "Single-gate adaptive-depth factor combo"
-description = "All eligible formal factors; single hard Gumbel gate controlling the middle hidden layer; return-rank exponential weighted MSE plus gate-rate penalty; quarterly refit with 57/3-month train/validation with 5-day sampling."
-model_family = "adaptive_gate_mlp"
 tags = ["adaptive_gate", "mlp", "factor_frame", "rolling", "rank_weighted_mse"]
 
 [[models]]
 model_id = "mdl_000024"
 config = "models/mdl_000024.toml"
-display_name = "DFZQ heterogeneous GNN + temporal GRU + two XGBoost rankers"
-description = "Three announcement-date stock relations; current formal factors and 40 daily factor snapshots; two frozen encoders, 20 Optuna trials per ranker, standardized scores summed."
-model_family = "graph_temporal_ranker"
 tags = ["DFZQ", "gnn", "gru", "factor_combination", "optuna", "xgboost"]
 
 [[models]]
 model_id = "mdl_000025"
 config = "models/mdl_000025.toml"
-display_name = "HTZQ factor-time convolutional return regression"
-description = "5 daily formal-factor snapshots; one 10-channel 5x5 valid convolution, no pooling, 100/70/40 dense layers and scalar MSE head; report dropout probability 0.8."
-model_family = "factor_time_cnn"
 tags = ["HTZQ", "cnn", "regression", "factor_combination", "daily_sequence"]
 
 [[models]]
 model_id = "mdl_000026"
 config = "models/mdl_000026.toml"
-display_name = "HTZQ investor recognition and disagreement ensemble"
-description = "50 fixed-parameter LightGBM GPU regressors, each using a seeded half-factor subset; equal-weight daily zscores of mean prediction and negative population standard deviation."
-model_family = "investor_disagreement"
 tags = ["HTZQ", "lightgbm", "gpu", "ensemble", "disagreement", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000027"
 config = "models/mdl_000027.toml"
-display_name = "HTZQ sample-weighted ordinal neural network"
-description = "One 64-unit NN with per-date 10-class logistic ordinal loss and return-rank half-life sample weights; scalar score, single seed42, no ensemble."
-model_family = "ordinal_nn"
 tags = ["HTZQ", "nn", "ordinal_regression", "sample_weighted", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000028"
 config = "models/mdl_000028.toml"
-display_name = "DFQ-TimesNet local factor sequence alpha"
-description = "60 daily formal-factor snapshots; token convolution, fixed 5/60 periods, shared two-stage Inception with equal means and residual; scalar last-step output, seed42."
-model_family = "timesnet"
 tags = ["DFZQ", "timesnet", "inception", "fixed_periods", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000029"
 config = "models/mdl_000029.toml"
-display_name = "DFQ-FactorGCL hypergraph and temporal residual contrastive alpha"
-description = "30-day local factor histories, binary main-business I concepts, 48 learned prototypes; training-only 10-day future GRU, shared historical incidence, temporal/cross-sectional contrastive losses and scalar historical prediction."
-model_family = "factor_gcl"
 tags = ["DFZQ", "factor_gcl", "hypergraph", "gru", "contrastive_learning", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000030"
 config = "models/mdl_000030.toml"
-display_name = "DFQ variational Neural ODE local factor alpha"
-description = "30-day factor histories; GRU Gaussian initial state, time-conditioned latent ODE with fixed RK4, Gaussian history reconstruction and terminal reconstructed-observation MLP; deterministic posterior-mean inference."
-model_family = "neural_ode"
 tags = ["DFZQ", "neural_ode", "vae", "gru", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000031"
 config = "models/mdl_000031.toml"
-display_name = "HTZQ hard-sharing multi-task MLP with uncertainty weighting"
-description = "Single-date formal factors; two shared 256-unit layers, independent 10/20-day rank-return heads, learned uncertainty loss weights; equal mean prediction, seed42."
-model_family = "multi_task_uw"
 tags = ["HTZQ", "mlp", "multi_task", "uncertainty_weight", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000032"
 config = "models/mdl_000032.toml"
-display_name = "HTZQ hard-sharing multi-task MLP with dynamic weight averaging"
-description = "Single-date formal factors; two shared 256-unit layers, independent 10/20-day rank-return heads, DWA from preceding two epoch task losses; equal mean prediction, seed42."
-model_family = "multi_task_dwa"
 tags = ["HTZQ", "mlp", "multi_task", "dynamic_weight_average", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000033"
 config = "models/mdl_000033.toml"
-display_name = "HTZQ analyst co-coverage residual graph attention alpha"
-description = "Current formal factors for analyst-covered stocks; quarterly six-month coverage, binary adjacency with self-loops, single-head 5D GAT and independent linear skip; scalar return score, seed42."
-model_family = "analyst_coverage_gat"
 tags = ["HTZQ", "gat", "analyst_coverage", "residual", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000034"
 config = "models/mdl_000034.toml"
-display_name = "HTZQ own-company event XGBoost alpha"
-description = "28 event categories over three calendar months, 20-session half-life; GPU ternary XGBoost, daily return terciles, P(top)-P(bottom). Requires complete canonical event data, not yet supplied."
-model_family = "event_xgboost"
 tags = ["HTZQ", "xgboost", "events", "classification", "alpha_model"]
 
 [[models]]
 model_id = "mdl_000035"
 config = "models/mdl_000035.toml"
-display_name = "HTZQ own and associated-company event XGBoost alpha"
-description = "Own 28 plus summed 28 event features of Top3 quarterly co-covered companies, selected without event/label filtering; GPU ternary XGBoost. Complete canonical event data pending."
-model_family = "related_event_xgboost"
 tags = ["HTZQ", "xgboost", "events", "analyst_coverage", "classification", "alpha_model"]
 
 [[models]]
 model_id = "mdl_000036"
 config = "models/mdl_000036.toml"
-display_name = "HTZQ full-cross-section stock Transformer alpha"
-description = "Current formal factors as stock tokens, no position encoding; two post-norm encoders with global keys/values and bounded query blocks, DWA 10/20-day heads and equal mean prediction."
-model_family = "stock_transformer"
 tags = ["HTZQ", "transformer", "stock_attention", "multi_task", "dwa", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000037"
 config = "models/mdl_000037.toml"
-display_name = "XGBoost Optuna GPU price-volume factor combo"
-description = "Manual price-volume and price-volume end-to-end factors; exclude fundamental, analyst and event inputs. Quarterly 60-month rolling windows with 57/3-month train/validation, 5-day sampling and mature 5-day VWAP labels."
-model_family = "xgboost"
 tags = ["optuna", "gpu", "rolling", "factor_frame", "price_volume"]
 
 [[models]]
 model_id = "mdl_000038"
 config = "models/mdl_000038.toml"
-display_name = "XGBoost Optuna GPU fundamental factor combo"
-description = "Fundamental factors excluding price-volume, analyst, event and model-generated inputs. Quarterly 60-month rolling windows with 57/3-month train/validation, 20-day sampling and mature 20-day VWAP labels."
-model_family = "xgboost"
 tags = ["optuna", "gpu", "rolling", "factor_frame", "fundamental"]
 
 [[models]]
 model_id = "mdl_000039"
 config = "models/mdl_000039.toml"
-display_name = "DFZQ TRA2 formal-factor and CNE6 routed alpha"
-description = "Independently fit formal-factor and CNE6 Transformer routes with five heads and mature error feedback, then average their scores."
-model_family = "tra2"
 tags = ["DFZQ", "tra", "transformer", "barra", "optimal_transport", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000040"
 config = "models/mdl_000040.toml"
-display_name = "DBZQ recurrent reinforcement learning factor weights"
-description = "Learns daily long-only factor weights from historical mature RankIC and ICIR with a recurrent policy."
-model_family = "recurrent_reinforcement_learning"
 tags = ["DBZQ", "gru", "rrl", "factor_frame"]
 
 [[models]]
 model_id = "mdl_000041"
 config = "models/mdl_000041.toml"
-display_name = "HAZQ DAM-GAT attribute-sensitive momentum spillover"
-description = "Bilinear fusion and a shared GRU encode price-volume and fundamental/analyst factor histories. A dynamic multi-head graph learns signed attribute spillovers across stocks."
-model_family = "dam_gat"
 tags = ["HAZQ", "dam_gat", "gru", "factor_combination", "ic_loss"]
 
 [[models]]
 model_id = "mdl_000042"
 config = "models/mdl_000042.toml"
-display_name = "Price-volume end-to-end Ridge"
-description = "Combines end-to-end factors whose scoring inputs are price-volume or trading data."
-model_family = "ridge"
 tags = ["factor_combination", "price_volume", "ridge"]
 
 [[models]]
 model_id = "mdl_000043"
 config = "models/mdl_000043.toml"
-display_name = "Manual price-volume XGBoost Optuna"
-description = "Combines formal manually constructed price-volume factors."
-model_family = "xgboost"
 tags = ["factor_combination", "price_volume", "optuna", "gpu"]
 
 [[models]]
 model_id = "mdl_000044"
 config = "models/mdl_000044.toml"
-display_name = "Broad fundamental XGBoost Optuna"
-description = "Combines accounting, analyst, and mixed fundamental/price-volume factors, including end-to-end scores."
-model_family = "xgboost"
 tags = ["factor_combination", "fundamental", "optuna", "gpu"]
 
 [[models]]
 model_id = "mdl_000045"
 config = "models/mdl_000045.toml"
-display_name = "Price-volume end-to-end XGBoost Optuna"
-description = "Uses the same price-volume end-to-end inputs and chronological splits as the Ridge baseline."
-model_family = "xgboost"
 tags = ["factor_combination", "price_volume", "optuna", "gpu"]
 
 [[models]]
 model_id = "mdl_000046"
 config = "models/mdl_000046.toml"
-display_name = "Manual price-volume XGBoost RankIC"
-model_family = "xgboost"
 tags = ["factor_combination", "rank_ic", "optuna", "gpu"]
 
 [[models]]
 model_id = "mdl_000047"
 config = "models/mdl_000047.toml"
-display_name = "Broad fundamental XGBoost RankIC"
-model_family = "xgboost"
 tags = ["factor_combination", "rank_ic", "optuna", "gpu"]
 
 [[models]]
 model_id = "mdl_000048"
 config = "models/mdl_000048.toml"
-display_name = "End-to-end price-volume XGBoost RankIC"
-model_family = "xgboost"
 tags = ["factor_combination", "rank_ic", "optuna", "gpu"]
 
 [[models]]
 model_id = "mdl_000049"
 config = "models/mdl_000049.toml"
-display_name = "All-factor XGBoost Pearson IC"
-model_family = "xgboost"
 tags = ["factor_combination", "ic", "optuna", "gpu"]
 
 [[models]]
 model_id = "mdl_100000"
 config = "models/mdl_100000.toml"
-display_name = "Futures minute XGBoost factor combination"
-description = "GPU XGBoost with Optuna selection on the final three months, refitted on 60 months with five-trading-day sampling and semiannual updates."
-model_family = "xgboost"
 tags = ["future", "minute_1m", "rolling", "factor_combination", "optuna", "gpu"]

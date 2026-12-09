@@ -55,6 +55,34 @@ struct OutputColumns {
 }
 
 impl OutputBatch {
+    pub(crate) fn push_factors(&mut self, series: Vec<FactorSeries>) {
+        for series in series {
+            let column = series.spec.output_column();
+            let mut rows = BTreeMap::<i32, Vec<_>>::new();
+            for item in series.values {
+                let FactorRowKey::Daily { trade_date, ts_code } = item.key else {
+                    unreachable!("stock daily batch returned a minute key");
+                };
+                rows.entry(trade_date).or_default().push((ts_code, item.value));
+            }
+            for (date, rows) in rows {
+                let frame = self.frames.entry((series.spec.asset_class, series.spec.frequency, date)).or_default();
+                let (data, changed) = frame.columns.entry(column.clone()).or_default();
+                for (ts_code, value) in rows {
+                    let next = frame.keys.len();
+                    let index = *frame.keys.entry(OutputKey { ts_code, trade_time: None }).or_insert(next);
+                    if data.len() <= index { data.resize(index + 1, None); changed.resize(index + 1, false); }
+                    data[index] = value;
+                    changed[index] = true;
+                }
+            }
+        }
+    }
+
+    pub(crate) fn write_factors(self, storage: &FactorStorage) -> Result<Vec<PathBuf>> {
+        self.write(true, |asset, frequency, date| storage.output_path(asset, frequency, date))
+    }
+
     pub fn push_barra(&mut self, series: Vec<BarraSeries>) {
         for series in series {
             self.push(series.spec.asset_class, series.spec.frequency, series.spec.output_column(), series.values);
@@ -85,14 +113,14 @@ impl OutputBatch {
     }
 
     pub fn write_barra(self, storage: &BarraStorage) -> Result<Vec<PathBuf>> {
-        self.write(|asset, frequency, date| storage.output_path(asset, frequency, date))
+        self.write(false, |asset, frequency, date| storage.output_path(asset, frequency, date))
     }
 
     pub fn write_labels(self, storage: &LabelStorage) -> Result<Vec<PathBuf>> {
-        self.write(|asset, frequency, date| storage.output_path(asset, frequency, date))
+        self.write(false, |asset, frequency, date| storage.output_path(asset, frequency, date))
     }
 
-    fn write(self, path: impl Fn(AssetClass, Frequency, i32) -> PathBuf) -> Result<Vec<PathBuf>> {
+    fn write(self, compact_daily: bool, path: impl Fn(AssetClass, Frequency, i32) -> PathBuf) -> Result<Vec<PathBuf>> {
         let jobs = self.frames.into_iter()
             .map(|((asset, frequency, date), frame)| (path(asset, frequency, date), asset, frequency, date, frame))
             .collect::<Vec<_>>();
@@ -100,6 +128,11 @@ impl OutputBatch {
         let root = first.clone();
         crate::data::read_ahead::write_files(&root, jobs, |(destination, asset, frequency, date, frame)| {
             let _guard = crate::artifact_io::lock(&destination)?;
+            if compact_daily && frequency == Frequency::Daily {
+                let table = merge_daily_output_columns(&destination, date, frame)?;
+                write_parquet(&destination, &table)?;
+                return Ok(destination);
+            }
             let mut updates = BTreeMap::new();
             for (name, (data, changed)) in frame.columns {
                 let values = frame.keys.iter().filter_map(|(key, index)| {
@@ -118,6 +151,42 @@ impl OutputBatch {
             Ok(destination)
         })
     }
+}
+
+fn merge_daily_output_columns(path: &Path, date: i32, mut frame: OutputColumns) -> Result<Table> {
+    let existing = if crate::artifact_io::exists(path)? { read_parquet(path, None)? } else { Table::empty() };
+    let mut old_rows = Vec::with_capacity(existing.len);
+    if existing.len != 0 {
+        for (row, code) in existing.required_utf8("ts_code")?.iter().enumerate() {
+            if let Some(code) = code {
+                let next = frame.keys.len();
+                let index = *frame.keys.entry(OutputKey { ts_code: code.clone(), trade_time: None }).or_insert(next);
+                old_rows.push((row, index));
+            }
+        }
+    }
+    let count = frame.keys.len();
+    let mut old_by_index = vec![None; count];
+    for (row, index) in old_rows.into_iter().rev() { old_by_index[index] = Some(row); }
+    let (codes, order): (Vec<_>, Vec<_>) = frame.keys.into_iter().map(|(key, idx)| (Some(key.ts_code), idx)).unzip();
+    let mut table = Table::empty();
+    table.insert("trade_date", ColumnData::I32(vec![Some(date); count]))?;
+    table.insert("ts_code", ColumnData::Utf8(codes))?;
+    let names = existing.columns.keys().chain(frame.columns.keys())
+        .filter(|name| !matches!(name.as_str(), "trade_date" | "ts_code" | "trade_time"))
+        .cloned().collect::<BTreeSet<_>>();
+    for name in names {
+        let old = existing.columns.contains_key(&name).then(|| existing.required_f64_cast(&name)).transpose()?;
+        let update = frame.columns.remove(&name);
+        let values = order.iter().map(|&index| {
+            if let Some((data, changed)) = &update {
+                if changed.get(index) == Some(&true) { return data[index]; }
+            }
+            old_by_index[index].and_then(|row| old.as_ref().and_then(|old| old[row]))
+        }).collect();
+        table.insert(name, value_column(values, OutputValueDtype::F32))?;
+    }
+    Ok(table)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

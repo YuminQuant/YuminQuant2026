@@ -443,40 +443,23 @@ impl Engine {
                 loaded_intraday_raw_requests,profiles,status_message:Some("Raw preparation complete".into()) });
         }
 
-        let mut raw_visibility = None;
-        let parallel_groups = if share_minute {
-            parallel_daily::independent_groups(&execution_groups, &factors)
+        if share_minute && !parallel_daily::has_shared_stage_state(&execution_groups, &factors) {
+            let direct = parallel_daily::direct_plan(
+                &execution_groups, &target_dates, &specs, &factors, &calendar, request,
+            );
+            let raw = shared_raw::plan(
+                &execution_groups, &target_dates, &specs, &factors, &raw_requirements,
+                &raw_providers, &loader, &raw_storage, &calendar, request,
+                thread_pool.as_ref(), &progress, &parallel_daily::direct_reads(&direct),
+            )?;
+            parallel_daily::compute(
+                &execution_groups, &target_dates, &specs, &factors, request,
+                &factor_calendar, &loader, &storage, &raw_storage, raw, direct,
+                thread_pool.as_ref().expect("factor thread pool"), &progress,
+                &mut disclosure_cache, &mut compute_states, &mut profiles, &mut output_paths,
+            )?;
         } else {
-            BTreeSet::new()
-        };
-        for (group_index, group) in execution_groups.iter().enumerate() {
-            if parallel_groups.contains(&group_index) {
-                if parallel_groups.first() == Some(&group_index) {
-                    if !raw_requirements.is_empty() && raw_visibility.is_none() {
-                        raw_visibility = Some(shared_raw::prepare(
-                            &execution_groups, &target_dates, &specs, &factors, &raw_requirements,
-                            &raw_providers, &loader, &raw_storage, &calendar, request,
-                            thread_pool.as_ref(), &progress,
-                        )?);
-                    }
-                    parallel_daily::compute(
-                        &parallel_groups, &execution_groups, &target_dates, &specs, &factors, request,
-                        &factor_calendar, &loader, &storage, &raw_storage, raw_visibility.as_ref(),
-                        thread_pool.as_ref().expect("factor thread pool"), &progress,
-                        &mut disclosure_cache, &mut compute_states, &mut profiles, &mut output_paths,
-                    )?;
-                }
-                continue;
-            }
-            if share_minute && !raw_requirements.is_empty() && raw_visibility.is_none()
-                && !matches!(group.stage, ExecutionStage::DailyNoMinute)
-            {
-                raw_visibility = Some(shared_raw::prepare(
-                    &execution_groups, &target_dates, &specs, &factors, &raw_requirements,
-                    &raw_providers, &loader, &raw_storage, &calendar, request,
-                    thread_pool.as_ref(), &progress,
-                )?);
-            }
+        for group in &execution_groups {
             let group_specs = group
                 .factor_indices
                 .iter()
@@ -606,10 +589,7 @@ impl Engine {
                     pool.set_trading_calendar(Arc::clone(&factor_calendar));
                     let raw_ids = raw_ids_for_specs(&batch_specs);
                     if !raw_ids.is_empty() {
-                        let (raw_table, mut raw_profiles) = if let Some(visibility) = &raw_visibility {
-                            let table = raw_storage.load_raw_by_dates(request.asset_class, &raw_ids, &context.load_dates)?;
-                            (visibility.at(table, (group_index, date_batch_index, factor_batch_index))?, Vec::new())
-                        } else if raw_mode == RawMode::Prepared {
+                        let (raw_table, mut raw_profiles) = if raw_mode == RawMode::Prepared {
                             let specs = raw_ids.iter().map(|id| &raw_providers[id].spec).collect::<Vec<_>>();
                             let missing = raw_storage.missing_dates_many(&specs, &context.load_dates, false)?;
                             if let Some((id, dates)) = missing.iter().find(|(_, dates)| !dates.is_empty()) {
@@ -715,6 +695,7 @@ impl Engine {
                 }
                 disclosure_cache.retain_disclosure_windows(&group_disclosure_windows);
             }
+        }
         }
         progress.finish();
         if let Some(profile) = &minute_profile {

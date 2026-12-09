@@ -1195,7 +1195,7 @@ fn should_build_daily_panel(dataset: DatasetId) -> bool {
     )
 }
 
-fn is_financial_context_dataset(dataset: DatasetId) -> bool {
+pub(crate) fn is_financial_context_dataset(dataset: DatasetId) -> bool {
     matches!(
         dataset,
         DatasetId::StockIncome

@@ -92,7 +92,6 @@ columns = [
   "rawbar_tsmixer",
   "residual_multi_bar_gru",
   "resnet_gru_msnew",
-  "resnet_gru_msnew_adv",
   "resnet_gru_week",
   "resnet_gru_week_adv",
   "v_fct_dbd",
@@ -118,7 +117,7 @@ artifact_dir = "data/model_workspace/mdl_000048/artifacts"
 
 [model.params]
 correlation = "rank_ic"
-device = "cuda"
+device = "auto"
 tree_method = "hist"
 nthread = 4
 max_bin = 256

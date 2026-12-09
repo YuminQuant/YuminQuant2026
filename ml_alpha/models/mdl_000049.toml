@@ -58,7 +58,7 @@ artifact_dir = "data/model_workspace/mdl_000049/artifacts"
 
 [model.params]
 correlation = "ic"
-device = "cuda"
+device = "auto"
 tree_method = "hist"
 nthread = 4
 max_bin = 256

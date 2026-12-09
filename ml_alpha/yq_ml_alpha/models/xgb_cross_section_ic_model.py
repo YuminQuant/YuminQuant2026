@@ -140,19 +140,35 @@ def _mean_correlation(prediction, slices, target, active, ranked):
     return float(np.mean(scores))
 
 
+def _resolve_device(xgb, requested):
+    if requested == "cpu":
+        return requested
+    cuda_available = False
+    if xgb.build_info().get("USE_CUDA"):
+        try:
+            import torch
+        except ImportError:
+            pass
+        else:
+            cuda_available = torch.cuda.is_available()
+    if requested == "auto":
+        return "cuda" if cuda_available else "cpu"
+    if not cuda_available:
+        raise RuntimeError("CUDA requested for XGBoost but unavailable to PyTorch or XGBoost")
+    return requested
+
+
 class XGBoostCrossSectionICModel(AlphaModel):
     prediction_replay_safe = True
     prediction_inputs_readonly = True
 
     def fit(self, train_data, valid_data, context):
         import optuna
-        import torch
         import xgboost as xgb
 
         params = dict(context.model_params)
-        device = params.get("device", "cuda")
-        if str(device).startswith("cuda") and not torch.cuda.is_available():
-            raise RuntimeError("A CUDA device is required for cross-sectional GPU XGBoost")
+        device = _resolve_device(xgb, params.get("device", "auto"))
+        params["device"] = device
         mode = params.pop("correlation")
         if mode not in {"ic", "rank_ic"}:
             raise ValueError("correlation must be ic or rank_ic")
@@ -216,11 +232,18 @@ class XGBoostCrossSectionICModel(AlphaModel):
         self.history = history
 
     def predict(self, data, context):
+        import xgboost as xgb
+
         if context.feature_columns != self.feature_columns:
             raise ValueError("Prediction factors differ from the fitted columns")
         values = np.ascontiguousarray(data[self.feature_columns].to_numpy(dtype="float32", copy=False))
-        self.model.set_param({"device": "cpu"})
-        score = self.model.inplace_predict(values, predict_type="margin")
+        device = _resolve_device(xgb, context.model_params.get("device", "auto"))
+        self.model.set_param({"device": device})
+        if device == "cpu":
+            score = self.model.inplace_predict(values, predict_type="margin")
+        else:
+            matrix = xgb.DMatrix(values, nthread=context.model_params.get("nthread", -1))
+            score = self.model.predict(matrix, output_margin=True)
         return pd.Series(score, index=data.index, dtype="float32")
 
     def write_diagnostics(self, context):

@@ -47,7 +47,7 @@ pub struct RunRequest {
     pub threads: Option<usize>,
     pub profile: bool,
     pub refresh_minute_cache: bool,
-    pub shared_minute_cache_bytes: Option<usize>,
+    pub shared_minute_cache: Option<bool>,
     pub future_minute: crate::factor::future::minute_input::FutureMinuteOptions,
 }
 
@@ -171,12 +171,13 @@ impl Engine {
     }
 
     fn execute(&self, request: &RunRequest, dry_run: bool, raw_mode: RawMode) -> Result<RunReport> {
-        if request.shared_minute_cache_bytes.is_some()
-            && (raw_mode != RawMode::Inline || request.asset_class != AssetClass::Stock
-                || request.frequency != Frequency::Daily)
-        {
-            return Err(err("--shared-minute-cache-mib requires stock daily run in automatic raw mode"));
+        let supports_shared_minute = raw_mode == RawMode::Inline
+            && request.asset_class == AssetClass::Stock && request.frequency == Frequency::Daily;
+        if request.shared_minute_cache == Some(true) && !supports_shared_minute {
+            return Err(err("--shared-minute-cache requires stock daily run in automatic raw mode"));
         }
+        let share_minute = supports_shared_minute && request.shared_minute_cache
+            .unwrap_or_else(|| crate::artifact_io::backend(&self.config.data_root).is_some());
         validate_date_value(request.start_date, "start-date")?;
         validate_date_value(request.end_date, "end-date")?;
 
@@ -441,17 +442,16 @@ impl Engine {
                 loaded_intraday_raw_requests,profiles,status_message:Some("Raw preparation complete".into()) });
         }
 
-        let mut shared_raw_budget = request.shared_minute_cache_bytes.filter(|_| !raw_requirements.is_empty());
         let mut raw_visibility = None;
         for (group_index, group) in execution_groups.iter().enumerate() {
-            if !matches!(group.stage, ExecutionStage::DailyNoMinute) {
-                if let Some(budget) = shared_raw_budget.take() {
-                    raw_visibility = Some(shared_raw::prepare(
-                        &execution_groups, &target_dates, &specs, &factors, &raw_requirements,
-                        &raw_providers, &loader, &raw_storage, &calendar, request, budget,
-                        thread_pool.as_ref(), &progress,
-                    )?);
-                }
+            if share_minute && !raw_requirements.is_empty() && raw_visibility.is_none()
+                && !matches!(group.stage, ExecutionStage::DailyNoMinute)
+            {
+                raw_visibility = Some(shared_raw::prepare(
+                    &execution_groups, &target_dates, &specs, &factors, &raw_requirements,
+                    &raw_providers, &loader, &raw_storage, &calendar, request,
+                    thread_pool.as_ref(), &progress,
+                )?);
             }
             let group_specs = group
                 .factor_indices

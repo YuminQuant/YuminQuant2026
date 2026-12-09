@@ -1362,12 +1362,13 @@ fn parse_run_request(args: &[String], dry_run: bool) -> Result<RunRequest> {
     let config_path = flags.get("config").map(PathBuf::from);
     let profile = flag_enabled(&flags, "profile");
     let refresh_minute_cache = flag_enabled(&flags, "refresh-minute-cache");
-    let shared_minute_cache_bytes = flags.get("shared-minute-cache-mib")
-        .map(|value| -> Result<usize> {
-            value.parse::<usize>()?.checked_mul(1024 * 1024)
-                .filter(|bytes| *bytes != 0)
-                .ok_or_else(|| yq_factor_engine::error::err("--shared-minute-cache-mib must be a positive MiB budget"))
-        }).transpose()?;
+    if flags.contains_key("shared-minute-cache-mib") {
+        return Err(yq_factor_engine::error::err(
+            "--shared-minute-cache-mib was removed; use --shared-minute-cache",
+        ));
+    }
+    let shared_minute_cache = flags.contains_key("shared-minute-cache")
+        .then(|| flag_enabled(&flags, "shared-minute-cache"));
     let future_minute = parse_future_minute_options(&flags, asset_class, frequency)?;
     let include_deprecated = flag_enabled(&flags, "include-deprecated");
     if include_deprecated && (factor_ids.as_ref().is_none_or(Vec::is_empty) || tags.is_some()) {
@@ -1390,7 +1391,7 @@ fn parse_run_request(args: &[String], dry_run: bool) -> Result<RunRequest> {
         threads,
         profile,
         refresh_minute_cache,
-        shared_minute_cache_bytes,
+        shared_minute_cache,
         future_minute,
     })
 }
@@ -1997,7 +1998,7 @@ fn print_help() {
     );
     println!("  --profile");
     println!("  --refresh-minute-cache");
-    println!("  --shared-minute-cache-mib N (stock daily run; opt-in decoded minute cache)");
+    println!("  --shared-minute-cache true|false (stock daily run; default: HDFS on, local off)");
     println!("  --future-main-source open-interest|fut-mapping|all-contracts (default fut-mapping)");
     println!("  --future-main-only true|false (default true; falls back to all contracts when mapping is absent)");
     println!("  --future-warmup-source main-sequence|same-contract (default main-sequence)");

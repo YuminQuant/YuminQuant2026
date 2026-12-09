@@ -209,7 +209,7 @@ struct SharedInputs<'a> {
     uses: BTreeMap<Source, InputUse>,
     tables: BTreeMap<Source, Option<(Arc<Table>, usize)>>,
     bytes: usize,
-    budget: usize,
+    profile: bool,
     peak_bytes: usize,
     peak_tables: usize,
     hits: usize,
@@ -242,16 +242,13 @@ impl SharedInputs<'_> {
                     }
                     .remove(&date);
                     let table = if let Some(table) = table {
-                        let bytes = retained_bytes(&table);
-                        let total = self.bytes.saturating_add(bytes);
-                        if total > self.budget {
-                            return Err(err(format!(
-                                "shared minute cache requires at least {} MiB at {key:?}; budget is {} MiB",
-                                total.div_ceil(1024 * 1024), self.budget / (1024 * 1024),
-                            )));
-                        }
-                        self.bytes = total;
-                        self.peak_bytes = self.peak_bytes.max(total);
+                        let bytes = if self.profile {
+                            retained_bytes(&table)
+                        } else {
+                            0
+                        };
+                        self.bytes += bytes;
+                        self.peak_bytes = self.peak_bytes.max(self.bytes);
                         Some((Arc::new(table), bytes))
                     } else {
                         None
@@ -366,7 +363,6 @@ pub(super) fn prepare(
     storage: &IntradayDailyRawStorage,
     calendar: &TradingCalendar,
     request: &RunRequest,
-    budget: usize,
     threads: Option<&rayon::ThreadPool>,
     progress: &ProgressBar,
 ) -> Result<RawVisibility> {
@@ -459,7 +455,7 @@ pub(super) fn prepare(
         uses,
         tables: BTreeMap::new(),
         bytes: 0,
-        budget,
+        profile: request.profile,
         peak_bytes: 0,
         peak_tables: 0,
         hits: 0,
@@ -557,7 +553,7 @@ pub(super) fn prepare(
     }
     if request.profile {
         println!(
-            "shared_minute_profile dates={dates} hits={} peak_tables={} peak_bytes={} budget_bytes={budget} plan_ms={plan_ms} load_ms={load_ms} compute_ms={compute_ms} raw_write_ms={write_ms}",
+            "shared_minute_profile dates={dates} hits={} peak_tables={} peak_bytes={} plan_ms={plan_ms} load_ms={load_ms} compute_ms={compute_ms} raw_write_ms={write_ms}",
             inputs.hits, inputs.peak_tables, inputs.peak_bytes
         );
     }

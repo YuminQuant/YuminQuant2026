@@ -52,13 +52,13 @@ Parquet random reads use a per-file block buffer shared by page-header and page-
 
 ## 股票分钟行情共享 / Shared stock minute inputs
 
-股票日频 `run` 可用 `--shared-minute-cache-mib N` 启用按日期共享的分钟 raw 输入缓存，适合一次生成多组分钟因子。默认关闭，本机继续使用原来的低内存路径。
+股票日频 `run` 共享按日期解码的分钟 raw 输入。HDFS 读取默认开启，本地读取默认关闭。用 `--shared-minute-cache true|false` 可以覆盖默认行为。
 
-缓存上限指定已解码的分钟表，不是整个进程的内存上限；还需为单文件解码、因子状态和结果留空间。窗口消费完即释放，预算不足直接报错，不缩短预热。该开关只影响分钟 raw 的物化，不改变直接消费分钟行情的因子、因子公式或输出路径。使用 `--profile` 可查看分钟文件打开、解码与缓存峰值统计。
+分钟表在最后一个需要它的窗口消费后立即释放，不设独立容量上限。该开关只影响分钟 raw 的物化，不改变直接消费分钟行情的因子、因子公式或输出路径。使用 `--profile` 可查看分钟文件打开、解码与缓存峰值统计。
 
-For stock daily `run`, opt into shared minute raw inputs with `--shared-minute-cache-mib N` when producing multiple minute-based factor groups. The default remains the low-memory path.
+Stock daily `run` shares decoded minute raw inputs by default when reading from HDFS. Local reads retain the low-memory path by default. Override with `--shared-minute-cache true|false`.
 
-The budget covers retained decoded tables, not total process memory. Leave headroom for a file being decoded, provider state and results. Tables are released after their last window, and an insufficient budget is an error rather than a shorter warmup. Only minute raw materialization is affected. Use `--profile` for minute opens, decode counts and cache peaks.
+Tables are released immediately after their last consuming window, without a separate capacity limit. Only minute raw materialization is affected. Use `--profile` for minute opens, decode counts and cache peaks.
 
 ## 期货分钟复权 / Futures minute adjustment
 

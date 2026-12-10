@@ -65,7 +65,7 @@ A-share raw data lives under `data/chn_stock_data/`. Downloader path settings, R
 | `IndexClassifyDownloader` | `index_classify` | 按分类源/层级全量拉取 | 无增量，全量覆盖 | 按分类源/层级文件 |
 | `SWDailyDownloader` | `sw_daily` | 按交易日全市场横截面 | 比较本地已存在 `trade_date` | 按年 `YYYY.parquet` |
 | `CIDailyDownloader` | `ci_daily` | 按交易日全市场横截面 | 比较本地已存在 `trade_date` | 按年 `YYYY.parquet` |
-| `IndexDailyDownloader` | `index_daily` | 按单个指数 `ts_code` + 年份区间 | 已存在的历史整年跳过，当年合并去重 | 每个指数目录下按年 |
+| `IndexDailyDownloader` | `index_daily` | 按单个指数 `ts_code` + 年份区间 | 读取受影响的年度文件，按 `trade_date` 合并、原子替换 | 每个指数目录下 `YYYY.parquet`，不生成日片 |
 | `IndexWeightDownloader` | `index_weight` | 按单个指数代码 + 月度区间 | 已存在的历史整年跳过，当年合并去重 | 每个指数目录下按年 |
 | `IndexMinuteDownloader` | `idx_mins` | 按单个指数 `ts_code` + 年份区间 | 已存在的历史整年跳过，当年合并去重 | 每个指数目录下按年 |
 | `SWMemberDownloader` | `index_member_all` | 全量分页 | 无增量，全量覆盖 | 单文件 |

@@ -162,14 +162,12 @@ python scripts/update_incremental.py --groups stock_mainbz --start-date 20260430
 
 ## 历史初始化 / Historical initialization
 
-以下示例覆盖 2009 年起的历史，截止日期为示例值；运行前确认所需时间范围。历史下载和增量调度是不同入口。
+以下示例覆盖 2009 年起的历史，截止日期为示例值；运行前确认所需时间范围。同一个入口用 `--mode historical` 切换报告期回补。
 
-These examples initialize history from 2009 with an example cutoff. Choose your range before running. Historical initialization and incremental scheduling use different entrypoints.
+These examples initialize history from 2009 with an example cutoff. Use `--mode historical` on the same entrypoint for reporting-period backfills.
 
 ```bash
-python scripts/init_stk_financial.py --start-year 2009 --end-date 20260424
-python scripts/init_stk_mainbz.py --start-year 2009 --end-date 20260424
-python scripts/init_fund_data.py --datasets basic portfolio --start-year 2009 --end-date 20260424
+python scripts/update_incremental.py --mode historical --groups stock_financial stock_mainbz fund_basic fund_portfolio --start-date 20090101 --end-date 20260424
 ```
 
 三大报表脚本只处理 income、balancesheet、cashflow，不下载分析师或分红；其截止参数同时用于限制报告期和实际披露日期。主营业务没有公告日，截止参数只限制报告期。基金 `basic` 为当前快照，忽略历史截止日期；`portfolio` 使用历史参数。
@@ -183,13 +181,13 @@ The statement script handles only income, balance-sheet and cash-flow data, not 
 | `--groups` | 选择一个或多个任务组，按给定顺序执行 / Select groups to run in the specified order |
 | `--start-date / --end-date` | `YYYYMMDD`；具体含义由任务组决定 / Dates whose semantics depend on the group |
 | `--calendar-end-date` | 日历截止日，默认北京时间当年的年末 / Calendar cutoff, defaulting to the current Beijing year end |
-| `--derived-bar-sizes` | 聚合周期，逗号分隔，默认 `5,15` / Comma-separated bar sizes, default `5,15` |
+| `--derived-bar-sizes` | 聚合周期，逗号分隔，默认 `5,15,30` / Comma-separated bar sizes, default `5,15,30` |
 | `--ts-code` | 为指数行情或权重选择单个指数 / Select one index for daily prices or weights |
 | `--rebuild` | 仅对支持该参数的组生效，例如分红 / Rebuild only where supported, such as dividends |
 
-大部分组的结束日期默认北京时间当天；指数权重默认取上一完整月末。三大报表和基金持仓未指定开始日期时从当天判断报告期，不自动补齐全部历史。不要把 `--groups all` 当作轻量日常更新，它会调用所有注册组。
+大部分单选组的结束日期默认北京时间当天；指数权重默认取上一完整月末。三大报表和基金持仓的增量模式会回查最近报告期，不自动补齐全部历史。不要把 `--groups all` 当作轻量日常更新。
 
-Most groups default to today's Beijing date; index weights default to the prior complete month end. Statements and fund holdings default to checking today's reporting period rather than backfilling all history. The all-groups option invokes every registered group and is not a lightweight daily update.
+Most individually selected groups default to today's Beijing date; index weights default to the prior complete month end. Incremental statement and fund updates revisit recent reporting periods instead of filling all history. The all-groups option is not a lightweight daily update.
 
 ```bash
 python scripts/update_incremental.py --help

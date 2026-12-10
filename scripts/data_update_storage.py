@@ -35,6 +35,9 @@ def hdfs_deployment(deployment, scratch_parent):
     from yq_cluster.storage import Hdfs
 
     config = tomllib.loads((deployment / "cluster.toml").read_text())
+    deployment_packages = Path(config["project"]["runtime_root"]) / "data_update_deps"
+    if deployment_packages.is_dir():
+        sys.path.append(str(deployment_packages))
     config["paths"]["output_backend"] = "hdfs"
     scratch_parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix="data-update-", dir=scratch_parent) as work:
@@ -52,8 +55,10 @@ def hdfs_write_frame(fs, path, frame):
 
 
 def hdfs_read_frame(fs, path):
+    import pyarrow.parquet as pq
+
     with fs.open_input(path) as stream:
-        return pd.read_parquet(stream)
+        return pq.ParquetFile(stream).read(use_threads=False).to_pandas()
 
 
 def publish_stage(fs, prefix, stage, paths):
@@ -115,7 +120,7 @@ def compact_index_daily(root, *, fs=None):
         lock = lambda path: fs.lock(str(path))
 
     years, days = 0, 0
-    with ThreadPoolExecutor(max_workers=8 if fs else 1) as pool:
+    with ThreadPoolExecutor(max_workers=32 if fs else 1) as pool:
         for code in entries(root, True):
             for directory in entries(code, True):
                 year = directory.name

@@ -107,7 +107,7 @@ class BaseFinancialStatementDownloader(BaseDownloader):
                             f"{self.task_name} period={period} report_type={report_type} "
                             f"offset={offset} failed: {error}"
                         )
-                        return pd.DataFrame()
+                        raise
                     time.sleep(1)
 
             if df is None or df.empty:
@@ -257,6 +257,16 @@ class BaseFinancialStatementDownloader(BaseDownloader):
 
         raise ValueError(f"unsupported sync mode: {mode}")
 
+    def sync_periods(self, periods, cutoff):
+        for period in periods:
+            frame = self._fetch_period(period)
+            if not frame.empty:
+                ann = pd.to_numeric(frame["ann_date"], errors="coerce")
+                if "f_ann_date" in frame:
+                    actual = pd.to_numeric(frame["f_ann_date"], errors="coerce")
+                    ann = actual.where(actual.gt(0), ann)
+                self._process_and_save(frame.loc[ann.le(int(cutoff))].copy())
+
 
 class IncomeDownloader(BaseFinancialStatementDownloader):
     def __init__(self):
@@ -295,22 +305,31 @@ class _LegacyVipPeriodDownloader(BaseDownloader):
         if mode != "historical":
             self.logger.info(f"{self.task_name} legacy incremental is unchanged/skipped")
             return
-        api_func = getattr(self.pro, self.vip_api_name)
         current_year = datetime.now(timezone(timedelta(hours=8))).year
-        for period in self._generate_periods(start_year, current_year):
+        self.sync_queries((dict(period=p) for p in self._generate_periods(start_year, current_year)))
+
+    def sync_queries(self, queries, cutoff=None):
+        api_func = getattr(self.pro, self.vip_api_name)
+        limit = min(self.page_limit, 3000)
+        for query in queries:
             offset = 0
             chunks = []
             while True:
-                df = api_func(period=period, limit=self.page_limit, offset=offset)
+                df = api_func(**query, limit=limit, offset=offset)
+                self.safe_sleep()
                 if df is None or df.empty:
                     break
+                if "ann_date" in query and not pd.to_numeric(df["ann_date"], errors="coerce").eq(int(query["ann_date"])).all():
+                    raise ValueError(f"{self.task_name} response does not match {query}")
                 chunks.append(df)
-                if len(df) < self.page_limit:
+                if len(df) < limit:
                     break
-                offset += self.page_limit
-                self.safe_sleep()
+                offset += len(df)
             if chunks:
-                self._save_legacy(_concat_preserve_schema(chunks))
+                frame = _concat_preserve_schema(chunks)
+                if cutoff is not None:
+                    frame = frame.loc[pd.to_numeric(frame["ann_date"], errors="coerce").le(int(cutoff))]
+                self._save_legacy(frame)
 
     def _save_legacy(self, df_chunk):
         if "ann_date" not in df_chunk.columns:

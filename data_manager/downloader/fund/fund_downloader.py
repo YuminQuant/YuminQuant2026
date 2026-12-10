@@ -1,6 +1,6 @@
 """Fund sources: bounded queries, disclosure versions and schema-preserving writes."""
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import os
@@ -293,14 +293,15 @@ class FundPortfolioDownloader(_FundDownloader):
         if not retained:
             self.logger.info("fund_portfolio no rows eligible for cutoff; nothing written")
 
-    def sync(self, mode="historical", start_year=2009, target_date=None, end_date=None):
+    def sync(self, mode="historical", start_year=2009, target_date=None, end_date=None, start_date=None):
         end = parse_date(end_date or today())
         with writer_lock(self.save_dir):
             if mode == "historical":
                 if not 1900 <= int(start_year) <= end.year:
                     raise ValueError("Invalid history start year")
-                periods = [f"{year}{suffix}" for year in range(int(start_year), end.year + 1)
-                           for suffix in QUARTER_SUFFIXES if parse_date(f"{year}{suffix}") <= end]
+                lower = parse_date(start_date) if start_date else date(int(start_year), 1, 1)
+                periods = [f"{year}{suffix}" for year in range(lower.year, end.year + 1)
+                           for suffix in QUARTER_SUFFIXES if lower <= parse_date(f"{year}{suffix}") <= end]
                 self.logger.info(f"=== historical fund_portfolio start periods={len(periods)} ===")
                 for idx, period in enumerate(periods, 1):
                     self.logger.info(f"fund_portfolio [{idx}/{len(periods)}] period={period} start completed={idx - 1}/{len(periods)}")

@@ -486,29 +486,13 @@ impl MarketDataLoader {
     ) -> Result<Table> {
         let columns = with_required_columns(requested_columns, &["trade_date", "ts_code"]);
         let mut table = Table::empty();
-        let mut yearly_cache = HashMap::<i32, Table>::new();
-
-        for trade_date in trade_dates {
-            if let Some(file) = self.catalog.index_daily_date_file(ts_code, *trade_date) {
-                append_file_filtered_by_dates(&mut table, file, &columns, &[*trade_date])?;
-            } else {
-                let year = trade_date / 10_000;
-                if !yearly_cache.contains_key(&year) {
-                    let start_date = year * 10_000 + 101;
-                    let end_date = year * 10_000 + 12_31;
-                    let mut yearly_table = Table::empty();
-                    for file in self
-                        .catalog
-                        .index_daily_year_files(ts_code, start_date, end_date)
-                    {
-                        let yearly = read_parquet(&file, Some(&columns))?;
-                        yearly_table.append(&yearly)?;
-                    }
-                    yearly_cache.insert(year, yearly_table);
-                }
-                if let Some(yearly_table) = yearly_cache.get(&year) {
-                    append_table_filtered_by_dates(&mut table, yearly_table, &[*trade_date])?;
-                }
+        let mut years = BTreeMap::<i32, Vec<i32>>::new();
+        for &date in trade_dates {
+            years.entry(date / 10_000).or_default().push(date);
+        }
+        for (year, dates) in years {
+            for file in self.catalog.index_daily_year_files(ts_code, year * 10_000 + 101, year * 10_000 + 1231) {
+                append_file_filtered_by_dates(&mut table, file, &columns, &dates)?;
             }
         }
 

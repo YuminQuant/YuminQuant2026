@@ -1,6 +1,4 @@
 """GSM risk inputs and point-in-time broad-market regimes."""
-from contextlib import closing
-
 import numpy as np
 import pandas as pd
 
@@ -32,13 +30,7 @@ class IndexMarket:
         path = self.root / f'{year}.parquet'
         if artifact_io.exists(path):
             return artifact_io.read_parquet(path, columns=INDEX_COLUMNS)
-        paths = sorted(artifact_io.glob(self.root / str(year), '*.parquet'))
-        if not paths:
-            return pd.DataFrame(columns=INDEX_COLUMNS, dtype=np.float64)
-        with closing(artifact_io.ordered_io_map(
-            lambda day: artifact_io.read_parquet(day, columns=INDEX_COLUMNS), paths, root=self.root,
-        )) as reads:
-            return pd.concat(reads, ignore_index=True)
+        return pd.DataFrame(columns=INDEX_COLUMNS, dtype=np.float64)
 
     def metrics(self, calendar_dates, start, end):
         dates = np.asarray(calendar_dates, dtype=np.int64)

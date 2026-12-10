@@ -128,32 +128,6 @@ def migrate_regular_dataset(name, spec, config, args):
     print(f"{name}: total rows={total_rows} daily_files={total_files}")
 
 
-def migrate_index_daily(config, args):
-    base_dir = resolve_data_dir(config, "index_daily_dir")
-    total_rows = 0
-    total_files = 0
-    for code_dir in sorted(path for path in base_dir.iterdir() if path.is_dir()):
-        for path in yearly_files(code_dir, args.start_date, args.end_date):
-            result = migrate_year_file(
-                path,
-                code_dir,
-                ["trade_date"],
-                ["trade_date"],
-                args.start_date,
-                args.end_date,
-                args.dry_run,
-                args.overwrite,
-            )
-            total_rows += result["rows"]
-            total_files += result["files"]
-            print(
-                f"index_daily/{code_dir.name}: {result['source']} "
-                f"rows={result['rows']} daily_files={result['files']}"
-            )
-            delete_yearly_file(path, args)
-    print(f"index_daily: total rows={total_rows} daily_files={total_files}")
-
-
 def delete_yearly_file(path, args):
     if not args.delete_yearly:
         return
@@ -170,12 +144,12 @@ def parse_args():
         "--datasets",
         default=(
             "stock_daily_pv,stock_daily_basic,stock_adj_factor,stock_daily_limit,"
-            "stock_suspend,stock_moneyflow,stock_st,future_daily,index_daily"
+            "stock_suspend,stock_moneyflow,stock_st,future_daily"
         ),
         help=(
             "Comma-separated datasets. Supported: "
             "stock_daily_pv,stock_daily_basic,stock_adj_factor,stock_daily_limit,"
-            "stock_suspend,stock_moneyflow,stock_st,future_daily,index_daily"
+            "stock_suspend,stock_moneyflow,stock_st,future_daily"
         ),
     )
     parser.add_argument("--start-date", default=None)
@@ -201,9 +175,7 @@ def main():
     config = ConfigManager().config
     selected = [name.strip() for name in args.datasets.split(",") if name.strip()]
     for name in selected:
-        if name == "index_daily":
-            migrate_index_daily(config, args)
-        elif name in DATASETS:
+        if name in DATASETS:
             migrate_regular_dataset(name, DATASETS[name], config, args)
         else:
             raise ValueError(f"unknown dataset: {name}")

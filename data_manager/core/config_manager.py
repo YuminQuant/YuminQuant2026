@@ -1,4 +1,7 @@
-import tomli # 或 import tomllib (Python 3.11+)
+try:
+    import tomllib
+except ModuleNotFoundError:
+    import tomli as tomllib
 import os
 
 class ConfigManager:
@@ -15,11 +18,11 @@ class ConfigManager:
             data_manager_dir = os.path.dirname(core_dir)           # 指向 data_manager/
             project_root = os.path.dirname(data_manager_dir)       # 指向 YuminQuant/
             
-            config_path = os.path.join(project_root, 'config.toml')
+            config_path = os.environ.get('YQ_DATA_CONFIG') or os.path.join(project_root, 'config.toml')
             
             try:
                 with open(config_path, "rb") as f:
-                    cls._instance._config = tomli.load(f)
+                    cls._instance._config = tomllib.load(f)
             except FileNotFoundError:
                 raise FileNotFoundError(f"配置文件未找到，请确保文件存在: {config_path}")
                 

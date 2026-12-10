@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 
 from data_manager.core import BaseDownloader, ConfigManager
-from data_manager.core.daily_storage import save_daily_dataframe
+from data_manager.core.index_daily_storage import merge_index_quotes, write_local_parquet
 
 
 def previous_complete_month_end():
@@ -75,23 +75,13 @@ class IndexDailyDownloader(BaseDownloader):
         for year in years:
             y_start = max(start_date, f"{year}0101")
             y_end = min(target_end_date, f"{year}1231")
-            year_dir = os.path.join(code_dir, year)
-            if (
-                year < target_end_date[:4]
-                and os.path.isdir(year_dir)
-                and any(name.endswith(".parquet") for name in os.listdir(year_dir))
-            ):
+            df = self.pro.index_daily(ts_code=ts_code, start_date=y_start, end_date=y_end)
+            self.safe_sleep()
+            if df is None or df.empty:
+                self.logger.info(f"index_daily {ts_code} {year}: empty response")
                 continue
-
-            try:
-                df = self.pro.index_daily(ts_code=ts_code, start_date=y_start, end_date=y_end)
-                self.safe_sleep()
-                if df is None or df.empty:
-                    continue
-                written = self._save_year(code_dir, df)
-                self.logger.info(f"-> index_daily {ts_code} {year} saved files={written}")
-            except Exception as exc:
-                self.logger.error(f"index_daily {ts_code} {year} failed: {exc}")
+            written = self._save_year(code_dir, year, df)
+            self.logger.info(f"-> index_daily {ts_code} {year} saved rows={written}")
 
     def sync_many(self, specs=None, start_date="20090101", target_end_date=None):
         specs = specs or self.DEFAULT_BROAD_BASE_INDEXES
@@ -103,7 +93,7 @@ class IndexDailyDownloader(BaseDownloader):
                 list_date=spec.get("list_date"),
             )
 
-    def _save_year(self, code_dir, df):
+    def _save_year(self, code_dir, year, df):
         df = df.copy()
         for column in self.REQUIRED_COLUMNS:
             if column not in df.columns:
@@ -113,13 +103,11 @@ class IndexDailyDownloader(BaseDownloader):
         df["trade_date"] = df["trade_date"].astype(np.int32)
         for column in self.FLOAT_COLUMNS:
             df[column] = pd.to_numeric(df[column], errors="coerce").astype(np.float32)
-        return save_daily_dataframe(
-            code_dir,
-            df,
-            key_cols=["trade_date"],
-            sort_cols=["trade_date"],
-            float32_cols=self.FLOAT_COLUMNS,
-        )
+        path = os.path.join(code_dir, f"{year}.parquet")
+        old = pd.read_parquet(path) if os.path.exists(path) else pd.DataFrame()
+        merged = merge_index_quotes(year, old, df)
+        write_local_parquet(path, merged)
+        return len(merged)
 
 
 class IndexWeightDownloader(BaseDownloader):

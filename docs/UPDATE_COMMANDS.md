@@ -1,5 +1,35 @@
 # Data Updates / 数据更新命令
 
+## Factor inputs / 因子输入
+
+Use `scripts/update_incremental.py` for recurring updates and date-range backfills. A date range without `--groups` selects `factor_inputs`: A-share market data (daily and minute), security and industry masters, index quotes and weights, statements, earnings forecasts and express reports, dividends, main business, analyst details, and fund holdings. Add `--with-derived` to generate the stock-derived inputs after the raw steps succeed, or pass the specific derived groups shown by `--help`. This does not train models, predict, or produce factors. Use `--plan` to list the groups without calling APIs or writing data.
+
+日常更新或补历史缺口统一用 `scripts/update_incremental.py`。只传日期默认选 `factor_inputs`：A 股日线和分钟、基础信息与行业、指数行情及权重、三大报表、预告快报、分红、主营业务、分析师明细及基金持仓。需要同时生成一致预期、Barra、分钟聚合和 ML 使用的派生输入时加 `--with-derived`；也可通过 `--groups` 单选派生步骤。不自动训练、预测或生产因子。`--plan` 仅打印计划，不下载、不写出。
+
+```bash
+python scripts/update_incremental.py --start-date 20261201 --end-date 20261208 --plan
+python scripts/update_incremental.py --start-date 20261201 --end-date 20261208 --mode incremental
+python scripts/update_incremental.py --groups stock_financial stock_mainbz fund_portfolio --mode historical --start-date 20090101 --end-date 20261208
+python scripts/update_incremental.py --groups stock_derived_bar stock_consensus stock_barra --start-date 20261201 --end-date 20261208
+```
+
+| Source / 数据 | Incremental / 增量 | Historical / 历史 |
+| --- | --- | --- |
+| Daily/minute, dividends, analyst / 日线分钟、分红、分析师 | Requested date range / 日期区间 | Same API and range / 同接口、同区间 |
+| Statements / 三大报表 | Requested quarters plus two preceding quarters, with PIT cutoff / 区间报告期加前两期，按实际公告日（缺失用公告日）限制截止 | Quarter ends in range with PIT cutoff / 区间报告期，按 PIT 截止 |
+| Earnings forecast/express / 预告快报 | Calendar announcement dates / 按自然日公告日期 | Quarters and announcement cutoff / 按报告期及公告截止 |
+| Main business / 主营业务 | 0430/0831/1031 checkpoints / 固定披露检查日 | Quarter ends / 报告期 |
+| Fund holdings / 基金持仓 | Requested quarters plus latest prior quarter, with announcement cutoff / 区间报告期加最近一期，限制公告截止 | Quarter ends and announcement cutoff / 报告期及公告截止 |
+| Masters / 基础信息 | Current snapshot / 当前快照 | Same snapshot, not historical reconstruction / 同一快照，不重建历史 |
+
+On a cluster, append `--hdfs-deployment /path/to/private-deployment`. The updater uses the external path configuration and credentials, stages raw downloads in isolated server scratch, and publishes to HDFS atomically. The project `config.toml` still configures Tushare; `TUSHARE_TOKEN` can supply the token without putting it on the command line. Generated inputs run through the configured engine, not Tushare.
+
+服务器加 `--hdfs-deployment /path/to/private-deployment`，使用私有路径配置和鉴权。原始下载按批在服务器临时目录处理，原子发布到 HDFS，退出时清理暂存。Tushare 参数仍用项目配置；可用 `TUSHARE_TOKEN` 环境变量提供凭据。派生数据走计算引擎，不重新下载。
+
+Index quotes use `index_data/daily/{code_with_underscore}/{year}.parquet` on both backends. Refresh merges on `trade_date`, taking the new row, and publishes atomically. There is no daily-file reader or writer. `--compact-index-daily` is a standalone, no-download migration; it merges, reads back for verification, then permanently removes the legacy `YYYY/` folders. Index weights and industry-index datasets are not migrated.
+
+两端指数行情统一为 `index_data/daily/{下划线代码}/{year}.parquet`。更新按 `trade_date` 合并，新值覆盖同日旧值，原子替换。指数行情日片不再读写。`--compact-index-daily` 是独立的无下载迁移，合并回读核验后直接移除旧 `YYYY/`，不动指数权重及行业指数表。
+
 本文档介绍本地原始数据的常用历史下载与增量更新方式。命令从仓库根目录运行，路径使用正斜杠，适用于 PowerShell 和常见 Linux shell。先在 `config.toml` 中设置自己的数据根目录、接口凭证与访问频率。
 
 This guide covers common historical downloads and incremental updates for local source data. Run commands from the repository root; forward-slash paths work in PowerShell and common Linux shells. Configure your data root, API credentials and rate limits in `config.toml` first.

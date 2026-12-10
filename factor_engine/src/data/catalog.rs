@@ -220,19 +220,6 @@ impl DataCatalog {
         paths
     }
 
-    pub fn index_daily_date_file(&self, ts_code: &str, trade_date: i32) -> Option<PathBuf> {
-        let year = trade_date / 10_000;
-        let code_dir = ts_code.replace('.', "_");
-        let path = self
-            .data_root
-            .join("index_data")
-            .join("daily")
-            .join(&code_dir)
-            .join(year.to_string())
-            .join(format!("{}.parquet", trade_date));
-        path.storage_exists().then_some(path)
-    }
-
     pub fn minute_file(&self, dataset: DatasetId, trade_date: i32) -> Option<PathBuf> {
         let year = trade_date / 10_000;
         let path = match dataset {

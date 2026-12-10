@@ -1,8 +1,10 @@
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 from datetime import datetime, timezone, timedelta
+from pathlib import Path
 
 project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.append(project_root)
@@ -11,6 +13,7 @@ from data_manager import (
     AnalystReportDownloader,
     BalanceSheetDownloader,
     CalendarDownloader,
+    ConfigManager,
     CashFlowDownloader,
     DividendDownloader,
     ETFAdjFactorDownloader,
@@ -66,6 +69,7 @@ from data_manager import (
     USCalendarDownloader,
 )
 from data_manager.processor import StockTradeFilterBuilder
+from scripts.data_update_storage import compact_index_daily, hdfs_deployment, publish_stage
 
 
 DEFAULT_START_DATES = {
@@ -102,8 +106,11 @@ FINANCIAL_STATEMENT_SUFFIXES = {"0331", "0630", "0930", "1231"}
 MAINBZ_CHECKPOINT_SUFFIXES = {"0430", "0831", "1031"}
 
 
-def is_financial_statement_period(date):
-    return len(date) == 8 and date[4:] in FINANCIAL_STATEMENT_SUFFIXES
+def report_periods(start, end, preceding=0):
+    periods = [f"{year}{suffix}" for year in range(int(start[:4]) - 1, int(end[:4]) + 1)
+               for suffix in sorted(FINANCIAL_STATEMENT_SUFFIXES)]
+    prior = [period for period in periods if period < start]
+    return (prior[-preceding:] if preceding else []) + [p for p in periods if start <= p <= end]
 
 
 def mainbz_periods_for_check_date(date):
@@ -128,7 +135,8 @@ def run_task(logger, name, fn):
 
 def update_calendar(args, logger):
     end_date = args.calendar_end_date or f"{bj_today()[:4]}1231"
-    start_date = args.start_date or DEFAULT_START_DATES["calendar"]
+    start_date = DEFAULT_START_DATES["calendar"] if args.factor_inputs else (args.start_date or DEFAULT_START_DATES["calendar"])
+    end_date = max(end_date, args.end_date or end_date)
     run_task(
         logger,
         "calendar",
@@ -262,7 +270,7 @@ def update_us_static(logger):
 
 
 def update_static_all(logger):
-    update_calendar(argparse.Namespace(start_date=None, calendar_end_date=None), logger)
+    update_calendar(argparse.Namespace(start_date=None, end_date=None, calendar_end_date=None, factor_inputs=False), logger)
     update_stock_static(logger)
     update_future_static(logger)
     update_etf_static(logger)
@@ -317,34 +325,12 @@ def update_stock_derived_bar(args, logger):
         for value in args.derived_bar_sizes.split(",")
         if value.strip()
     ]
-    manifest = os.path.join(project_root, "factor_engine", "Cargo.toml")
     for bar_size in sizes:
         run_task(
             logger,
             f"stock_derived_bar_{bar_size}m",
-            lambda bar_size=bar_size: subprocess.run(
-                [
-                    "cargo",
-                    "run",
-                    "--release",
-                    "--manifest-path",
-                    manifest,
-                    "--",
-                    "derive-bar",
-                    "--asset",
-                    "stock",
-                    "--source",
-                    "minute",
-                    "--bar-size",
-                    str(bar_size),
-                    "--start-date",
-                    start_date,
-                    "--end-date",
-                    end_date,
-                ],
-                cwd=project_root,
-                check=True,
-            ),
+            lambda bar_size=bar_size: run_derivation(args, "derive-bar", ["--asset", "stock",
+                "--source", "minute", "--bar-size", str(bar_size)], start_date, end_date),
         )
 
 
@@ -352,39 +338,30 @@ def update_stock_financial(args, logger):
     start_date = args.start_date or bj_today()
     end_date = args.end_date or bj_today()
 
-    financial_downloaders = [
-        IncomeDownloader,
-        BalanceSheetDownloader,
-        CashFlowDownloader,
-    ]
-    for date in iter_calendar_dates(start_date, end_date):
-        if not is_financial_statement_period(date):
-            logger.info(f"skip stock_financial {date}: not a financial statement period")
-            continue
-        for downloader_cls in financial_downloaders:
-            run_task(
-                logger,
-                f"{downloader_cls.__name__}_incremental_{date}",
-                lambda cls=downloader_cls, d=date: cls().sync(mode="incremental", target_date=d),
-            )
+    periods = report_periods(start_date, end_date, preceding=2 if args.mode == "incremental" else 0)
+    for cls in (IncomeDownloader, BalanceSheetDownloader, CashFlowDownloader):
+        run_task(logger, cls.__name__, lambda cls=cls: cls().sync_periods(periods, end_date))
+
+
+def update_stock_earnings(args, logger):
+    start = args.start_date or bj_today()
+    end = args.end_date or bj_today()
+    queries = ([{"period": p} for p in report_periods(start, end)] if args.mode == "historical"
+               else [{"ann_date": d} for d in iter_calendar_dates(start, end)])
+    for cls in (ForecastDownloader, ExpressDownloader):
+        run_task(logger, cls.__name__, lambda cls=cls: cls().sync_queries(queries, cutoff=end))
 
 
 def update_stock_mainbz(args, logger):
     start_date = args.start_date or bj_today()
     end_date = args.end_date or bj_today()
 
-    for date in iter_calendar_dates(start_date, end_date):
-        periods = mainbz_periods_for_check_date(date)
-        if not periods:
-            continue
+    periods = (report_periods(start_date, end_date) if args.mode == "historical" else
+               [p for d in iter_calendar_dates(start_date, end_date) for p in mainbz_periods_for_check_date(d)])
+    if periods:
+        downloader = MainBusinessDownloader()
         for period in periods:
-            run_task(
-                logger,
-                f"MainBusinessDownloader_incremental_{date}_{period}",
-                lambda p=period: MainBusinessDownloader().sync(
-                    mode="incremental", target_date=p
-                ),
-            )
+            run_task(logger, f"mainbz_{period}", lambda p=period: downloader.sync(mode="incremental", target_date=p))
 
 
 def update_stock_dividend(args, logger):
@@ -503,12 +480,14 @@ def update_fund_basic(args, logger):
 def update_fund_portfolio(args, logger):
     start_date = args.start_date or bj_today()
     end_date = args.end_date or bj_today()
-    for date in iter_calendar_dates(start_date, end_date):
-        if not is_financial_statement_period(date):
-            logger.info(f"skip fund_portfolio {date}: not a financial statement period")
-            continue
-        run_task(logger, f"fund_portfolio_incremental_{date}",
-                 lambda d=date: FundPortfolioDownloader().sync(mode="incremental", target_date=d))
+    downloader = FundPortfolioDownloader()
+    if args.mode == "historical":
+        run_task(logger, "fund_portfolio_historical", lambda: downloader.sync(
+            mode="historical", start_date=start_date, end_date=end_date))
+    else:
+        for period in report_periods(start_date, end_date, preceding=1):
+            run_task(logger, f"fund_portfolio_incremental_{period}", lambda p=period: downloader.sync(
+                mode="incremental", target_date=p, end_date=end_date))
 
 
 def update_fund_dated(args, logger, downloader_class):
@@ -545,6 +524,7 @@ GROUPS = {
     "stock_minute": update_stock_minute,
     "stock_derived_bar": update_stock_derived_bar,
     "stock_financial": update_stock_financial,
+    "stock_earnings": update_stock_earnings,
     "stock_mainbz": update_stock_mainbz,
     "stock_dividend": update_stock_dividend,
     "stock_alt": update_stock_alt,
@@ -571,6 +551,119 @@ DEFAULT_GROUPS = [
     "future_minute",
 ]
 
+FACTOR_INPUT_GROUPS = [
+    "calendar", "stock_static", "index_static", "fund_basic", "index_daily", "index_weight",
+    "stock_daily", "stock_minute", "stock_financial", "stock_earnings", "stock_dividend",
+    "stock_mainbz", "stock_alt", "fund_portfolio",
+]
+DERIVED_GROUPS = {
+    "stock_consensus": ("derive-consensus", []),
+    "stock_barra": ("barra-run", ["--asset", "stock", "--frequency", "daily"]),
+    **{name: (f"derive-{name}", ["--asset", "stock"]) for name in (
+        "gfzq-intraday-daily", "market-difficulty", "fundamental-lfq", "analyst-coverage",
+        "analyst-gat-inputs", "hist-concepts", "lstm-graph", "stock-events", "stock-relations",
+        "chip-age", "chip-dist-tcn", "logsigrnn", "minute-logsig", "logsig-price", "gsm-alpha",
+        "amount-bar-multiwindow", "logsig",
+    )},
+}
+HDFS_DOWNLOAD_GROUPS = set(FACTOR_INPUT_GROUPS) | {"stock_trade_filter", "index_industry_daily"}
+
+
+def run_derivation(args, command, options, start, end):
+    if args.hdfs_deployment:
+        runner = [str(Path(args.hdfs_deployment).resolve() / "submit.sh"), "--executor", "direct"]
+    else:
+        runner = [sys.executable, str(Path(project_root) / "scripts/yq.py")]
+    subprocess.run([*runner, command, *options, "--start-date", start, "--end-date", end],
+                   cwd=project_root, check=True)
+
+
+def execute_hdfs(args, groups, logger):
+    config = ConfigManager().config
+    paths = config["paths"]
+    for key, value in paths.items():
+        if key.endswith("_dir") and (Path(value).is_absolute() or ".." in Path(value).parts or "\\" in value):
+            raise ValueError(f"HDFS staging requires a relative POSIX paths.{key}")
+    previous = paths["base_data_dir"]
+    try:
+        with hdfs_deployment(args.hdfs_deployment, Path(project_root) / "tmp") as (fs, prefix, stage):
+            for group in groups:
+                if group not in HDFS_DOWNLOAD_GROUPS:
+                    continue
+                windows = [(args.start_date, args.end_date)]
+                if group in {"stock_daily", "stock_minute", "stock_trade_filter"}:
+                    windows = date_windows(args.start_date, args.end_date, 31)
+                for start, end in windows:
+                    paths["base_data_dir"] = str(stage)
+                    seeded = []
+
+                    def seed(relative, required=True, publish=False):
+                        key = f"{prefix}/{relative}"
+                        if fs.exists(key):
+                            local = stage / relative
+                            fs.download(key, local)
+                            if not publish:
+                                seeded.append(local)
+                        elif required:
+                            raise FileNotFoundError(key)
+
+                    dependent = {"stock_daily", "stock_minute", "stock_trade_filter", "stock_dividend", "stock_alt"}
+                    if group == "calendar":
+                        for exchange in config["exchanges"]["supported"]:
+                            seed(f"{paths['calendar_dir']}/trade_cal_{exchange}.parquet", required=False, publish=True)
+                    if group in dependent:
+                        seed(f"{paths['calendar_dir']}/trade_cal_SSE.parquet")
+                    if group in {"stock_daily", "stock_minute", "stock_trade_filter"}:
+                        from data_manager.core.daily_storage import daily_file_path
+                        import pandas as pd
+                        cal = pd.read_parquet(seeded[0])
+                        days = cal.loc[cal.is_open.eq(1), "cal_date"].astype(str).str.replace("-", "", regex=False)
+                        days = days[days.between(start, end)].tolist()
+                        for day in days if group != "stock_daily" else ():
+                            if group == "stock_minute" and fs.exists(f"{prefix}/{daily_file_path(paths['stock_minute_dir'], day)}"):
+                                placeholder = stage / daily_file_path(paths["stock_minute_dir"], day)
+                                placeholder.parent.mkdir(parents=True, exist_ok=True)
+                                placeholder.touch()
+                                seeded.append(placeholder)
+                                continue
+                            seed(daily_file_path(paths["stock_daily_pv_dir"], day))
+                            if group == "stock_trade_filter":
+                                seed(daily_file_path(paths["stock_daily_limit_dir"], day))
+                                seed(daily_file_path(paths["st_list_dir"], day), required=False)
+                        if group == "stock_minute":
+                            seed(f"{paths['stock_info_dir']}/stock_basic.parquet")
+                    if group == "calendar":
+                        args_for_window = argparse.Namespace(**vars(args))
+                    else:
+                        args_for_window = argparse.Namespace(**{**vars(args), "start_date": start, "end_date": end})
+                    GROUPS[group](args_for_window, logger)
+                    required = {
+                        "stock_daily": ("stock_daily_pv_dir", "stock_adj_factor_dir", "stock_daily_limit_dir",
+                                        "stock_daily_basic_dir", "stock_moneyflow_dir", "stock_trade_filter_dir"),
+                        "stock_minute": ("stock_minute_dir",),
+                        "stock_trade_filter": ("stock_trade_filter_dir",),
+                    }.get(group, ())
+                    for key in required:
+                        missing = [day for day in days if not (stage / daily_file_path(paths[key], day)).is_file()]
+                        if missing:
+                            raise ValueError(f"{group}: incomplete {key}; missing dates {missing[:8]}")
+                    for local in seeded:
+                        local.unlink()
+                    publish_stage(fs, prefix, stage, paths)
+                    if stage.exists():
+                        shutil.rmtree(stage)
+    finally:
+        paths["base_data_dir"] = previous
+
+
+def date_windows(start, end, length):
+    current = datetime.strptime(start, "%Y%m%d")
+    stop = datetime.strptime(end, "%Y%m%d")
+    while current <= stop:
+        last = min(stop, current + timedelta(days=length - 1))
+        yield current.strftime("%Y%m%d"), last.strftime("%Y%m%d")
+        current = last + timedelta(days=1)
+
 
 def parse_args():
     parser = argparse.ArgumentParser(
@@ -581,8 +674,8 @@ def parse_args():
     parser.add_argument(
         "--groups",
         nargs="+",
-        choices=sorted(GROUPS.keys()) + ["all"],
-        default=DEFAULT_GROUPS,
+        choices=sorted(set(GROUPS) | set(DERIVED_GROUPS) | {"all", "factor_inputs"}),
+        default=None,
         help="Task groups to run. Defaults to the main A-share and futures pipeline.",
     )
     parser.add_argument(
@@ -612,20 +705,74 @@ def parse_args():
     )
     parser.add_argument(
         "--derived-bar-sizes",
-        default="5,15",
-        help="Comma-separated stock derived minute bar sizes for --groups stock_derived_bar; default: 5,15.",
+        default="5,15,30",
+        help="Comma-separated stock derived minute bar sizes; default: 5,15,30.",
     )
-    return parser.parse_args()
+    parser.add_argument("--mode", choices=["incremental", "historical"], default="incremental")
+    parser.add_argument("--with-derived", action="store_true", help="Also generate stock derived datasets after raw updates.")
+    parser.add_argument("--hdfs-deployment", help="External deployment directory containing cluster.toml and submit.sh.")
+    parser.add_argument("--plan", action="store_true", help="Print the task plan without API calls or writes.")
+    parser.add_argument("--compact-index-daily", action="store_true", help="Merge legacy index day files into annual files, then delete the verified day directories. No API calls.")
+    args = parser.parse_args()
+    if args.compact_index_daily and (args.groups or args.plan or args.start_date or args.end_date):
+        parser.error("--compact-index-daily is a standalone storage migration")
+    selected = args.groups or (["factor_inputs"] if args.start_date or args.end_date else DEFAULT_GROUPS)
+    args.factor_inputs = "factor_inputs" in selected
+    args.groups = list(dict.fromkeys(group for name in selected for group in (
+        FACTOR_INPUT_GROUPS if name == "factor_inputs" else list(GROUPS) if name == "all" else [name])))
+    if args.with_derived:
+        args.groups = list(dict.fromkeys([*args.groups, "stock_derived_bar", *DERIVED_GROUPS]))
+    if args.factor_inputs or args.mode == "historical" or (args.hdfs_deployment and not args.compact_index_daily) or set(args.groups) & set(DERIVED_GROUPS):
+        if not args.start_date or not args.end_date:
+            parser.error("this update requires both --start-date and --end-date")
+    for value in (args.start_date, args.end_date, args.calendar_end_date):
+        if value is not None:
+            try:
+                if datetime.strptime(value, "%Y%m%d").strftime("%Y%m%d") != value:
+                    raise ValueError()
+            except ValueError:
+                parser.error(f"invalid YYYYMMDD date: {value}")
+    if args.start_date and args.end_date and args.start_date > args.end_date:
+        parser.error("--start-date must not be after --end-date")
+    if args.hdfs_deployment and not args.compact_index_daily:
+        if args.rebuild:
+            parser.error("--rebuild is for local datasets; use --mode historical to merge HDFS history")
+        unsupported = set(args.groups) - HDFS_DOWNLOAD_GROUPS - set(DERIVED_GROUPS) - {"stock_derived_bar"}
+        if unsupported:
+            parser.error(f"groups not routed to HDFS: {', '.join(sorted(unsupported))}")
+    return args
 
 
 def main():
     args = parse_args()
+    if args.compact_index_daily:
+        paths = ConfigManager().config["paths"]
+        index = paths["index_daily_dir"]
+        if args.hdfs_deployment:
+            with hdfs_deployment(args.hdfs_deployment, Path(project_root) / "tmp") as (fs, prefix, _):
+                years, days = compact_index_daily(f"{prefix}/{index}", fs=fs)
+        else:
+            years, days = compact_index_daily(Path(paths["base_data_dir"]) / index)
+        print(f"index migration complete: annual partitions={years}, daily files removed={days}")
+        return
+    if args.plan:
+        print(f"{args.mode} {args.start_date}..{args.end_date}: {', '.join(args.groups)}")
+        return
     logger = QuantLogger()
-    groups = list(GROUPS.keys()) if "all" in args.groups else args.groups
-
-    logger.info(f">>> 增量更新开始，任务组: {groups}")
-    for group in groups:
-        GROUPS[group](args, logger)
+    derived = [group for group in args.groups if group in DERIVED_GROUPS or group == "stock_derived_bar"]
+    download = [group for group in args.groups if group not in derived]
+    logger.info(f">>> {args.mode} 数据更新开始，任务组: {args.groups}")
+    if args.hdfs_deployment and download:
+        execute_hdfs(args, download, logger)
+    elif download:
+        for group in download:
+            GROUPS[group](args, logger)
+    for group in derived:
+        if group == "stock_derived_bar":
+            update_stock_derived_bar(args, logger)
+        else:
+            command, options = DERIVED_GROUPS[group]
+            run_derivation(args, command, options, args.start_date, args.end_date)
     logger.info(">>> 增量更新结束")
 
 

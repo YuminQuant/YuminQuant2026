@@ -21,6 +21,8 @@ def partition_keys(paths):
     keys[paths["fin_dividend_dir"]] = ["ts_code", "end_date", "ann_date"]
     keys[paths["fin_mainbz_dir"]] = ["ts_code", "end_date", "bz_type", "bz_code", "bz_item", "curr_type", "update_flag"]
     keys[paths["analyst_report_dir"]] = DEDUP_COLUMNS
+    keys[paths["fut_limit_dir"]] = ["ts_code", "trade_date"]
+    keys["future_data/basic/mapping"] = ["ts_code", "trade_date"]
     return {PurePosixPath(path).as_posix(): cols for path, cols in keys.items()}
 
 

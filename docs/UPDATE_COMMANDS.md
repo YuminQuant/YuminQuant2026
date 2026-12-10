@@ -6,6 +6,8 @@ Use `scripts/update_incremental.py` for recurring updates and date-range backfil
 
 日常更新或补历史缺口统一用 `scripts/update_incremental.py`。只传日期默认选 `factor_inputs`：A 股日线和分钟、基础信息与行业、指数行情及权重、三大报表、预告快报、分红、主营业务、分析师明细及基金持仓。需要同时生成一致预期、Barra、分钟聚合和 ML 使用的派生输入时加 `--with-derived`；也可通过 `--groups` 单选派生步骤。不自动训练、预测或生产因子。`--plan` 仅打印计划，不下载、不写出。
 
+Select `--groups future_inputs` for futures factor inputs, or `--groups factor_inputs future_inputs` for both markets. Futures include basic information, daily/minute quotes, limits and main-contract mappings. / 期货因子输入用 `--groups future_inputs`，两类一起更新用 `--groups factor_inputs future_inputs`。期货包括基础信息、日线和分钟、涨跌停及主力映射。
+
 ```bash
 python scripts/update_incremental.py --start-date 20261201 --end-date 20261208 --plan
 python scripts/update_incremental.py --start-date 20261201 --end-date 20261208 --mode incremental

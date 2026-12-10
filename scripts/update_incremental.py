@@ -397,19 +397,14 @@ def update_future_static(logger):
 def update_future_daily(args, logger):
     start_date = args.start_date or DEFAULT_START_DATES["future"]
     end_date = args.end_date or bj_today()
-    manifest = os.path.join(project_root, "factor_engine", "Cargo.toml")
     tasks = [
         ("future_daily", lambda: FutureDailyDownloader().sync(start_date, end_date)),
-        ("future_main_oi", lambda: subprocess.run(
-            ["cargo", "run", "--release", "--manifest-path", manifest, "--",
-             "derive-future-main-oi", "--start-date", start_date, "--end-date", end_date,
-             "--include-next-trading-day", "true"],
-            cwd=project_root, check=True,
-        )),
         ("future_limit", lambda: FutureLimitDownloader().sync(start_date, end_date)),
     ]
     for name, fn in tasks:
         run_task(logger, name, fn)
+    if not args.hdfs_deployment:
+        run_derivation(args, "derive-future-main-oi", ["--include-next-trading-day", "true"], start_date, end_date)
 
 
 def update_future_minute(args, logger):
@@ -558,6 +553,7 @@ FACTOR_INPUT_GROUPS = [
     "stock_daily", "stock_minute", "stock_financial", "stock_earnings", "stock_dividend",
     "stock_mainbz", "stock_alt", "fund_portfolio",
 ]
+FUTURE_INPUT_GROUPS = ["calendar", "future_static", "future_daily", "future_mapping", "future_minute"]
 DERIVED_GROUPS = {
     "stock_consensus": ("derive-consensus", []),
     "stock_barra": ("barra-run", ["--asset", "stock", "--frequency", "daily"]),
@@ -568,7 +564,7 @@ DERIVED_GROUPS = {
         "amount-bar-multiwindow", "logsig",
     )},
 }
-HDFS_DOWNLOAD_GROUPS = set(FACTOR_INPUT_GROUPS) | {"stock_trade_filter", "index_industry_daily"}
+HDFS_DOWNLOAD_GROUPS = set(FACTOR_INPUT_GROUPS + FUTURE_INPUT_GROUPS) | {"stock_trade_filter", "index_industry_daily"}
 
 
 def run_derivation(args, command, options, start, end):
@@ -598,7 +594,7 @@ def execute_hdfs(args, groups, logger):
                 if group not in HDFS_DOWNLOAD_GROUPS:
                     continue
                 windows = [(args.start_date, args.end_date)]
-                if group in {"stock_daily", "stock_minute", "stock_trade_filter"}:
+                if group in {"stock_daily", "stock_minute", "stock_trade_filter", "future_daily", "future_minute"}:
                     windows = date_windows(args.start_date, args.end_date, 31)
                 for start, end in windows:
                     paths["base_data_dir"] = str(stage)
@@ -621,6 +617,24 @@ def execute_hdfs(args, groups, logger):
                             seed(f"{paths['calendar_dir']}/trade_cal_{exchange}.parquet", required=False, publish=True)
                     if group in dependent:
                         seed(f"{paths['calendar_dir']}/trade_cal_SSE.parquet")
+                    if group in {"future_daily", "future_mapping"}:
+                        seed(f"{paths['calendar_dir']}/trade_cal_SHFE.parquet")
+                    if group == "future_minute":
+                        import pandas as pd
+                        from data_manager.core.daily_storage import daily_file_path
+
+                        seed(f"{paths['calendar_dir']}/trade_cal_SSE.parquet")
+                        cal = pd.read_parquet(seeded[0])
+                        days = cal.loc[cal.is_open.eq(1) & cal.cal_date.between(int(start), int(end)), "cal_date"].tolist()
+                        for day in days:
+                            minute = daily_file_path(paths["fut_minute_dir"], day)
+                            if fs.exists(f"{prefix}/{minute}"):
+                                marker = stage / minute
+                                marker.parent.mkdir(parents=True, exist_ok=True)
+                                marker.touch()
+                                seeded.append(marker)
+                            else:
+                                seed(daily_file_path(paths["fut_daily_dir"], day))
                     if group in {"stock_daily", "stock_minute", "stock_trade_filter"}:
                         from data_manager.core.daily_storage import daily_file_path
                         import pandas as pd
@@ -669,6 +683,7 @@ def execute_hdfs(args, groups, logger):
                         "stock_daily": primary if group == "stock_daily" else (),
                         "stock_minute": ("stock_minute_dir",),
                         "stock_trade_filter": ("stock_trade_filter_dir",),
+                        "future_minute": ("fut_minute_dir",),
                     }.get(group, ())
                     for key in required:
                         missing = [day for day in days if not (stage / daily_file_path(paths[key], day)).is_file()
@@ -702,7 +717,7 @@ def parse_args():
     parser.add_argument(
         "--groups",
         nargs="+",
-        choices=sorted(set(GROUPS) | set(DERIVED_GROUPS) | {"all", "factor_inputs"}),
+        choices=sorted(set(GROUPS) | set(DERIVED_GROUPS) | {"all", "factor_inputs", "future_inputs"}),
         default=None,
         help="Task groups to run. Defaults to the main A-share and futures pipeline.",
     )
@@ -745,9 +760,10 @@ def parse_args():
     if args.compact_index_daily and (args.groups or args.plan or args.start_date or args.end_date):
         parser.error("--compact-index-daily is a standalone storage migration")
     selected = args.groups or (["factor_inputs"] if args.start_date or args.end_date else DEFAULT_GROUPS)
-    args.factor_inputs = "factor_inputs" in selected
+    args.factor_inputs = bool({"factor_inputs", "future_inputs"} & set(selected))
     args.groups = list(dict.fromkeys(group for name in selected for group in (
-        FACTOR_INPUT_GROUPS if name == "factor_inputs" else list(GROUPS) if name == "all" else [name])))
+        FACTOR_INPUT_GROUPS if name == "factor_inputs" else FUTURE_INPUT_GROUPS if name == "future_inputs"
+        else list(GROUPS) if name == "all" else [name])))
     if args.with_derived:
         args.groups = list(dict.fromkeys([*args.groups, "stock_derived_bar", *DERIVED_GROUPS]))
     if args.factor_inputs or args.mode == "historical" or (args.hdfs_deployment and not args.compact_index_daily) or set(args.groups) & set(DERIVED_GROUPS):
@@ -803,6 +819,8 @@ def main():
         for key in ("rate_limits", "page_limits"):
             api[key] = {**defaults["api"].get(key, {}), **api.get(key, {})}
         execute_hdfs(args, download, logger)
+        if "future_daily" in download:
+            run_derivation(args, "derive-future-main-oi", ["--include-next-trading-day", "true"], args.start_date, args.end_date)
     elif download:
         for group in download:
             GROUPS[group](args, logger)

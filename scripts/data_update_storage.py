@@ -103,8 +103,8 @@ def compact_index_daily(root, *, fs=None):
 
         def entries(path, directories):
             infos = fs.fs.get_file_info(afs.FileSelector(fs.path(str(path))))
-            return sorted(path / PurePosixPath(i.path).name for i in infos
-                          if (i.is_dir if directories else i.is_file))
+            kind = afs.FileType.Directory if directories else afs.FileType.File
+            return sorted(path / PurePosixPath(i.path).name for i in infos if i.type == kind)
 
         def remove(path):
             fs.remove(str(path), str(path))

@@ -339,19 +339,9 @@ config = "factors/decomp_gru_daily.toml"
 tags = ["e2e", "HCZQ", "decomp_gru", "price_volume", "size_grouped", "daily_bar", "ic_loss", "decomp_gru_daily"]
 
 [[factors]]
-factor_id = "decomp_gru_daily_mse"
-config = "factors/decomp_gru_daily_mse.toml"
-tags = ["e2e", "HCZQ", "decomp_gru", "price_volume", "size_grouped", "daily_bar", "weighted_mse", "deprecated", "decomp_gru_daily_mse"]
-
-[[factors]]
 factor_id = "decomp_grn_daily"
 config = "factors/decomp_grn_daily.toml"
 tags = ["e2e", "HCZQ", "decomp_grn", "price_volume", "size_grouped", "daily_bar", "ic_loss", "decomp_grn_daily"]
-
-[[factors]]
-factor_id = "decomp_grn_daily_mse"
-config = "factors/decomp_grn_daily_mse.toml"
-tags = ["e2e", "HCZQ", "decomp_grn", "price_volume", "size_grouped", "daily_bar", "weighted_mse", "deprecated", "decomp_grn_daily_mse"]
 
 [[factors]]
 factor_id = "decomp_grn_30m"

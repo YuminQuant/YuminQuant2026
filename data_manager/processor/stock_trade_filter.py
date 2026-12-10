@@ -51,12 +51,13 @@ class StockTradeFilterBuilder:
         )
         return df_cal.loc[mask, "cal_date"].astype(str).tolist()
 
-    def sync(self, start_date="20090101", target_end_date=None):
+    def sync(self, start_date="20090101", target_end_date=None, dates=None):
         target_end_date = target_end_date or self._default_end_date()
         self.logger.info(
             f"=== build stock trade filter: {start_date} -> {target_end_date} ==="
         )
-        dates = self._get_trade_dates(str(start_date), str(target_end_date))
+        if dates is None:
+            dates = self._get_trade_dates(str(start_date), str(target_end_date))
         written = 0
         for date in tqdm(dates, desc="stock_trade_filter", mininterval=10.0, ascii=True):
             try:

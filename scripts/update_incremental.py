@@ -293,6 +293,8 @@ def update_stock_daily(args, logger):
         ("stock_st", lambda: StDownloader().sync(args.start_date or DEFAULT_START_DATES["stock_st"], end_date)),
         ("stock_trade_filter", lambda: StockTradeFilterBuilder().sync(start_date, end_date)),
     ]
+    if getattr(args, "skip_trade_filter", False):
+        tasks.pop()
     for name, fn in tasks:
         run_task(logger, name, fn)
 
@@ -303,7 +305,7 @@ def update_stock_trade_filter(args, logger):
     run_task(
         logger,
         "stock_trade_filter",
-        lambda: StockTradeFilterBuilder().sync(start_date, end_date),
+        lambda: StockTradeFilterBuilder().sync(start_date, end_date, dates=getattr(args, "trade_filter_dates", None)),
     )
 
 
@@ -585,6 +587,9 @@ def execute_hdfs(args, groups, logger):
         if key.endswith("_dir") and (Path(value).is_absolute() or ".." in Path(value).parts or "\\" in value):
             raise ValueError(f"HDFS staging requires a relative POSIX paths.{key}")
     previous = paths["base_data_dir"]
+    if "stock_daily" in groups and "stock_trade_filter" not in groups:
+        groups = list(groups)
+        groups.insert(groups.index("stock_daily") + 1, "stock_trade_filter")
     try:
         with hdfs_deployment(args.hdfs_deployment, Path(project_root) / "tmp") as (fs, prefix, stage):
             for group in groups:
@@ -596,6 +601,7 @@ def execute_hdfs(args, groups, logger):
                 for start, end in windows:
                     paths["base_data_dir"] = str(stage)
                     seeded = []
+                    trade_filter_dates = []
 
                     def seed(relative, required=True, publish=False):
                         key = f"{prefix}/{relative}"
@@ -617,9 +623,26 @@ def execute_hdfs(args, groups, logger):
                         from data_manager.core.daily_storage import daily_file_path
                         import pandas as pd
                         cal = pd.read_parquet(seeded[0])
+                        cal_dates = cal["cal_date"].astype(str).str.replace("-", "", regex=False)
+                        if not {start, end} <= set(cal_dates):
+                            raise ValueError(f"SSE calendar does not cover {start}..{end}")
                         days = cal.loc[cal.is_open.eq(1), "cal_date"].astype(str).str.replace("-", "", regex=False)
                         days = days[days.between(start, end)].tolist()
+                        primary = ("stock_daily_pv_dir", "stock_adj_factor_dir", "stock_daily_limit_dir",
+                                   "stock_daily_basic_dir", "stock_moneyflow_dir")
+                        if group == "stock_daily":
+                            # These downloaders only inspect the names when skipping existing days.
+                            for key in (*primary, "stock_suspend_dir", "st_list_dir"):
+                                for day in days:
+                                    relative = daily_file_path(paths[key], day)
+                                    if fs.exists(f"{prefix}/{relative}"):
+                                        marker = stage / relative
+                                        marker.parent.mkdir(parents=True, exist_ok=True)
+                                        marker.touch()
+                                        seeded.append(marker)
                         for day in days if group != "stock_daily" else ():
+                            if group == "stock_trade_filter" and fs.exists(f"{prefix}/{daily_file_path(paths['stock_trade_filter_dir'], day)}"):
+                                continue
                             if group == "stock_minute" and fs.exists(f"{prefix}/{daily_file_path(paths['stock_minute_dir'], day)}"):
                                 placeholder = stage / daily_file_path(paths["stock_minute_dir"], day)
                                 placeholder.parent.mkdir(parents=True, exist_ok=True)
@@ -628,6 +651,7 @@ def execute_hdfs(args, groups, logger):
                                 continue
                             seed(daily_file_path(paths["stock_daily_pv_dir"], day))
                             if group == "stock_trade_filter":
+                                trade_filter_dates.append(day)
                                 seed(daily_file_path(paths["stock_daily_limit_dir"], day))
                                 seed(daily_file_path(paths["st_list_dir"], day), required=False)
                         if group == "stock_minute":
@@ -635,16 +659,18 @@ def execute_hdfs(args, groups, logger):
                     if group == "calendar":
                         args_for_window = argparse.Namespace(**vars(args))
                     else:
-                        args_for_window = argparse.Namespace(**{**vars(args), "start_date": start, "end_date": end})
+                        args_for_window = argparse.Namespace(**{**vars(args), "start_date": start, "end_date": end,
+                                                               "trade_filter_dates": trade_filter_dates,
+                                                               "skip_trade_filter": group == "stock_daily"})
                     GROUPS[group](args_for_window, logger)
                     required = {
-                        "stock_daily": ("stock_daily_pv_dir", "stock_adj_factor_dir", "stock_daily_limit_dir",
-                                        "stock_daily_basic_dir", "stock_moneyflow_dir", "stock_trade_filter_dir"),
+                        "stock_daily": primary if group == "stock_daily" else (),
                         "stock_minute": ("stock_minute_dir",),
                         "stock_trade_filter": ("stock_trade_filter_dir",),
                     }.get(group, ())
                     for key in required:
-                        missing = [day for day in days if not (stage / daily_file_path(paths[key], day)).is_file()]
+                        missing = [day for day in days if not (stage / daily_file_path(paths[key], day)).is_file()
+                                   and not fs.exists(f"{prefix}/{daily_file_path(paths[key], day)}")]
                         if missing:
                             raise ValueError(f"{group}: incomplete {key}; missing dates {missing[:8]}")
                     for local in seeded:

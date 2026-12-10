@@ -1,0 +1,48 @@
+asset_class = "stock"
+strategy_id = "strategy_003_csi500_v1"
+strategy_class = "stock::strategy_003"
+start_date = 20190103
+end_date = 20261208
+initial_cash = 50000000.0
+
+[clock]
+bar_frequency = "minute"
+
+[execution]
+respect_price_limits = true
+price_limit_mode = "minute_open"
+fill_price = "next_open"
+buy_commission_bps = 2.1
+sell_commission_bps = 2.1
+stamp_tax_bps = 5.0
+min_commission = 5.0
+slippage_bps = 0.0
+lot_size = 100
+
+[paths]
+model_root = "data/models"
+
+[output]
+detail = false
+
+[strategy]
+rebalance_days = 20
+risk_profile = "public_50m"
+alpha_mode = "rank_models"
+signal_models = "mdl_000046, mdl_000047, mdl_000048"
+one_way_turnover_limit = 0.50
+min_trade_fraction_of_initial_cash = 0
+rebalance_offset = 0
+
+# Fractions of equity, or standardized CNE6 exposure for style_deviation_limit.
+min_stock_weight = 0.98
+min_member_weight = 0.80
+stock_weight_cap = 0.02
+stock_active_weight_limit = 0.01
+member_active_only = true
+industry_deviation_limit = 0.05
+style_deviation_limit = 0.30
+all_style_constraints = true
+tracking_error_limit = 0.07
+exclude_st = true
+index_bands = false

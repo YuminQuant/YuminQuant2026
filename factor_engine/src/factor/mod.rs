@@ -36,6 +36,10 @@ pub trait Factor: Send + Sync {
         self.spec().registry_key()
     }
 
+    fn can_split_provider_batch(&self) -> bool {
+        false
+    }
+
     fn update_policy(&self) -> FactorUpdatePolicy {
         FactorUpdatePolicy::Daily
     }

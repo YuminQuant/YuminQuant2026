@@ -1,8 +1,7 @@
-use crate::core::{AssetClass, FactorContext, FactorSeries, FactorSpec, Frequency, Lookback};
-use crate::data::DataPool;
-use crate::error::Result;
+use super::windowed::{self, WindowVariant, WINDOWS};
+use crate::core::{AssetClass, FactorSpec, Frequency, Lookback};
 use crate::factor::future::minute_input::{
-    compute_future_minute, compute_future_minute_many, future_minute_request, FutureMinuteField,
+    FutureMinuteField,
     FutureMinuteField::{ContractDiff, Raw},
 };
 use crate::factor::future::rolling::{atr, rolling_ema, with_atr};
@@ -25,189 +24,117 @@ enum Signal {
     Band(BandSignal, usize),
     PriorRange(usize),
     VolumeOiEfficiency(usize, usize),
-    MacdMomentum,
+    MacdMomentum(usize, usize, usize),
 }
 
 use BandSignal::*;
 use Signal::*;
 
-const FIRST_ID: usize = 26;
-const SIGNALS: [Signal; 26] = [
-    KamaSpread(15),
-    KamaSpread(30),
-    SignedEfficiency(5),
-    SignedEfficiency(15),
-    SignedEfficiency(30),
-    Band(Sigmoid, 5),
-    Band(Sigmoid, 15),
-    Band(Sigmoid, 30),
-    Band(Proximity, 5),
-    Band(Proximity, 15),
-    Band(Proximity, 30),
-    Band(Breakout, 5),
-    Band(Breakout, 15),
-    Band(Breakout, 30),
-    Band(UpperSlope, 5),
-    Band(UpperSlope, 15),
-    Band(UpperSlope, 30),
-    Band(LowerSlope, 5),
-    Band(LowerSlope, 15),
-    Band(LowerSlope, 30),
-    PriorRange(5),
-    PriorRange(15),
-    PriorRange(30),
-    VolumeOiEfficiency(5, 15),
-    VolumeOiEfficiency(15, 30),
-    MacdMomentum,
+const FORMULAS: [(usize, &str, Signal, &str, &str); 10] = [
+    (12, "kama_atr_spread", KamaSpread(0), "MA", "Finite-window KAMA minus EMA, scaled by ATR."),
+    (13, "signed_efficiency", SignedEfficiency(0), "efficiency", "Signed Kaufman price efficiency."),
+    (14, "band_sigmoid", Band(Sigmoid, 0), "MA", "Difference of sigmoid distances to upper and lower Bollinger bands."),
+    (15, "band_proximity", Band(Proximity, 0), "MA", "Difference of exponential proximity to upper and lower Bollinger bands."),
+    (16, "band_breakout", Band(Breakout, 0), "MA", "Difference of tanh upper and lower Bollinger breakout distances."),
+    (17, "upper_band_slope", Band(UpperSlope, 0), "MA", "Upper-band proximity weighted by the ATR-scaled slope of the upper band."),
+    (18, "lower_band_slope", Band(LowerSlope, 0), "MA", "Lower-band proximity weighted by the ATR-scaled slope of the lower band."),
+    (19, "prior_range_position", PriorRange(0), "price_location", "Close position relative to the preceding high-low range, excluding the current bar."),
+    (20, "volume_oi_efficiency", VolumeOiEfficiency(0, 0), "price_volume", "Kaufman efficiency weighted by price direction, volume ratio and directional open interest."),
+    (21, "macd_momentum", MacdMomentum(0, 0, 0), "MACD", "ATR-scaled tanh MACD momentum with histogram confirmation."),
 ];
 const OHLC: &[FutureMinuteField] = &[Raw("close"), Raw("high"), Raw("low")];
 const CLOSE: &[FutureMinuteField] = &[Raw("close")];
 const CLOSE_VOLUME_OI_CHANGE: &[FutureMinuteField] =
     &[Raw("close"), Raw("vol"), ContractDiff("oi")];
-const MACD_FAST: usize = 15;
-const MACD_SLOW: usize = 30;
-const MACD_SIGNAL: usize = 5;
 
 impl Signal {
-    fn inputs(self) -> (&'static [FutureMinuteField], usize) {
+    fn parameters(self, n: usize) -> Self {
         match self {
-            KamaSpread(n) | Band(UpperSlope | LowerSlope, n) => (OHLC, 2 * n - 1),
-            Band(_, n) | PriorRange(n) => (OHLC, n),
-            SignedEfficiency(n) => (CLOSE, n),
-            VolumeOiEfficiency(_, slow) => (CLOSE_VOLUME_OI_CHANGE, slow),
-            MacdMomentum => (OHLC, MACD_SLOW + MACD_SIGNAL - 2),
+            KamaSpread(_) => KamaSpread(n),
+            SignedEfficiency(_) => SignedEfficiency(n),
+            Band(kind, _) => Band(kind, n),
+            PriorRange(_) => PriorRange(n),
+            VolumeOiEfficiency(..) => VolumeOiEfficiency(n, if n == 5 { 3 * n } else { 2 * n }),
+            MacdMomentum(..) => MacdMomentum(n, 2 * n, n.div_ceil(3)),
         }
     }
 
-    fn description(self) -> String {
+    fn fields(self) -> &'static [FutureMinuteField] {
         match self {
-            KamaSpread(n) => format!(
-                "{n}-bar finite-window KAMA minus finite-window EMA, divided by {n}-bar ATR."
-            ),
-            SignedEfficiency(n) => {
-                format!("Sign of {n}-bar return times Kaufman efficiency over {n} price changes.")
+            SignedEfficiency(_) => CLOSE,
+            VolumeOiEfficiency(..) => CLOSE_VOLUME_OI_CHANGE,
+            _ => OHLC,
+        }
+    }
+
+    fn window_detail(self) -> (usize, String) {
+        match self {
+            KamaSpread(n) => (2 * n - 1, format!("KAMA seed and update stages each {n}; ER, EMA and ATR each {n} bars. KAMA fast/slow smoothing endpoints fixed at 2/30.")),
+            SignedEfficiency(n) => (n, format!("Return lag and efficiency window both {n} bars.")),
+            Band(UpperSlope | LowerSlope, n) => (2 * n - 1, format!("Bollinger statistics, ATR and band lag each {n} bars. Band width 1.5 population standard deviations.")),
+            Band(_, n) => (n, format!("Bollinger statistics and ATR each {n} bars. Band width 1.5 population standard deviations.")),
+            PriorRange(n) => (n, format!("The preceding {n} high-low observations, excluding the evaluation bar.")),
+            VolumeOiEfficiency(fast, slow) => (slow, format!("Fast price and volume {fast}; slow ER, volume and OI {slow}. Slow = 3 × main at 5, otherwise 2 × main.")),
+            MacdMomentum(fast, slow, signal) => (slow + signal - 2, format!("Fast EMA {fast}; slow EMA and ATR 2 × main = {slow}; signal EMA ceil(main / 3) = {signal}.")),
+        }
+    }
+
+    fn evaluate(self, inputs: &[Vec<Option<f64>>]) -> Vec<Option<f64>> {
+        let close = &inputs[0];
+        match self {
+            KamaSpread(n) => kama_spread(close, &inputs[1], &inputs[2], n),
+            SignedEfficiency(n) => signed_efficiency(close, n),
+            Band(kind, n) => BandInputs::new(close, &inputs[1], &inputs[2], n).evaluate(kind),
+            PriorRange(n) => prior_range(close, &inputs[1], &inputs[2], n),
+            VolumeOiEfficiency(fast, slow) => {
+                volume_oi_efficiency(close, &inputs[1], &inputs[2], fast, slow)
             }
-            Band(kind, n) => {
-                let formula = match kind {
-                    Sigmoid => "sigmoid((U-C)/ATR) - sigmoid((C-L)/ATR)",
-                    Proximity => "exp(-abs(C-U)/ATR) - exp(-abs(C-L)/ATR)",
-                    Breakout => "tanh(max(C-U,0)/ATR) - tanh(max(L-C,0)/ATR)",
-                    UpperSlope => "exp(-abs(C-U)/ATR) * tanh((U-U_lag)/ATR)",
-                    LowerSlope => "exp(-abs(C-L)/ATR) * tanh((L-L_lag)/ATR)",
-                };
-                format!("{formula}; {n}-bar Bollinger bands (1.5 population standard deviations), ATR and band lag.")
+            MacdMomentum(fast, slow, signal) => {
+                macd_momentum(close, &inputs[1], &inputs[2], fast, slow, signal)
             }
-            PriorRange(n) => format!(
-                "Close position in the previous {n}-bar high-low range, excluding the current bar."
-            ),
-            VolumeOiEfficiency(fast, slow) => format!(
-                "{slow}-bar Kaufman efficiency times {fast}-bar price direction, weighted by the sign of the {fast}/{slow}-bar volume ratio and direction-adjusted {slow}-bar open interest change."
-            ),
-            MacdMomentum => format!(
-                "M * (1 + 0.5 * M * A), where M and A are tanh of MACD ({MACD_FAST}, {MACD_SLOW}, {MACD_SIGNAL}) DIF and histogram divided by {MACD_SLOW}-bar ATR."
-            ),
         }
     }
 }
 
-struct TrendFactor(usize);
-
-pub(super) fn create(index: usize) -> Box<dyn Factor> {
-    Box::new(TrendFactor(index))
-}
-
-fn id(index: usize) -> String {
-    format!("yq_{:03}", FIRST_ID + index)
-}
-
-fn spec(index: usize) -> FactorSpec {
-    let signal = SIGNALS[index];
-    let tag = match signal {
-        KamaSpread(_) | Band(..) => "MA",
-        SignedEfficiency(_) => "efficiency",
-        PriorRange(_) => "price_location",
-        VolumeOiEfficiency(..) => "price_volume",
-        MacdMomentum => "MACD",
-    };
-    FactorSpec {
-        id: id(index),
-        aliases: Vec::new(),
-        name: id(index),
-        asset_class: AssetClass::Future,
-        frequency: Frequency::Minute1,
-        version: "0.1.0".into(),
-        tags: vec![tag.into()],
-        description: signal.description(),
-        dependencies: vec![future_minute_request(signal.inputs().0)],
-        intraday_raw_dependencies: Vec::new(),
-        lookback: Lookback { trading_days: 3 },
-    }
-}
-
-impl Factor for TrendFactor {
-    fn spec(&self) -> FactorSpec {
-        spec(self.0)
-    }
-
-    fn compute_provider_key(&self) -> String {
-        match SIGNALS[self.0] {
-            Band(_, window) => format!("future-minute-yq-bands-{window}"),
-            _ => self.spec().registry_key(),
-        }
-    }
-
-    fn compute(&self, context: &FactorContext, data: &DataPool) -> Result<FactorSeries> {
-        let signal = SIGNALS[self.0];
-        let (fields, history) = signal.inputs();
-        compute_future_minute(self.spec(), context, data, fields, history, |inputs| {
-            let close = &inputs[0];
-            match signal {
-                KamaSpread(n) => kama_spread(close, &inputs[1], &inputs[2], n),
-                SignedEfficiency(n) => signed_efficiency(close, n),
-                Band(kind, n) => BandInputs::new(close, &inputs[1], &inputs[2], n).evaluate(kind),
-                PriorRange(n) => prior_range(close, &inputs[1], &inputs[2], n),
-                VolumeOiEfficiency(fast, slow) => {
-                    volume_oi_efficiency(close, &inputs[1], &inputs[2], fast, slow)
+pub(super) fn register(factors: &mut Vec<Box<dyn Factor>>) {
+    for (number, alias, formula, tag, description) in FORMULAS {
+        let variants = WINDOWS
+            .into_iter()
+            .map(|n| {
+                let (history_bars, detail) = formula.parameters(n).window_detail();
+                WindowVariant {
+                    n,
+                    history_bars,
+                    detail,
                 }
-                MacdMomentum => macd_momentum(close, &inputs[1], &inputs[2]),
-            }
-        })
-    }
-
-    fn compute_many(
-        &self,
-        requested_ids: &[String],
-        context: &FactorContext,
-        data: &DataPool,
-    ) -> Result<Vec<FactorSeries>> {
-        let Band(_, window) = SIGNALS[self.0] else {
-            return if requested_ids.contains(&id(self.0)) {
-                Ok(vec![self.compute(context, data)?])
-            } else {
-                Ok(Vec::new())
-            };
-        };
-        let outputs: Vec<_> = SIGNALS
-            .iter()
-            .enumerate()
-            .filter_map(|(index, &signal)| match signal {
-                Band(kind, n) if n == window && requested_ids.contains(&id(index)) => {
-                    Some((index, kind))
-                }
-                _ => None,
             })
             .collect();
-        let Some(history) = outputs.iter().map(|&(i, _)| SIGNALS[i].inputs().1).max() else {
-            return Ok(Vec::new());
+        let id = format!("yq_{number:03}");
+        let template = FactorSpec {
+            name: id.clone(),
+            id,
+            aliases: vec![alias.to_owned()],
+            asset_class: AssetClass::Future,
+            frequency: Frequency::Minute1,
+            version: "0.2.0".into(),
+            tags: vec![tag.to_owned()],
+            description: description.to_owned(),
+            dependencies: Vec::new(),
+            intraday_raw_dependencies: Vec::new(),
+            lookback: Lookback::default(),
         };
-        let specs: Vec<_> = outputs.iter().map(|&(i, _)| spec(i)).collect();
-        compute_future_minute_many(&specs, context, data, OHLC, history, |inputs| {
-            let bands = BandInputs::new(&inputs[0], &inputs[1], &inputs[2], window);
-            outputs
-                .iter()
-                .map(|&(_, kind)| bands.evaluate(kind))
-                .collect()
-        })
+        windowed::register(
+            factors,
+            template,
+            formula.fields(),
+            variants,
+            move |inputs, windows| {
+                windows
+                    .iter()
+                    .map(|&n| formula.parameters(n).evaluate(inputs))
+                    .collect()
+            },
+        );
     }
 }
 
@@ -318,17 +245,20 @@ fn macd_momentum(
     close: &[Option<f64>],
     high: &[Option<f64>],
     low: &[Option<f64>],
+    fast: usize,
+    slow: usize,
+    signal: usize,
 ) -> Vec<Option<f64>> {
-    let dif: Vec<_> = rolling_ema(close, MACD_FAST)
+    let dif: Vec<_> = rolling_ema(close, fast)
         .into_iter()
-        .zip(rolling_ema(close, MACD_SLOW))
+        .zip(rolling_ema(close, slow))
         .map(|(fast, slow)| Some(fast? - slow?))
         .collect();
-    let dea = rolling_ema(&dif, MACD_SIGNAL);
+    let dea = rolling_ema(&dif, signal);
 
     dif.into_iter()
         .zip(dea)
-        .zip(atr(close, high, low, MACD_SLOW))
+        .zip(atr(close, high, low, slow))
         .map(|((dif, dea), range)| {
             with_atr(range, |range| {
                 let dif = dif?;

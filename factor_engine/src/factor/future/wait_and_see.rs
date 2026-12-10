@@ -1,16 +1,15 @@
-use crate::core::{AssetClass, FactorContext, FactorSeries, FactorSpec, Frequency, Lookback};
-use crate::data::DataPool;
-use crate::error::Result;
+use crate::core::{AssetClass, FactorSpec, Frequency, Lookback};
 use crate::factor::future::minute_input::{
-    compute_future_minute_many, future_minute_request, FutureMinuteField,
+    FutureMinuteField,
     FutureMinuteField::{ContinuousMinute, ContractDiff, ContractLevel},
 };
 use crate::factor::future::multiscale_volatility::Series;
 use crate::factor::future::variance_timing::close_returns;
 use crate::factor::Factor;
 
-const FIRST_ID: usize = 673;
-const WINDOWS: [usize; 3] = [5, 15, 30];
+use super::windowed::{self, WindowVariant, WINDOWS};
+
+const FIRST_ID: usize = 275;
 const C: FutureMinuteField = ContractLevel("close");
 const V: FutureMinuteField = ContractLevel("vol");
 const D: FutureMinuteField = ContractDiff("oi");
@@ -41,88 +40,64 @@ fn fields(kind: usize) -> &'static [FutureMinuteField] {
     }
 }
 
-#[derive(Clone, Copy)]
-struct WaitAndSee {
-    kind: usize,
-    variant: usize,
-}
-
-pub(super) fn create(id: usize) -> Box<dyn Factor> {
-    let offset = id - FIRST_ID;
-    Box::new(WaitAndSee {
-        kind: offset / WINDOWS.len(),
-        variant: offset % WINDOWS.len(),
-    })
-}
-
-impl Factor for WaitAndSee {
-    fn spec(&self) -> FactorSpec {
-        let (alias, description) = FACTORS[self.kind];
-        let n = WINDOWS[self.variant];
-        let id = format!(
-            "yq_{:03}",
-            FIRST_ID + self.kind * WINDOWS.len() + self.variant
-        );
-        FactorSpec {
+pub(super) fn register(factors: &mut Vec<Box<dyn Factor>>) {
+    for (kind, &(alias, description)) in FACTORS.iter().enumerate() {
+        let id = format!("yq_{:03}", FIRST_ID + kind);
+        let inputs = fields(kind);
+        let template = FactorSpec {
             name: id.clone(),
             id,
-            aliases: vec![format!("wait_{alias}_{n}m")],
+            aliases: vec![format!("wait_{alias}")],
             asset_class: AssetClass::Future,
             frequency: Frequency::Minute1,
-            version: "0.1.0".into(),
+            version: "0.2.0".into(),
             tags: vec!["wait_and_see".into()],
-            description: format!(
-                "{description} Uses {n} consecutive one-minute returns within a trading session."
-            ),
-            dependencies: vec![future_minute_request(fields(self.kind))],
+            description: description.into(),
+            dependencies: Vec::new(),
             intraday_raw_dependencies: Vec::new(),
-            lookback: Lookback { trading_days: 0 },
-        }
-    }
-
-    fn compute_provider_key(&self) -> String {
-        format!("future-minute-wait-and-see-{}", self.kind)
-    }
-
-    fn compute(&self, context: &FactorContext, data: &DataPool) -> Result<FactorSeries> {
-        Ok(self
-            .compute_many(&[self.spec().id], context, data)?
-            .remove(0))
-    }
-
-    fn compute_many(
-        &self,
-        ids: &[String],
-        context: &FactorContext,
-        data: &DataPool,
-    ) -> Result<Vec<FactorSeries>> {
-        let (specs, widths): (Vec<_>, Vec<_>) = WINDOWS
-            .iter()
-            .enumerate()
-            .filter_map(|(variant, &n)| {
-                let spec = Self { variant, ..*self }.spec();
-                ids.contains(&spec.id).then_some((spec, n))
+            lookback: Lookback::default(),
+        };
+        let variants = WINDOWS
+            .into_iter()
+            .map(|n| {
+                let detail = if kind == 4 {
+                    let restart = n / 3;
+                    let first = (n - restart).div_ceil(2);
+                    let quiet = n - first - restart;
+                    format!("Prior, quiet, and restart segments: {first}/{quiet}/{restart} bars.")
+                } else {
+                    let prior = n.div_ceil(2);
+                    format!("Prior and recent segments: {prior}/{} bars.", n - prior)
+                };
+                WindowVariant {
+                    n,
+                    history_bars: n,
+                    detail,
+                }
             })
-            .unzip();
-        if specs.is_empty() {
-            return Ok(Vec::new());
-        }
-        compute_future_minute_many(&specs, context, data, fields(self.kind), 0, |inputs| {
-            let returns = close_returns(&inputs[0], &inputs[1]);
-            widths
-                .iter()
-                .map(|&n| {
-                    (0..returns.len())
-                        .map(|i| {
-                            let end = i + 1;
-                            let start = end.checked_sub(n)?;
-                            score(self.kind, &returns[start..end], inputs, start, end)
-                                .filter(|v| v.is_finite())
-                        })
-                        .collect::<Series>()
-                })
-                .collect()
-        })
+            .collect();
+        windowed::register(
+            factors,
+            template,
+            inputs,
+            variants,
+            move |inputs, widths| {
+                let returns = close_returns(&inputs[0], &inputs[1]);
+                widths
+                    .iter()
+                    .map(|&n| {
+                        (0..returns.len())
+                            .map(|i| {
+                                let end = i + 1;
+                                let start = end.checked_sub(n)?;
+                                score(kind, &returns[start..end], inputs, start, end)
+                                    .filter(|value| value.is_finite())
+                            })
+                            .collect()
+                    })
+                    .collect()
+            },
+        );
     }
 }
 

@@ -1,23 +1,20 @@
 use std::ops::Range;
 
-use crate::core::{AssetClass, FactorContext, FactorSeries, FactorSpec, Frequency, Lookback};
-use crate::data::DataPool;
-use crate::error::Result;
+use super::windowed::{self, WindowVariant, WINDOWS};
+use crate::core::{AssetClass, FactorSpec, Frequency, Lookback};
 use crate::factor::future::minute_input::{
-    compute_future_minute_many, future_minute_request, FutureMinuteField,
+    future_minute_request, FutureMinuteField,
     FutureMinuteField::{ContractDiff, ContractLevel},
 };
-use crate::factor::future::multiscale_volatility::{
-    divide, log_return, map, zip, Series, Values, HISTORY_BARS,
-};
+use crate::factor::future::multiscale_volatility::{divide, log_return, map, zip, Series, Values};
 use crate::factor::future::soft_scoring::{scaled, sigmoid, softplus};
 use crate::factor::Factor;
 use crate::operators::cross_sectional::cs_neutralize_regression::solve_linear_system;
 use crate::operators::{ts_delay, ts_mean, ts_median, ts_quantile};
 
-const FIRST_ID: usize = 186;
+const FIRST_ID: usize = 112;
 const BASE: usize = 5;
-const MAX_WINDOW: usize = 30;
+const MAX_WINDOW: usize = WINDOWS[WINDOWS.len() - 1];
 const TAIL: f64 = 1.5;
 const HIGH_VOLUME: f64 = 1.5;
 const OI_SHOCK: f64 = 1.0;
@@ -69,14 +66,11 @@ const FACTORS: [(&str, &str); 24] = [
 
 type Windows = (usize, usize);
 
-fn windows(kind: usize) -> &'static [Windows] {
+fn prior_window(kind: usize, n: usize) -> usize {
     match kind {
-        2 | 4 => &[(5, 10), (5, 15), (10, 15)],
-        3 => &[(5, 0)],
-        9..=11 => &[(5, 0), (10, 0), (15, 0), (30, 0)],
-        12 | 14 | 18 => &[(10, 0), (15, 0)],
-        23 => &[(5, 15), (10, 15), (15, 10)],
-        _ => &[(5, 0), (10, 0), (15, 0)],
+        2 | 4 => (2 * n).min(MAX_WINDOW),
+        23 => n.max(15),
+        _ => 0,
     }
 }
 
@@ -90,117 +84,89 @@ fn fields(kind: usize) -> &'static [FutureMinuteField] {
     }
 }
 
-#[derive(Clone, Copy)]
-struct SkewFactor {
-    kind: usize,
-    variant: usize,
-    number: usize,
-}
-
-pub(super) fn create(number: usize) -> Box<dyn Factor> {
-    let mut first = FIRST_ID;
-    for kind in 1..=FACTORS.len() {
-        let end = first + windows(kind).len();
-        if (first..end).contains(&number) {
-            return Box::new(SkewFactor {
-                kind,
-                variant: number - first,
-                number,
-            });
-        }
-        first = end;
-    }
-    unreachable!("unregistered skewness factor ID")
-}
-
-impl Factor for SkewFactor {
-    fn spec(&self) -> FactorSpec {
-        let (alias, description) = FACTORS[self.kind - 1];
-        let id = format!("yq_{:03}", self.number);
-        let (n, prior) = windows(self.kind)[self.variant];
-        let suffix = if prior > 0 {
-            format!("{n}m_{prior}m")
-        } else {
-            format!("{n}m")
-        };
-        let history = match self.kind {
-            2 | 4 | 23 => format!(
-                " The recent window is {n} minutes and the preceding window is {prior} minutes."
-            ),
-            3 => format!(" Each of the three windows is {n} minutes."),
-            _ => format!(" The factor window is {n} minutes."),
-        };
-        let volume = if matches!(self.kind, 13..=16 | 21..=24) {
-            " Relative volume uses the mean of the preceding five minutes."
-        } else {
-            ""
-        };
-        let regularization = if matches!(self.kind, 12..=14 | 16..=18 | 20..=21 | 24) {
-            " Weighted and unweighted moments share a ridge of 5% of full-window variance; effective sample size shrinks scores with five pseudo-observations."
-        } else {
-            ""
-        };
-        let standardization = if !matches!(self.kind, 9..=11) {
-            " Return and OI scales use a relative floor of 10% of the current observation, with flat complete inputs treated as neutral."
-        } else {
-            ""
-        };
-        FactorSpec {
+pub(super) fn register(factors: &mut Vec<Box<dyn Factor>>) {
+    let mut number = FIRST_ID;
+    for (index, &(alias, description)) in FACTORS.iter().enumerate() {
+        let kind = index + 1;
+        let id = format!("yq_{number:03}");
+        // Preserve each formula's first old number without retaining its window-specific entries.
+        number += 1;
+        let fields = fields(kind);
+        let template = FactorSpec {
             name: id.clone(),
             id,
-            aliases: vec![format!("{alias}_{suffix}")],
+            aliases: vec![alias.into()],
             asset_class: AssetClass::Future,
             frequency: Frequency::Minute1,
-            version: "0.2.0".into(),
+            version: "1.0.0".into(),
             tags: vec!["skewness".into()],
-            description: format!("{description}{history}{volume}{regularization}{standardization}"),
-            dependencies: vec![future_minute_request(fields(self.kind))],
+            description: description.into(),
+            dependencies: vec![future_minute_request(fields)],
             intraday_raw_dependencies: Vec::new(),
-            lookback: Lookback { trading_days: 3 },
+            lookback: Lookback::default(),
+        };
+        let variants = WINDOWS.into_iter().map(|n| variant(kind, n)).collect();
+        windowed::register(
+            factors,
+            template,
+            fields,
+            variants,
+            move |inputs, windows| {
+                let configs = windows
+                    .iter()
+                    .map(|&n| (n, prior_window(kind, n)))
+                    .collect::<Vec<_>>();
+                evaluate(kind, &configs, inputs)
+            },
+        );
+    }
+}
+
+fn variant(kind: usize, n: usize) -> WindowVariant {
+    let prior = prior_window(kind, n);
+    let mut history_bars = n + BASE;
+    let mut detail = format!("The rolling sample is {n} bars.");
+    match kind {
+        2 | 4 => {
+            history_bars += prior;
+            detail.push_str(&format!(" The preceding segment is min(2n, 360) = {prior} bars, disjoint from the recent segment."));
         }
-    }
-
-    fn compute_provider_key(&self) -> String {
-        format!("future-minute-skewness-s{:02}", self.kind)
-    }
-
-    fn compute(&self, context: &FactorContext, data: &DataPool) -> Result<FactorSeries> {
-        Ok(self
-            .compute_many(&[self.spec().id], context, data)?
-            .remove(0))
-    }
-
-    fn compute_many(
-        &self,
-        requested_ids: &[String],
-        context: &FactorContext,
-        data: &DataPool,
-    ) -> Result<Vec<FactorSeries>> {
-        let first = self.number - self.variant;
-        let (specs, selected): (Vec<_>, Vec<_>) = windows(self.kind)
-            .iter()
-            .enumerate()
-            .filter_map(|(variant, &config)| {
-                let factor = Self {
-                    kind: self.kind,
-                    variant,
-                    number: first + variant,
-                };
-                let spec = factor.spec();
-                requested_ids.contains(&spec.id).then_some((spec, config))
-            })
-            .unzip();
-        if specs.is_empty() {
-            return Ok(Vec::new());
+        3 => {
+            history_bars += 2 * n;
+            detail.push_str(&format!(" The two preceding nonoverlapping segments also use {n} bars each for equal-width second differencing."));
+            if n == MAX_WINDOW {
+                detail.push_str(" On shorter sessions early outputs can be null until the three full segments fit in the five-session input.");
+            }
         }
-        compute_future_minute_many(
-            &specs,
-            context,
-            data,
-            fields(self.kind),
-            HISTORY_BARS,
-            |inputs| evaluate(self.kind, &selected, inputs),
-        )
+        8 | 16 | 20 | 24 => {
+            history_bars += 1;
+            detail.push_str(" The persistence or participation input is lagged by one bar.");
+        }
+        9..=11 => history_bars = n - 1,
+        12 => detail.push_str(&format!(" Range is scaled by its prior {BASE}-bar median.")),
+        23 => {
+            history_bars += prior;
+            detail.push_str(&format!(" The regression fits the preceding max(n, 15) = {prior} bars; residual skew uses the recent {n}."));
+        }
+        _ => {}
+    }
+    if !matches!(kind, 9..=11) {
+        detail.push_str(&format!(
+            " Standardized returns use a prior {BASE}-bar RMS."
+        ));
+    }
+    if matches!(kind, 13..=16 | 21..=24) {
+        detail.push_str(&format!(" Relative volume uses the prior {BASE}-bar mean."));
+    }
+    if matches!(kind, 17..=24) {
+        detail.push_str(&format!(
+            " OI shocks use the prior {BASE}-bar mean absolute change."
+        ));
+    }
+    WindowVariant {
+        n,
+        history_bars,
+        detail,
     }
 }
 

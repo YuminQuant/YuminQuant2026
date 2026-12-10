@@ -1,13 +1,11 @@
-use crate::core::{AssetClass, FactorContext, FactorSeries, FactorSpec, Frequency, Lookback};
-use crate::data::DataPool;
-use crate::error::Result;
+use super::windowed::{self, WindowVariant, WINDOWS};
+use crate::core::{AssetClass, FactorSpec, Frequency, Lookback};
 use crate::factor::future::minute_input::{
-    compute_future_minute, future_minute_request, FutureMinuteField,
+    future_minute_request, FutureMinuteField,
     FutureMinuteField::{ContractDiff, ContractLevel},
 };
 use crate::factor::future::multiscale_volatility::{
-    divide, factor_id, log_return, map, sample_std, zip, Series, Values, HISTORY_BARS,
-    VARIANT_SUFFIXES, WINDOWS,
+    divide, log_return, map, sample_std, zip, Series, Values,
 };
 use crate::factor::Factor;
 use crate::operators::cross_sectional::cs_neutralize_regression::solve_linear_system;
@@ -16,10 +14,7 @@ use crate::operators::{ts_delay, ts_mean, ts_median, ts_sum};
 const SHORT_VR: usize = 5;
 const ARCH_LAGS: usize = 5;
 const VOLUME_BASE: usize = 5;
-const DUAL_VR_WINDOWS: [usize; 3] = [15, 20, 30];
-const LONG_VR: [usize; 3] = [10, 15, 15];
-const WEIGHTED_VR_WINDOWS: [usize; 3] = [10, 15, 20];
-const VOLUME_ADJUSTED_WINDOWS: [usize; 3] = [5, 15, 25];
+const MAX_WINDOW: usize = WINDOWS[WINDOWS.len() - 1];
 
 const CLOSE: &[FutureMinuteField] = &[ContractLevel("close")];
 const CLOSE_OPEN: &[FutureMinuteField] = &[ContractLevel("close"), ContractLevel("open")];
@@ -50,7 +45,7 @@ const FACTORS: [(&str, &str); 12] = [
     ("vr_v03_positive_negative_asymmetry", "Log variance ratio difference between positive and negative return magnitudes."),
     ("vr_v04_volume_conditioned_premium", "Candle-body direction weighted by the variance ratio premium of volume-weighted returns."),
     ("vr_v05_open_interest_conditioned_premium", "Candle-body direction weighted by the variance ratio premium of returns weighted by positive changes in open interest."),
-    ("vr_v06_arch_closing_direction", "Close location within the candle multiplied by ARCH LM strength from a five-lag regression."),
+    ("vr_v06_arch_closing_direction", "Close location within the candle multiplied by ARCH LM strength from a lagged regression."),
     ("amp_a01_open_anchored_asymmetry", "Normalized imbalance of squared log amplitudes above and below the candle open."),
     ("amp_a02_volume_wick_rejection", "Normalized lower versus upper wick energy, weighted by relative volume capped at three."),
     ("amp_a03_volume_adjusted_range_impact", "Candle-body direction weighted by expansion in log range divided by the square root of relative volume."),
@@ -58,15 +53,6 @@ const FACTORS: [(&str, &str); 12] = [
     ("amp_a05_rogers_satchell_disagreement", "Candle-body direction weighted by the normalized difference between squared body return and Rogers–Satchell variance."),
     ("amp_a06_participation_range_compression", "Candle-body direction weighted by relative volume, the fraction of volume that adds open interest, and compressed price range."),
 ];
-
-struct VarianceAmplitudeFactor {
-    index: usize,
-    variant: usize,
-}
-
-pub(super) fn create(index: usize, variant: usize) -> Box<dyn Factor> {
-    Box::new(VarianceAmplitudeFactor { index, variant })
-}
 
 fn fields(index: usize) -> &'static [FutureMinuteField] {
     match index {
@@ -82,69 +68,79 @@ fn fields(index: usize) -> &'static [FutureMinuteField] {
     }
 }
 
-impl Factor for VarianceAmplitudeFactor {
-    fn spec(&self) -> FactorSpec {
-        let (alias, description) = FACTORS[self.index];
-        let id = factor_id(10 + self.index, self.variant);
-        let tag = match self.index {
-            0..=4 => "variance_ratio",
-            5 => "ARCH",
-            _ => "amplitude",
-        };
-        FactorSpec {
+pub(super) fn register(factors: &mut Vec<Box<dyn Factor>>) {
+    for (index, &(alias, description)) in FACTORS.iter().enumerate() {
+        let id = format!("yq_{:03}", 100 + index);
+        let fields = fields(index);
+        let template = FactorSpec {
             name: id.clone(),
             id,
-            aliases: if self.variant == 1 {
-                vec![alias.into()]
-            } else {
-                vec![format!("{alias}_{}", VARIANT_SUFFIXES[self.variant])]
-            },
+            aliases: vec![alias.into()],
             asset_class: AssetClass::Future,
             frequency: Frequency::Minute1,
-            version: "0.1.0".into(),
-            tags: vec![tag.into()],
-            description: format!(
-                "{description} {}",
-                window_description(self.index, self.variant)
-            ),
-            dependencies: vec![future_minute_request(fields(self.index))],
+            version: "1.0.0".into(),
+            tags: vec![match index {
+                0..=4 => "variance_ratio",
+                5 => "ARCH",
+                _ => "amplitude",
+            }
+            .into()],
+            description: description.into(),
+            dependencies: vec![future_minute_request(fields)],
             intraday_raw_dependencies: Vec::new(),
-            lookback: Lookback { trading_days: 3 },
-        }
-    }
-
-    fn compute(&self, context: &FactorContext, data: &DataPool) -> Result<FactorSeries> {
-        compute_future_minute(
-            self.spec(),
-            context,
-            data,
-            fields(self.index),
-            HISTORY_BARS,
-            |inputs| evaluate(self.index, self.variant, inputs),
-        )
+            lookback: Lookback::default(),
+        };
+        let variants = WINDOWS.into_iter().map(|n| variant(index, n)).collect();
+        windowed::register(
+            factors,
+            template,
+            fields,
+            variants,
+            move |inputs, windows| {
+                windows
+                    .iter()
+                    .map(|&n| evaluate(index, n, inputs))
+                    .collect()
+            },
+        );
     }
 }
 
-fn variance_window(variant: usize) -> usize {
-    // q = 5 must be strictly smaller than the variance-ratio window.
-    [10, 15, 30][variant]
+fn short_order(n: usize) -> usize {
+    (n / 3).clamp(2, SHORT_VR)
 }
 
-fn window_description(index: usize, variant: usize) -> String {
-    let window = WINDOWS[variant];
-    let volume = "Relative volume uses the preceding five minutes.";
-    match index {
-        0 => format!("Variance ratio uses {} minutes at order 5 and direction uses {} prior minutes.", variance_window(variant), window),
-        1 => format!("Variance ratios use {} minutes at orders 5 and {} and direction uses {} prior minutes.", DUAL_VR_WINDOWS[variant], LONG_VR[variant], window),
-        2 => format!("Variance ratios use {} minutes at order 5.", variance_window(variant)),
-        3 => format!("Variance ratios use {} minutes at order 5 and direction uses {} prior minutes. {volume}", WEIGHTED_VR_WINDOWS[variant], window),
-        4 => format!("Variance ratios use {} minutes at order 5 and direction uses {} prior minutes. The open-interest scale uses the preceding five minutes.", WEIGHTED_VR_WINDOWS[variant], window),
-        5 => format!("The regression uses {} minutes of returns.", DUAL_VR_WINDOWS[variant]),
-        6 | 9 => format!("The amplitude window is {window} minutes."),
-        7 | 8 => format!("The amplitude window is {} minutes. {volume}", VOLUME_ADJUSTED_WINDOWS[variant]),
-        10 => format!("Direction uses {window} prior minutes."),
-        11 => format!("Direction and the range baseline use {window} prior minutes. {volume}"),
-        _ => unreachable!(),
+fn long_order(n: usize) -> usize {
+    n.div_ceil(2).clamp(short_order(n) + 1, 15).min(n - 1)
+}
+
+fn arch_lags(n: usize) -> usize {
+    ARCH_LAGS.min((n - 2) / 2)
+}
+
+fn variant(index: usize, n: usize) -> WindowVariant {
+    let short = short_order(n);
+    let direction = format!("Candle direction uses a prior {n}-bar return scale.");
+    let volume = format!("Relative volume uses the prior {VOLUME_BASE} bars.");
+    let (history_bars, detail) = match index {
+        0 => (n + 1, format!("Variance-ratio sample {n}, order clamp(floor(n/3), 2, 5) = {short}. {direction}")),
+        1 => (n + 1, format!("Variance-ratio sample {n}; short order {short}, long order ceil(n/2) bounded by short+1, 15, and n-1 = {}. {direction}", long_order(n))),
+        2 => (n, format!("Both positive and negative variance ratios use {n} returns and order {short}.")),
+        3 => (n + 2 * VOLUME_BASE + 1, format!("Variance-ratio sample {n}, order {short}; log relative volume is scaled by its prior {VOLUME_BASE}-bar median. {volume} {direction}")),
+        4 => (n + VOLUME_BASE + 1, format!("Variance-ratio sample {n}, order {short}; OI changes use a prior {VOLUME_BASE}-bar mean absolute scale. {direction}")),
+        5 => (n, format!("ARCH regression uses {n} returns and min(5, floor((n-2)/2)) = {} lags.", arch_lags(n))),
+        6 => (n - 1, format!("Both open-anchored amplitude sums use {n} bars.")),
+        7 => (n + VOLUME_BASE - 1, format!("Both wick energy sums use {n} bars. {volume}")),
+        8 => (n + VOLUME_BASE + 1, format!("The adjusted range median uses the prior {n} bars. {volume} {direction}")),
+        9 => (n, format!("Both OI-weighted amplitude sums use {n} bars.")),
+        10 => (n + 1, format!("Rogers–Satchell variance and body variance use the current candle. {direction}")),
+        11 => (n + 1, format!("The range reference uses the prior {n} bars; volume and OI participation are evaluated on the current bar. {volume} {direction}")),
+        _ => unreachable!("variance or amplitude factor index"),
+    };
+    WindowVariant {
+        n,
+        history_bars,
+        detail,
     }
 }
 
@@ -152,7 +148,7 @@ fn with_windows(values: &Values, n: usize, f: impl Fn(&[f64]) -> Option<f64>) ->
     let mut output = vec![None; values.len()];
     if let Some(tail) = output.get_mut(n - 1..) {
         for (result, window) in tail.iter_mut().zip(values.windows(n)) {
-            let mut sample = [0.0; 30];
+            let mut sample = [0.0; MAX_WINDOW];
             let sample = &mut sample[..n];
             if window.iter().zip(sample.iter_mut()).all(|(value, slot)| {
                 value.is_some_and(|v| {
@@ -201,7 +197,7 @@ fn ratio_stats(sample: &[f64], q: usize, robust: bool) -> Option<f64> {
     if !robust {
         return Some(ratio);
     }
-    let mut leverage = [0.0; 30];
+    let mut leverage = [0.0; MAX_WINDOW];
     for (slot, value) in leverage.iter_mut().zip(sample) {
         *slot = (value - mean).powi(2) / total_sq;
     }
@@ -228,8 +224,9 @@ fn robust_vr_z(values: &Values, n: usize, q: usize) -> Series {
 
 fn arch_lm(returns: &[f64]) -> Option<f64> {
     let n = returns.len();
+    let lags = arch_lags(n);
     let mean = returns.iter().sum::<f64>() / n as f64;
-    let mut squared = [0.0; 30];
+    let mut squared = [0.0; MAX_WINDOW];
     let squared = &mut squared[..n];
     for (slot, value) in squared.iter_mut().zip(returns) {
         *slot = (value - mean).powi(2);
@@ -241,16 +238,16 @@ fn arch_lm(returns: &[f64]) -> Option<f64> {
         return None;
     }
     squared.iter_mut().for_each(|value| *value /= scale);
-    let columns = ARCH_LAGS + 1;
-    let count = n - ARCH_LAGS;
+    let columns = lags + 1;
+    let count = n - lags;
     let mut xtx = vec![vec![0.0; columns]; columns];
     let mut xty = vec![0.0; columns];
     let mut y_sum = 0.0;
     let mut y_sq = 0.0;
     for window in squared.windows(columns) {
-        let (lags, target) = window.split_at(ARCH_LAGS);
+        let (lagged, target) = window.split_at(lags);
         let mut row = [1.0; ARCH_LAGS + 1];
-        row[1..].copy_from_slice(lags);
+        row[1..columns].copy_from_slice(lagged);
         let y = target[0];
         y_sum += y;
         y_sq += y * y;
@@ -272,22 +269,20 @@ fn arch_lm(returns: &[f64]) -> Option<f64> {
     Some(count as f64 * r2.clamp(0.0, 1.0))
 }
 
-fn evaluate(index: usize, variant: usize, inputs: &[Series]) -> Series {
-    let n = WINDOWS[variant];
+fn evaluate(index: usize, n: usize, inputs: &[Series]) -> Series {
     if index >= 6 {
-        return amplitude(index - 6, variant, inputs);
+        return amplitude(index - 6, n, inputs);
     }
     let close = &inputs[0];
     let returns = zip(close, &ts_delay(close, 1), log_return);
     let positive = |v: f64| v.max(0.0).tanh();
     if index == 2 {
-        let window = variance_window(variant);
-        let up = variance_ratio(&map(&returns, |r| r.max(0.0)), window, SHORT_VR);
-        let down = variance_ratio(&map(&returns, |r| (-r).max(0.0)), window, SHORT_VR);
+        let up = variance_ratio(&map(&returns, |r| r.max(0.0)), n, short_order(n));
+        let down = variance_ratio(&map(&returns, |r| (-r).max(0.0)), n, short_order(n));
         return zip(&up, &down, |up, down| log_return(up, down).map(f64::tanh));
     }
     if index == 5 {
-        let lm = with_windows(&returns, DUAL_VR_WINDOWS[variant], arch_lm);
+        let lm = with_windows(&returns, n, arch_lm);
         return (0..close.len())
             .map(|i| {
                 let (c, h, l) = (close[i]?, inputs[2][i]?, inputs[3][i]?);
@@ -301,15 +296,11 @@ fn evaluate(index: usize, variant: usize, inputs: &[Series]) -> Series {
     }
     let direction = direction(close, &inputs[1], &returns, n);
     let score = match index {
-        0 => map(
-            &robust_vr_z(&returns, variance_window(variant), SHORT_VR),
-            f64::tanh,
-        ),
+        0 => map(&robust_vr_z(&returns, n, short_order(n)), f64::tanh),
         1 => {
-            let window = DUAL_VR_WINDOWS[variant];
             zip(
-                &robust_vr_z(&returns, window, SHORT_VR),
-                &robust_vr_z(&returns, window, LONG_VR[variant]),
+                &robust_vr_z(&returns, n, short_order(n)),
+                &robust_vr_z(&returns, n, long_order(n)),
                 |s, l| Some(positive(s) * positive(-l) - positive(-s) * positive(l)),
             )
         }
@@ -326,10 +317,9 @@ fn evaluate(index: usize, variant: usize, inputs: &[Series]) -> Series {
                 )
             };
             let adjusted = zip(&returns, &weights, |r, w| Some(r * w));
-            let window = WEIGHTED_VR_WINDOWS[variant];
             zip(
-                &variance_ratio(&adjusted, window, SHORT_VR),
-                &variance_ratio(&returns, window, SHORT_VR),
+                &variance_ratio(&adjusted, n, short_order(n)),
+                &variance_ratio(&returns, n, short_order(n)),
                 |a, b| Some((a - b).tanh()),
             )
         }
@@ -352,9 +342,8 @@ struct Candle {
     body: f64,
 }
 
-fn amplitude(index: usize, variant: usize, inputs: &[Series]) -> Series {
+fn amplitude(index: usize, n: usize, inputs: &[Series]) -> Series {
     let (close, open, high, low) = (&inputs[0], &inputs[1], &inputs[2], &inputs[3]);
-    let n = WINDOWS[variant];
     let candle = (0..close.len())
         .map(|i| {
             let (c, o, h, l) = (close[i]?, open[i]?, high[i]?, low[i]?);
@@ -384,7 +373,7 @@ fn amplitude(index: usize, variant: usize, inputs: &[Series]) -> Series {
             let weight = |wick: &Values| zip(wick, &volume, |w, v| Some(v.min(3.0) * w.powi(2)));
             let upper = weight(&part(|c| c.upper - c.body.max(0.0)));
             let lower = weight(&part(|c| c.lower + c.body.min(0.0)));
-            return imbalance(&lower, &upper, VOLUME_ADJUSTED_WINDOWS[variant]);
+            return imbalance(&lower, &upper, n);
         }
         3 => {
             let weight =
@@ -399,17 +388,13 @@ fn amplitude(index: usize, variant: usize, inputs: &[Series]) -> Series {
     let score = match index {
         2 => {
             let adjusted = zip(&range, &relative(), |a, v| divide(a, v.sqrt()));
-            zip(
-                &adjusted,
-                &previous_median(&adjusted, VOLUME_ADJUSTED_WINDOWS[variant]),
-                |a, base| {
-                    if a == 0.0 && base > 0.0 {
-                        Some(0.0)
-                    } else {
-                        log_return(a, base).map(|change| change.max(0.0).tanh())
-                    }
-                },
-            )
+            zip(&adjusted, &previous_median(&adjusted, n), |a, base| {
+                if a == 0.0 && base > 0.0 {
+                    Some(0.0)
+                } else {
+                    log_return(a, base).map(|change| change.max(0.0).tanh())
+                }
+            })
         }
         4 => candle
             .iter()

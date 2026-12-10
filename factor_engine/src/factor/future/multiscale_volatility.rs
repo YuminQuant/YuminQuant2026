@@ -1,9 +1,7 @@
-use crate::core::{AssetClass, FactorContext, FactorSeries, FactorSpec, Frequency, Lookback};
-use crate::data::DataPool;
-use crate::error::Result;
+use super::windowed::{self, WindowVariant, WINDOWS};
+use crate::core::{AssetClass, FactorSpec, Frequency, Lookback};
 use crate::factor::future::minute_input::{
-    compute_future_minute, future_minute_request, FutureMinuteField,
-    FutureMinuteField::ContractLevel,
+    future_minute_request, FutureMinuteField, FutureMinuteField::ContractLevel,
 };
 use crate::factor::future::rolling::rolling_exponential_mean;
 use crate::factor::future::soft_scoring::{event_decay, expansion, scaled, sigmoid, softplus};
@@ -12,14 +10,6 @@ use crate::operators::{ts_delay, ts_max, ts_median, ts_min, ts_sum};
 
 const SHORT: usize = 5;
 const MOMENTUM_SCALE: usize = 5;
-const EXPANSION_BASES: [usize; 3] = [10, 15, 20];
-const CHANNEL_WINDOWS: [usize; 3] = [5, 10, 15];
-const COMPRESSION_BASES: [usize; 3] = [5, 10, 10];
-const TR_WEIGHTS: [usize; 3] = [5, 15, 25];
-pub(super) const WINDOWS: [usize; 3] = [5, 15, 30];
-pub(super) const VARIANT_SUFFIXES: [&str; 3] = ["short", "", "long"];
-// Include the close anchoring the first lagged return or true range.
-pub(super) const HISTORY_BARS: usize = 31;
 pub(super) type Series = Vec<Option<f64>>;
 pub(super) type Values = [Option<f64>];
 
@@ -50,29 +40,6 @@ const FACTORS: [(&str, &str); 10] = [
     ("msv_f10_gap_confirmation", "Signed close-to-open gap strength with soft candle-body agreement and relative-gap weighting. Any nonzero gap triggers event memory; disagreement attenuates rather than discards the score."),
 ];
 
-struct VolatilityFactor {
-    index: usize,
-    variant: usize,
-}
-
-pub(super) fn create(index: usize) -> Box<dyn Factor> {
-    create_variant(index, 1)
-}
-
-pub(super) fn create_variant(index: usize, variant: usize) -> Box<dyn Factor> {
-    Box::new(VolatilityFactor { index, variant })
-}
-
-pub(super) fn factor_id(index: usize, variant: usize) -> String {
-    let offset = match variant {
-        0 => 142,
-        1 => 120,
-        2 => 164,
-        _ => unreachable!("volatility factor variant"),
-    };
-    format!("yq_{:03}", offset + index)
-}
-
 fn fields(index: usize) -> &'static [FutureMinuteField] {
     match index {
         6 | 8 => HIGH_LOW_CLOSE,
@@ -82,81 +49,80 @@ fn fields(index: usize) -> &'static [FutureMinuteField] {
     }
 }
 
-impl Factor for VolatilityFactor {
-    fn spec(&self) -> FactorSpec {
-        let (alias, description) = FACTORS[self.index];
-        let id = factor_id(self.index, self.variant);
-        FactorSpec {
+pub(super) fn register(factors: &mut Vec<Box<dyn Factor>>) {
+    for (index, &(alias, description)) in FACTORS.iter().enumerate() {
+        let id = format!("yq_{:03}", 90 + index);
+        let fields = fields(index);
+        let template = FactorSpec {
             name: id.clone(),
             id,
-            aliases: if self.variant == 1 {
-                vec![alias.into()]
-            } else {
-                vec![format!("{alias}_{}", VARIANT_SUFFIXES[self.variant])]
-            },
+            aliases: vec![alias.into()],
             asset_class: AssetClass::Future,
             frequency: Frequency::Minute1,
-            version: if matches!(self.index, 6 | 8 | 9) {
-                "0.2.0"
-            } else {
-                "0.1.0"
-            }
-            .into(),
+            version: "1.0.0".into(),
             tags: vec!["volatility".into()],
-            description: format!(
-                "{description} {}{}",
-                window_description(self.index, self.variant),
-                if matches!(self.index, 6 | 8 | 9) {
-                    format!(" A single event replaces the score, which decays exponentially with a linear taper over {} trading bars; otherwise the soft background applies.", WINDOWS[self.variant])
-                } else {
-                    String::new()
-                }
-            ),
-            dependencies: vec![future_minute_request(fields(self.index))],
+            description: description.into(),
+            dependencies: vec![future_minute_request(fields)],
             intraday_raw_dependencies: Vec::new(),
-            lookback: Lookback { trading_days: 3 },
-        }
-    }
-
-    fn compute(&self, context: &FactorContext, data: &DataPool) -> Result<FactorSeries> {
-        compute_future_minute(
-            self.spec(),
-            context,
-            data,
-            fields(self.index),
-            HISTORY_BARS
-                + if matches!(self.index, 6 | 8 | 9) {
-                    WINDOWS[self.variant]
-                } else {
-                    0
-                },
-            |inputs| evaluate(self.index, self.variant, inputs),
-        )
+            lookback: Lookback::default(),
+        };
+        let variants = WINDOWS.into_iter().map(|n| variant(index, n)).collect();
+        windowed::register(
+            factors,
+            template,
+            fields,
+            variants,
+            move |inputs, windows| {
+                windows
+                    .iter()
+                    .map(|&n| evaluate(index, n, inputs))
+                    .collect()
+            },
+        );
     }
 }
 
-fn window_description(index: usize, variant: usize) -> String {
-    match index {
-        0..=5 => format!(
-            "The recent window is 5 minutes and the baseline is {} minutes.",
-            EXPANSION_BASES[variant]
+fn channel_window(n: usize) -> usize {
+    n.div_ceil(2).max(3)
+}
+
+fn compression_baseline(n: usize) -> usize {
+    n.div_ceil(3).max(3)
+}
+
+fn variant(index: usize, n: usize) -> WindowVariant {
+    let channel = channel_window(n);
+    let baseline = compression_baseline(n);
+    let (history_bars, detail) = match index {
+        0..=5 => (
+            n + 2 * SHORT + 1,
+            format!("Prior baseline {n} bars, recent block {SHORT} bars; return-noise scale {MOMENTUM_SCALE} bars where used. Vol-of-vol takes the log of {SHORT}-bar realized volatility."),
         ),
-        6 => format!(
-            "The channel is {} minutes, the baseline is {} minutes, and ATR uses {} minutes.",
-            CHANNEL_WINDOWS[variant], COMPRESSION_BASES[variant], WINDOWS[variant]
+        6 => (
+            n + (n + 1).max(channel + baseline + 1),
+            format!("Channel ceil(n/2), at least 3 = {channel}; prior compression baseline ceil(n/3), at least 3 = {baseline}; ATR and event decay {n}; recent release {SHORT}."),
         ),
-        7 => format!("True range uses a {}-minute baseline.", TR_WEIGHTS[variant]),
-        8 => format!(
-            "The channel is {} minutes and the true-range baseline and ATR use {} minutes.",
-            CHANNEL_WINDOWS[variant], WINDOWS[variant]
+        7 => (
+            n + SHORT + 1,
+            format!("Previous true-range median {n}; signed candle aggregation {SHORT}."),
         ),
-        9 => format!(
-            "Reference statistics use {} prior minutes.",
-            WINDOWS[variant]
+        8 => (
+            2 * n + 1,
+            format!("Channel ceil(n/2), at least 3 = {channel}; ATR, previous true-range median and event decay {n}."),
+        ),
+        9 => (
+            2 * n + 1,
+            format!("Prior gap and return scale, prior nonzero gap median and event decay each use {n} bars."),
         ),
         _ => unreachable!("volatility factor index"),
+    };
+    WindowVariant {
+        n,
+        history_bars,
+        detail,
     }
 }
+
 pub(super) fn map(values: &Values, f: impl Fn(f64) -> f64) -> Series {
     values.iter().map(|value| finite(f((*value)?))).collect()
 }
@@ -234,16 +200,16 @@ fn true_range(close: &Values, high: &Values, low: &Values) -> Series {
         .collect()
 }
 
-fn evaluate(index: usize, variant: usize, inputs: &[Series]) -> Series {
+fn evaluate(index: usize, n: usize, inputs: &[Series]) -> Series {
     let close = &inputs[0];
     if index == 9 {
-        return gap_confirmation(close, &inputs[1], WINDOWS[variant]);
+        return gap_confirmation(close, &inputs[1], n);
     }
     if index >= 6 {
-        return range_factor(index, variant, inputs);
+        return range_factor(index, n, inputs);
     }
     let returns = zip(close, &ts_delay(close, 1), log_return);
-    let medium = EXPANSION_BASES[variant];
+    let medium = n;
     if index == 5 {
         let log_rv = map(&rv(&returns, SHORT), f64::ln);
         let short = sample_std(&log_rv, SHORT);
@@ -279,16 +245,12 @@ fn evaluate(index: usize, variant: usize, inputs: &[Series]) -> Series {
     multiply(&direction, &expansion)
 }
 
-fn range_factor(index: usize, variant: usize, inputs: &[Series]) -> Series {
+fn range_factor(index: usize, n: usize, inputs: &[Series]) -> Series {
     let (close, high, low) = (&inputs[0], &inputs[1], &inputs[2]);
     let tr = true_range(close, high, low);
-    let channel = CHANNEL_WINDOWS[variant];
-    let scale_window = WINDOWS[variant];
-    let tr_window = if index == 7 {
-        TR_WEIGHTS[variant]
-    } else {
-        scale_window
-    };
+    let channel = channel_window(n);
+    let scale_window = n;
+    let tr_window = n;
     let unusual_range = || {
         zip(
             &tr,
@@ -331,7 +293,7 @@ fn range_factor(index: usize, variant: usize, inputs: &[Series]) -> Series {
         |diff: f64, atr: f64| scaled(diff, atr).map(|z| (0.5 * softplus(z / 0.5)).tanh());
     if index == 6 {
         let returns = zip(close, &ts_delay(close, 1), log_return);
-        let baseline_window = COMPRESSION_BASES[variant];
+        let baseline_window = compression_baseline(n);
         let compressed = ts_delay(&rv(&returns, channel), 1);
         let baseline = ts_delay(&rv(&returns, baseline_window), channel + 1);
         let compression = zip(&baseline, &compressed, expansion);
@@ -402,7 +364,7 @@ fn gap_confirmation(close: &Values, open: &Values, window: usize) -> Series {
 }
 
 fn nonzero_gap_median(gaps: &Values) -> Option<f64> {
-    let mut magnitudes = [0.0; 30];
+    let mut magnitudes = [0.0; WINDOWS[WINDOWS.len() - 1]];
     let mut len = 0;
     for gap in gaps {
         let magnitude = (*gap)?.abs();

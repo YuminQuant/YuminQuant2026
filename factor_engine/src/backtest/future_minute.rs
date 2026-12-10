@@ -641,23 +641,24 @@ fn resolve_factor_columns(
         .collect::<Vec<_>>();
     if let FactorSelection::Columns(columns) = selection {
         // Explicit columns also support locally supplied factors outside the registry.
-        return columns
-            .iter()
-            .map(|column| {
-                let Some(row) = metadata
-                    .iter()
-                    .find(|row| factor_metadata_matches(row, column))
-                else {
-                    return Ok(column.clone());
-                };
+        let mut resolved = Vec::new();
+        for column in columns {
+            let mut matches = metadata.iter()
+                .filter(|row| factor_metadata_matches(row, column))
+                .peekable();
+            if matches.peek().is_none() {
+                resolved.push(column.clone());
+            }
+            for row in matches {
                 if !active_factor_matches_tags(row, &[]) {
                     return Err(err(format!(
                         "deprecated factor cannot be backtested explicitly: {column}"
                     )));
                 }
-                Ok(row.output_column.clone())
-            })
-            .collect();
+                resolved.push(row.output_column.clone());
+            }
+        }
+        return Ok(resolved);
     }
     let tags = match selection {
         FactorSelection::Tags(tags) => tags.as_slice(),

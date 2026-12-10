@@ -1,16 +1,15 @@
-use crate::core::{AssetClass, FactorContext, FactorSeries, FactorSpec, Frequency, Lookback};
-use crate::data::DataPool;
-use crate::error::Result;
+use crate::core::{AssetClass, FactorSpec, Frequency, Lookback};
 use crate::factor::future::minute_input::{
-    compute_future_minute_many, future_minute_request, FutureMinuteField,
+    FutureMinuteField,
     FutureMinuteField::{ContinuousMinute, ContractDiff, ContractLevel},
 };
 use crate::factor::future::multiscale_volatility::{log_return, Series, Values};
 use crate::factor::future::variance_timing::close_returns;
 use crate::factor::Factor;
 
-const FIRST_ID: usize = 475;
-const WINDOWS: [usize; 3] = [30, 60, 120];
+use super::windowed::{self, WindowVariant, WINDOWS};
+
+const FIRST_ID: usize = 209;
 const RECENT: usize = 5;
 const EXTRA_HISTORY: usize = 20;
 const C: FutureMinuteField = ContractLevel("close");
@@ -44,7 +43,7 @@ const FACTORS: [(&str, &str); 30] = [
     ("wick_polarity", "Lower-versus-upper wick imbalance is confirmed or reversed by the runs of wick dominance."),
     ("close_acceptance", "Directional body confirmed when closes are accepted near the same side of the candle range in clustered episodes."),
     ("extreme_renewal", "Upper and lower five-bar extreme renewals each have their own event runs and weight the signed breakout magnitude."),
-    ("volatility_acceleration", "Five-bar price direction on rising realized volatility, conditioned on runs of expansion and contraction across five-minute blocks."),
+    ("volatility_acceleration", "Five-bar price direction on rising realized volatility, conditioned on runs of expansion and contraction across disjoint blocks."),
     ("candle_overlap", "Fade the candle direction when its overlap with the preceding candle is large and large overlap clusters."),
     ("volume_change", "Candle direction on a rise in minute volume, confirmed or faded by the runs of volume increases and decreases."),
     ("volume_absorption", "Fade recent drift during clustered high-volume small-body events."),
@@ -56,7 +55,7 @@ const FACTORS: [(&str, &str); 30] = [
     ("amihud_recovery", "Candle direction on improving return impact per unit of turnover in a clustered Amihud impact regime."),
     ("vwap_basis", "Current close-versus-VWAP basis displacement confirmed or faded by runs of positive and negative displacements."),
     ("traded_price_disagreement", "Follow the direction of the execution-price proxy during clustered disagreement with close-to-close price direction."),
-    ("notional_concentration", "Fade recent price direction when concentration of traded amount within a five-minute block occurs in clustered episodes."),
+    ("notional_concentration", "Fade recent price direction when concentration of traded amount within a short block occurs in clustered episodes."),
     ("range_per_lot", "Wick rejection on unusually high intrabar range per traded lot and historical clustering of high-impact states."),
     ("pair_alignment", "Disjoint two-return pairs form aligned or opposed states. Pair direction follows unusual alignment clustering and reverses under alternation."),
     ("restart_after_stall", "Fade the first price impulse after a zero-volume minute when no-trade minutes cluster."),
@@ -79,87 +78,83 @@ fn fields(kind: usize) -> &'static [FutureMinuteField] {
     }
 }
 
-#[derive(Clone, Copy)]
-struct RunsFactor {
-    kind: usize,
-    variant: usize,
+fn block_width(n: usize) -> usize {
+    (n / 4).clamp(2, RECENT)
 }
 
-pub(super) fn create(id: usize) -> Box<dyn Factor> {
-    let offset = id - FIRST_ID;
-    Box::new(RunsFactor {
-        kind: offset / WINDOWS.len(),
-        variant: offset % WINDOWS.len(),
-    })
+fn estimation_width(kind: usize, n: usize) -> usize {
+    match kind {
+        3 | 25 => n.max(8),
+        11 | 23 => n.max(4 * block_width(n)),
+        _ => n,
+    }
 }
 
-impl Factor for RunsFactor {
-    fn spec(&self) -> FactorSpec {
-        let (alias, description) = FACTORS[self.kind];
-        let width = WINDOWS[self.variant];
-        let id = format!(
-            "yq_{:03}",
-            FIRST_ID + self.kind * WINDOWS.len() + self.variant
-        );
-        FactorSpec {
+fn window_detail(kind: usize, n: usize) -> String {
+    let width = estimation_width(kind, n);
+    match kind {
+        3 => format!("Earlier and later runs use {} bars each; direction and holdout use {RECENT} bars.", width / 2),
+        11 | 23 => format!("Runs span {width} bars, sampled every {} bars; direction and holdout use {RECENT} bars.", block_width(n)),
+        25 => format!("Runs use disjoint two-return pairs over {width} bars; holdout: {RECENT} bars."),
+        _ => format!("Runs span the main window; recent features and holdout use {RECENT} bars where applicable."),
+    }
+}
+
+pub(super) fn register(factors: &mut Vec<Box<dyn Factor>>) {
+    for (kind, &(alias, description)) in FACTORS.iter().enumerate() {
+        let id = format!("yq_{:03}", FIRST_ID + kind);
+        let template = FactorSpec {
             name: id.clone(),
             id,
-            aliases: vec![format!("runs_{alias}_{width}m")],
+            aliases: vec![format!("runs_{alias}")],
             asset_class: AssetClass::Future,
             frequency: Frequency::Minute1,
-            version: "0.1.0".into(),
+            version: "0.2.0".into(),
             tags: vec!["runs".into()],
-            description: format!(
-                "{description} The historical window spans {width} one-minute bars."
-            ),
-            dependencies: vec![future_minute_request(fields(self.kind))],
+            description: description.into(),
+            dependencies: Vec::new(),
             intraday_raw_dependencies: Vec::new(),
-            lookback: Lookback { trading_days: 3 },
-        }
-    }
-
-    fn compute_provider_key(&self) -> String {
-        format!("future-minute-runs-{}", self.kind)
-    }
-
-    fn compute(&self, context: &FactorContext, data: &DataPool) -> Result<FactorSeries> {
-        Ok(self
-            .compute_many(&[self.spec().id], context, data)?
-            .remove(0))
-    }
-
-    fn compute_many(
-        &self,
-        ids: &[String],
-        context: &FactorContext,
-        data: &DataPool,
-    ) -> Result<Vec<FactorSeries>> {
-        let (specs, widths): (Vec<_>, Vec<_>) = WINDOWS
-            .iter()
-            .enumerate()
-            .filter_map(|(variant, &width)| {
-                let spec = Self { variant, ..*self }.spec();
-                ids.contains(&spec.id).then_some((spec, width))
-            })
-            .unzip();
-        let Some(&max_width) = widths.last() else {
-            return Ok(Vec::new());
+            lookback: Lookback::default(),
         };
-        compute_future_minute_many(
-            &specs,
-            context,
-            data,
-            fields(self.kind),
-            max_width + EXTRA_HISTORY,
-            |inputs| {
-                Market {
-                    kind: self.kind,
+        let variants = WINDOWS
+            .into_iter()
+            .map(|n| WindowVariant {
+                n,
+                history_bars: estimation_width(kind, n) + EXTRA_HISTORY,
+                detail: window_detail(kind, n),
+            })
+            .collect();
+        windowed::register(
+            factors,
+            template,
+            fields(kind),
+            variants,
+            move |inputs, widths| {
+                let market = Market {
+                    kind,
                     inputs,
                     returns: close_returns(&inputs[0], &inputs[1]),
+                };
+                let estimates = widths
+                    .iter()
+                    .map(|&n| estimation_width(kind, n))
+                    .collect::<Vec<_>>();
+                if matches!(kind, 11 | 23) {
+                    let mut output = Vec::with_capacity(widths.len());
+                    let mut start = 0;
+                    while start < widths.len() {
+                        let block = block_width(widths[start]);
+                        let end =
+                            start + widths[start..].partition_point(|&n| block_width(n) == block);
+                        output.extend(market.compute(&estimates[start..end], block));
+                        start = end;
+                    }
+                    output
+                } else {
+                    market.compute(&estimates, 1)
                 }
-                .compute(&widths)
             },
-        )
+        );
     }
 }
 
@@ -199,12 +194,16 @@ impl RunWindow {
     }
 
     fn counts(&self, width: usize, last: usize) -> Option<Counts> {
-        let before = (last + self.span).checked_sub(width)?;
+        let slots = width.div_ceil(self.span);
+        if slots < 4 {
+            return None;
+        }
+        let before = last.checked_sub((slots - 1) * self.span)?;
         let start = before.checked_sub(self.span);
         let earlier = start.map(|i| self.prefix[i]).unwrap_or_default();
         let current = self.prefix[last];
         let n = current.states.iter().sum::<usize>() - earlier.states.iter().sum::<usize>();
-        if n < 4 || 5 * n < 3 * (width / self.span) {
+        if n < 4 || 5 * n < 3 * slots {
             return None;
         }
         let excluded_edge = self.prefix[before];
@@ -392,7 +391,7 @@ impl Market<'_> {
         self.bits(|i| Some(relative(state, i)? > 0.0))
     }
 
-    fn compute(&self, widths: &[usize]) -> Vec<Series> {
+    fn compute(&self, widths: &[usize], block: usize) -> Vec<Series> {
         let r = &self.returns;
         match self.kind {
             0 => self.weighted(widths, &self.price_bits(), 1, false, |i| self.drift(i)),
@@ -551,10 +550,16 @@ impl Market<'_> {
                 })
             }
             11 => {
-                let rv = self.build(|i| rms(r, i + 1));
-                let acceleration = self.build(|i| balance(rv[i]?, rv[i.checked_sub(RECENT)?]?));
+                let rv = self.build(|i| {
+                    let span = &r[(i + 1).checked_sub(block)?..=i];
+                    let energy = span
+                        .iter()
+                        .try_fold(0.0, |sum, &r| Some(sum + r?.powi(2)))?;
+                    Some((energy / block as f64).sqrt())
+                });
+                let acceleration = self.build(|i| balance(rv[i]?, rv[i.checked_sub(block)?]?));
                 let state = self.bits(|i| Some(acceleration[i]? > 0.0));
-                self.weighted(widths, &state, RECENT, false, |i| {
+                self.weighted(widths, &state, block, false, |i| {
                     Some(self.drift(i)? * acceleration[i]?.max(0.0))
                 })
             }
@@ -672,14 +677,18 @@ impl Market<'_> {
             }
             23 => {
                 let amount = self.build(|i| nonnegative(self.column("amount")[i]?));
+                let neutral = 1.0 / block as f64;
                 let concentration = self.build(|i| {
-                    let mean = prior_stat(&amount, i + 1, |x| x)?;
-                    let power = prior_stat(&amount, i + 1, |x| x * x)?;
-                    ratio(power, RECENT as f64 * mean * mean)
+                    let span = &amount[(i + 1).checked_sub(block)?..=i];
+                    let (sum, power) = span.iter().try_fold((0.0, 0.0), |(sum, power), &x| {
+                        let x = x?;
+                        Some((sum + x, power + x * x))
+                    })?;
+                    Some((ratio(power, sum * sum)? - neutral) / (1.0 - neutral))
                 });
-                let state = self.bits(|i| Some(concentration[i]? > 0.4));
-                self.weighted(widths, &state, RECENT, true, |i| {
-                    Some(-self.drift(i)? * ((concentration[i]? - 0.4) / 0.6).max(0.0))
+                let state = self.bits(|i| Some(concentration[i]? > 0.25));
+                self.weighted(widths, &state, block, true, |i| {
+                    Some(-self.drift(i)? * ((concentration[i]? - 0.25) / 0.75).max(0.0))
                 })
             }
             24 => {

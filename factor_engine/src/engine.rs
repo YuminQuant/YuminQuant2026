@@ -1618,21 +1618,29 @@ fn select_metadata(request: &RunRequest, metadata: &[FactorMetadata]) -> Selecti
 
     if let Some(factor_ids) = &request.factor_ids {
         let mut selected = Vec::new();
+        let mut seen = BTreeSet::new();
         let mut missing = Vec::new();
         let mut deprecated = Vec::new();
+        let expand_family = request.asset_class == AssetClass::Future
+            && request.frequency == Frequency::Minute1;
         for factor_id_or_name in factor_ids {
-            if let Some(row) = base.iter().find(|row| {
+            let mut matches = base.iter().filter(|row| {
                 row.factor_id == *factor_id_or_name
                     || row.name == *factor_id_or_name
                     || row.aliases.iter().any(|alias| alias == factor_id_or_name)
-            }) {
+            }).peekable();
+            if matches.peek().is_none() {
+                missing.push(factor_id_or_name.clone());
+            }
+            for row in matches {
                 if is_deprecated_factor(row) && !request.include_deprecated {
                     deprecated.push(row.factor_id.clone());
-                } else {
+                } else if seen.insert(row.factor_id.clone()) {
                     selected.push(row.clone());
                 }
-            } else {
-                missing.push(factor_id_or_name.clone());
+                if !expand_family {
+                    break;
+                }
             }
         }
         if !missing.is_empty() {
@@ -2068,12 +2076,19 @@ fn provider_factor_batches(
     let mut current = Vec::new();
     let mut current_count = 0usize;
     for (_, indices) in providers {
-        if !current.is_empty() && current_count + indices.len() > batch_size {
-            batches.push(std::mem::take(&mut current));
-            current_count = 0;
+        let width = if factors[indices[0]].can_split_provider_batch() {
+            batch_size
+        } else {
+            indices.len()
+        };
+        for part in indices.chunks(width) {
+            if !current.is_empty() && current_count + part.len() > batch_size {
+                batches.push(std::mem::take(&mut current));
+                current_count = 0;
+            }
+            current_count += part.len();
+            current.extend_from_slice(part);
         }
-        current_count += indices.len();
-        current.extend(indices);
     }
     if !current.is_empty() {
         batches.push(current);

@@ -1,8 +1,6 @@
-use crate::core::{AssetClass, FactorContext, FactorSeries, FactorSpec, Frequency, Lookback};
-use crate::data::DataPool;
-use crate::error::Result;
+use crate::core::{AssetClass, FactorSpec, Frequency, Lookback};
 use crate::factor::future::minute_input::{
-    compute_future_minute_many, future_minute_request, FutureMinuteField,
+    FutureMinuteField,
     FutureMinuteField::{ContinuousMinute, ContractDiff, ContractLevel},
 };
 use crate::factor::future::multiscale_volatility::{log_return, map, zip, Series, Values};
@@ -10,14 +8,13 @@ use crate::factor::future::variance_timing::{close_returns, enough, ReturnWindow
 use crate::factor::Factor;
 use crate::operators::ts_delay;
 
-const FIRST_ID: usize = 313;
+use super::windowed::{self, WindowVariant, WINDOWS};
+
+const FIRST_ID: usize = 155;
 const LAGS: usize = 5;
-const PRICE_WINDOWS: [usize; 3] = [60, 120, 180];
-const STATE_WINDOWS: [usize; 3] = [120, 180, 240];
 const ACTIVITY_BASELINE: usize = 5;
 const MIN_GROUP_PAIRS: usize = 12;
-const BLOCK: usize = 5;
-const MAX_BLOCKS: usize = STATE_WINDOWS[2] / BLOCK;
+const MAX_BLOCKS: usize = 72;
 
 const CLOSE: &[FutureMinuteField] = &[ContractLevel("close"), ContinuousMinute];
 const RANGE: &[FutureMinuteField] = &[
@@ -59,7 +56,7 @@ const AMOUNT_OI: &[FutureMinuteField] =
     &[AMOUNT[0], ContinuousMinute, AMOUNT[2], ContractDiff("oi")];
 
 const FACTORS: [(&str, &str); 27] = [
-    ("lb_signed_return_dependence", "Current return times the balance of positive and negative Ljung-Box contributions over five lags."),
+    ("lb_signed_return_dependence", "Current return times the balance of positive and negative Ljung-Box contributions over the available lag order."),
     ("lb_odd_even_reversal", "Fade the current return when negative odd-lag and positive even-lag autocorrelations jointly indicate alternating returns."),
     ("lb_sign_vs_magnitude", "Current return times the change in signed Ljung-Box strength when return amplitudes are replaced by their signs."),
     ("lb_ar_residual_projection", "Signed higher-lag residual projection, gated by joint residual dependence on a later subwindow after a prior AR(1) fit."),
@@ -68,9 +65,9 @@ const FACTORS: [(&str, &str); 27] = [
     ("lb_volume_oi_cross_lag", "Historical cross-lag response of returns to volume-weighted open-interest shocks, activated by the current signed shock."),
     ("lb_volume_cluster_wick_rejection", "Wick rejection in a compressed candle, weighted by persistent abnormal minute volume."),
     ("lb_unwind_cluster_reversal", "Fade the signed candle body during a negative open-interest shock when past net reductions cluster."),
-    ("lb_realized_volatility_release", "Signed candle body during declining realized volatility, weighted by dependence across non-overlapping five-minute volatility blocks."),
+    ("lb_realized_volatility_release", "Signed candle body during declining realized volatility, weighted by dependence across non-overlapping volatility blocks."),
     ("lb_turnover_close_acceptance", "Signed close location confirmed by persistent abnormal volume per unit of preceding open interest."),
-    ("lb_volume_oi_correlation_regime", "Signed return multiplied by the latest five-minute volume and open-interest correlation and its historical block-dependence strength."),
+    ("lb_volume_oi_correlation_regime", "Signed return multiplied by the latest block volume and open-interest correlation and its historical block-dependence strength."),
     ("lb_amihud_cluster_reversal", "Fade the current return when unusually high Amihud illiquidity occurs in a persistent illiquidity regime."),
     ("lb_volume_leads_range", "Signed candle body weighted by historically predictable range expansion after relative volume shocks."),
     ("lb_signed_volume_proxy_dependence", "Current close-location volume proxy times the signed portmanteau strength of its own history."),
@@ -105,102 +102,101 @@ fn fields(kind: usize) -> &'static [FutureMinuteField] {
     }
 }
 
-fn widths(kind: usize) -> &'static [usize; 3] {
-    if kind >= 5 {
-        &STATE_WINDOWS
+fn lag_count(observations: usize) -> usize {
+    (observations / 2).clamp(1, LAGS)
+}
+
+fn block_width(n: usize) -> usize {
+    (n / 4).clamp(2, 5)
+}
+
+fn group_pair_minimum(n: usize) -> usize {
+    (n / 8).clamp(2, MIN_GROUP_PAIRS)
+}
+
+fn estimation_width(kind: usize, n: usize) -> usize {
+    if kind == 3 {
+        n.max(8)
     } else {
-        &PRICE_WINDOWS
+        n
     }
 }
 
-#[derive(Clone, Copy)]
-struct LjungBoxFactor {
-    kind: usize,
-    variant: usize,
+fn window_detail(kind: usize, n: usize) -> String {
+    let width = estimation_width(kind, n);
+    match kind {
+        3 => {
+            let train = width / 2;
+            let residuals = width - train;
+            format!("Fit AR(1) on {train} bars, then test {residuals} residuals with up to {} lags.", lag_count(residuals))
+        }
+        5 => format!("Lag order: {}; prior activity baseline: {ACTIVITY_BASELINE}; minimum paired observations per activity group: {}.", (n / 3).clamp(1, LAGS), group_pair_minimum(n)),
+        9 | 11 | 19 | 25 => {
+            let block = block_width(n);
+            let baseline = if matches!(kind, 11 | 19) { " OI shocks use a five-bar prior baseline." } else { "" };
+            format!("Disjoint blocks: {block} bars; block-series lag order: {}.{baseline}", lag_count(n / block))
+        }
+        6..=8 | 10 | 12..=14 | 18 | 20 | 21 | 24 => format!("Lag order: {}; activity and OI normalizers, where used, use a fixed {ACTIVITY_BASELINE}-bar prior baseline.", lag_count(n)),
+        _ => format!("Lag order: {}.", lag_count(n)),
+    }
 }
 
-pub(super) fn create(number: usize) -> Box<dyn Factor> {
-    let offset = number - FIRST_ID;
-    Box::new(LjungBoxFactor {
-        kind: offset / PRICE_WINDOWS.len(),
-        variant: offset % PRICE_WINDOWS.len(),
-    })
-}
-
-impl Factor for LjungBoxFactor {
-    fn spec(&self) -> FactorSpec {
-        let (alias, description) = FACTORS[self.kind];
-        let n = widths(self.kind)[self.variant];
-        let id = format!(
-            "yq_{:03}",
-            FIRST_ID + self.kind * PRICE_WINDOWS.len() + self.variant
-        );
-        FactorSpec {
+pub(super) fn register(factors: &mut Vec<Box<dyn Factor>>) {
+    for (kind, &(alias, description)) in FACTORS.iter().enumerate() {
+        let id = format!("yq_{:03}", FIRST_ID + kind);
+        let template = FactorSpec {
             name: id.clone(),
             id,
-            aliases: vec![format!("{alias}_{n}m")],
+            aliases: vec![alias.into()],
             asset_class: AssetClass::Future,
             frequency: Frequency::Minute1,
-            version: "0.1.0".into(),
+            version: "0.2.0".into(),
             tags: vec!["ljung_box".into()],
-            description: format!("{description} The lookback is {n} observed minute bars."),
-            dependencies: vec![future_minute_request(fields(self.kind))],
+            description: description.into(),
+            dependencies: Vec::new(),
             intraday_raw_dependencies: Vec::new(),
-            lookback: Lookback { trading_days: 3 },
-        }
-    }
-
-    fn compute_provider_key(&self) -> String {
-        format!("future-minute-ljung-box-{}", self.kind)
-    }
-
-    fn compute(&self, context: &FactorContext, data: &DataPool) -> Result<FactorSeries> {
-        Ok(self
-            .compute_many(&[self.spec().id], context, data)?
-            .remove(0))
-    }
-
-    fn compute_many(
-        &self,
-        ids: &[String],
-        context: &FactorContext,
-        data: &DataPool,
-    ) -> Result<Vec<FactorSeries>> {
-        let (specs, sizes): (Vec<_>, Vec<_>) = widths(self.kind)
-            .iter()
-            .enumerate()
-            .filter_map(|(variant, &n)| {
-                let spec = Self { variant, ..*self }.spec();
-                ids.contains(&spec.id).then_some((spec, n))
-            })
-            .unzip();
-        let Some(&max_width) = sizes.last() else {
-            return Ok(Vec::new());
+            lookback: Lookback::default(),
         };
-        // Reserve the five-bar activity baseline and the preceding level used for differencing.
-        compute_future_minute_many(
-            &specs,
-            context,
-            data,
-            fields(self.kind),
-            max_width + ACTIVITY_BASELINE + 1,
-            |inputs| {
+        let variants = WINDOWS
+            .into_iter()
+            .map(|n| WindowVariant {
+                n,
+                history_bars: estimation_width(kind, n) + ACTIVITY_BASELINE + block_width(n) + 1,
+                detail: window_detail(kind, n),
+            })
+            .collect();
+        windowed::register(
+            factors,
+            template,
+            fields(kind),
+            variants,
+            move |inputs, widths| {
                 let returns = close_returns(&inputs[0], &inputs[1]);
-                let state = auxiliary(self.kind, inputs, &returns);
-                let related = secondary(self.kind, inputs, &state);
-                sizes
+                let mut prepared = std::collections::BTreeMap::new();
+                widths
                     .iter()
                     .map(|&n| {
+                        let block = if matches!(kind, 9 | 11 | 19 | 25) {
+                            block_width(n)
+                        } else {
+                            0
+                        };
+                        let (state, related) = prepared.entry(block).or_insert_with(|| {
+                            let state = auxiliary(kind, inputs, &returns, block);
+                            let related = secondary(kind, inputs, &state);
+                            (state, related)
+                        });
                         (0..returns.len())
                             .map(|t| {
                                 evaluate(
-                                    self.kind,
-                                    n,
+                                    kind,
+                                    estimation_width(kind, n),
                                     t,
                                     inputs,
                                     &returns,
-                                    &state,
+                                    state,
                                     related.as_deref(),
+                                    block,
                                 )
                                 .filter(|value| value.is_finite())
                             })
@@ -208,11 +204,11 @@ impl Factor for LjungBoxFactor {
                     })
                     .collect()
             },
-        )
+        );
     }
 }
 
-fn auxiliary(kind: usize, inputs: &[Series], returns: &Values) -> Series {
+fn auxiliary(kind: usize, inputs: &[Series], returns: &Values, block: usize) -> Series {
     match kind {
         2 => map(returns, |r| if r == 0.0 { 0.0 } else { r.signum() }),
         5 => relative_positive(&inputs[2]),
@@ -230,9 +226,9 @@ fn auxiliary(kind: usize, inputs: &[Series], returns: &Values) -> Series {
         }
         7 => mask(&map(&relative_positive(&inputs[4]), f64::ln_1p), &inputs[1]),
         8 | 21 => oi_shocks(&inputs[2], &inputs[1]),
-        9 => realized_volatility(returns),
+        9 => realized_volatility(returns, block),
         10 => map(&turnover(inputs), f64::ln_1p),
-        11 => volume_oi_correlation(inputs),
+        11 => volume_oi_correlation(inputs, block),
         12 => map(
             &relative_positive(&zip(returns, &inputs[2], |r, amount| {
                 (amount > 0.0).then(|| r.abs() / amount)
@@ -264,7 +260,7 @@ fn auxiliary(kind: usize, inputs: &[Series], returns: &Values) -> Series {
             .collect(),
         17 => wick_series(inputs, 4, true),
         18 => map(returns, f64::abs),
-        19 => block_correlation(returns, &oi_shocks(&inputs[2], &inputs[1])),
+        19 => block_correlation(returns, &oi_shocks(&inputs[2], &inputs[1]), block),
         20 => {
             let positive_oi = mask(&inputs[3], &inputs[1]);
             map(
@@ -295,7 +291,7 @@ fn auxiliary(kind: usize, inputs: &[Series], returns: &Values) -> Series {
             difference(&basis, &inputs[1])
         }
         24 => mask(&map(&relative_positive(&inputs[2]), f64::ln_1p), &inputs[1]),
-        25 => block_correlation(&log_ranges(inputs), &log_volume(&inputs[4])),
+        25 => block_correlation(&log_ranges(inputs), &log_volume(&inputs[4]), block),
         26 => difference(&log_volume(&inputs[2]), &inputs[1]),
         _ => Vec::new(),
     }
@@ -412,29 +408,33 @@ fn turnover(inputs: &[Series]) -> Series {
     relative_positive(&turns)
 }
 
-fn realized_volatility(returns: &Values) -> Series {
-    trailing_blocks(returns.len(), |start, end| {
+fn realized_volatility(returns: &Values, block: usize) -> Series {
+    trailing_blocks(returns.len(), block, |start, end| {
         let squares = returns[start..end]
             .iter()
             .try_fold(0.0, |sum, &r| Some(sum + r?.powi(2)))?;
-        Some((squares / BLOCK as f64).sqrt())
+        Some((squares / block as f64).sqrt())
     })
 }
 
-fn trailing_blocks(length: usize, f: impl Fn(usize, usize) -> Option<f64>) -> Series {
+fn trailing_blocks(length: usize, block: usize, f: impl Fn(usize, usize) -> Option<f64>) -> Series {
     let mut values = vec![None; length];
-    for (i, value) in values.iter_mut().enumerate().skip(BLOCK - 1) {
-        *value = f(i + 1 - BLOCK, i + 1);
+    for (i, value) in values.iter_mut().enumerate().skip(block - 1) {
+        *value = f(i + 1 - block, i + 1);
     }
     values
 }
 
-fn volume_oi_correlation(inputs: &[Series]) -> Series {
-    block_correlation(&log_volume(&inputs[2]), &oi_shocks(&inputs[3], &inputs[1]))
+fn volume_oi_correlation(inputs: &[Series], block: usize) -> Series {
+    block_correlation(
+        &log_volume(&inputs[2]),
+        &oi_shocks(&inputs[3], &inputs[1]),
+        block,
+    )
 }
 
-fn block_correlation(x: &Values, y: &Values) -> Series {
-    trailing_blocks(x.len(), |start, end| {
+fn block_correlation(x: &Values, y: &Values, block: usize) -> Series {
+    trailing_blocks(x.len(), block, |start, end| {
         let mut pairs = Pairs::default();
         for i in start..end {
             pairs.push(x[i]?, y[i]?);
@@ -482,12 +482,16 @@ impl Lag {
     }
 }
 
-struct Profile([Lag; LAGS]);
+struct Profile {
+    lags: [Lag; LAGS],
+    count: usize,
+}
 
 impl Profile {
     fn autocorrelation(window: &ReturnWindow<'_>, width: usize) -> Option<Self> {
         let mut lags = [Lag::default(); LAGS];
-        for (index, result) in lags.iter_mut().enumerate() {
+        let count = lag_count(width);
+        for (index, result) in lags[..count].iter_mut().enumerate() {
             let lag = index + 1;
             let (pairs, sum) = window
                 .lag_pairs(lag)
@@ -497,22 +501,25 @@ impl Profile {
             }
             *result = Lag::new(sum / window.centered_squares, window.count, pairs);
         }
-        Some(Self(lags))
+        Some(Self { lags, count })
     }
 
     fn energy(&self) -> f64 {
-        self.0.iter().map(|item| item.energy).sum()
+        self.lags[..self.count].iter().map(|item| item.energy).sum()
+    }
+
+    fn strength(&self) -> f64 {
+        strength(self.energy(), self.count)
     }
 
     fn signed(&self) -> f64 {
-        let score = self
-            .0
+        let score = self.lags[..self.count]
             .iter()
             .map(|item| item.correlation.signum() * item.energy)
             .sum::<f64>();
         let energy = self.energy();
-        if energy > LAGS as f64 {
-            strength(energy, LAGS) * score / energy
+        if energy > self.count as f64 {
+            self.strength() * score / energy
         } else {
             0.0
         }
@@ -521,14 +528,14 @@ impl Profile {
     fn alternation(&self) -> f64 {
         let mut odd = 0.0;
         let mut even = 0.0;
-        for (index, item) in self.0.iter().enumerate() {
+        for (index, item) in self.lags[..self.count].iter().enumerate() {
             if index % 2 == 0 && item.correlation < 0.0 {
                 odd += item.energy;
             } else if index % 2 == 1 && item.correlation > 0.0 {
                 even += item.energy;
             }
         }
-        (strength(odd, 3) * strength(even, 2)).sqrt()
+        (strength(odd, self.count.div_ceil(2)) * strength(even, self.count / 2)).sqrt()
     }
 }
 
@@ -582,7 +589,7 @@ fn residual_projection(returns: &Values, start: usize, t: usize) -> Option<f64> 
     let slope = train.cross / train.ss_x;
     let residual =
         |i: usize| Some(returns[i]? - train.mean_y - slope * (returns[i - 1]? - train.mean_x));
-    let mut valid = [None; PRICE_WINDOWS[2] / 2];
+    let mut valid = [None; 180];
     for (slot, i) in valid.iter_mut().zip(mid..t) {
         *slot = residual(i);
     }
@@ -590,21 +597,22 @@ fn residual_projection(returns: &Values, start: usize, t: usize) -> Option<f64> 
     let sample = ReturnWindow::new(&valid[..width])?;
     let profile = Profile::autocorrelation(&sample, width)?;
     // Apply the residual model only if the full forecast path is continuous.
-    returns[t - LAGS..=t]
+    returns[t - profile.count..=t]
         .iter()
         .all(Option::is_some)
         .then_some(())?;
     let mut forecast = 0.0;
-    for lag in 2..=LAGS {
+    for lag in 2..=profile.count {
         let e = residual(t + 1 - lag)? - sample.mean;
-        forecast += (LAGS + 1 - lag) as f64 * profile.0[lag - 1].correlation * e;
+        forecast += (profile.count + 1 - lag) as f64 * profile.lags[lag - 1].correlation * e;
     }
-    Some((forecast / (10.0 * sample.std())).tanh() * strength(profile.energy(), LAGS))
+    Some((forecast / (10.0 * sample.std())).tanh() * profile.strength())
 }
 
 fn volume_profile_spread(history: &ReturnWindow<'_>, volume: &Values) -> Option<f64> {
     let (mut active, mut quiet) = ([Lag::default(); LAGS], [Lag::default(); LAGS]);
-    for lag in 1..=LAGS {
+    let count = (history.width() / 3).clamp(1, LAGS);
+    for lag in 1..=count {
         let mut high = Pairs::default();
         let mut low = Pairs::default();
         for (i, x, y) in history.lag_pairs(lag) {
@@ -616,18 +624,27 @@ fn volume_profile_spread(history: &ReturnWindow<'_>, volume: &Values) -> Option<
         }
         // Use a common count in both scores to compare the two correlation structures.
         let pairs = high.n.min(low.n);
-        if pairs < MIN_GROUP_PAIRS {
+        if pairs < group_pair_minimum(history.width()) {
             return None;
         }
         active[lag - 1] = Lag::new(high.correlation()?, pairs + lag, pairs);
         quiet[lag - 1] = Lag::new(low.correlation()?, pairs + lag, pairs);
     }
-    Some((Profile(active).signed() - Profile(quiet).signed()) / 2.0)
+    Some(
+        ((Profile {
+            lags: active,
+            count,
+        })
+        .signed()
+            - (Profile { lags: quiet, count }).signed())
+            / 2.0,
+    )
 }
 
 fn cross_lag_profile(history: &ReturnWindow<'_>, width: usize, shocks: &Values) -> Option<Profile> {
     let mut lags = [Lag::default(); LAGS];
-    for lag in 1..=LAGS {
+    let count = lag_count(width);
+    for lag in 1..=count {
         let mut pairs = Pairs::default();
         for (i, _, future) in history.lag_pairs(lag) {
             if let Some(shock) = shocks[i] {
@@ -639,17 +656,16 @@ fn cross_lag_profile(history: &ReturnWindow<'_>, width: usize, shocks: &Values) 
         }
         lags[lag - 1] = Lag::new(pairs.correlation()?, pairs.n + lag, pairs.n);
     }
-    Some(Profile(lags))
+    Some(Profile { lags, count })
 }
 
 fn lagged_response(profile: &Profile) -> f64 {
-    profile
-        .0
+    profile.lags[..profile.count]
         .iter()
         .enumerate()
-        .map(|(i, lag)| (LAGS - i) as f64 * lag.correlation)
+        .map(|(i, lag)| (profile.count - i) as f64 * lag.correlation)
         .sum::<f64>()
-        / 15.0
+        / (profile.count * (profile.count + 1) / 2) as f64
 }
 
 fn wick_rejection(
@@ -660,7 +676,7 @@ fn wick_rejection(
     t: usize,
 ) -> Option<f64> {
     let state = ReturnWindow::new(&volume[start..t])?;
-    let intensity = strength(Profile::autocorrelation(&state, t - start)?.energy(), LAGS);
+    let intensity = Profile::autocorrelation(&state, t - start)?.strength();
     let range = ranges[t]?;
     let mut sum = 0.0;
     let mut observations = 0;
@@ -684,11 +700,11 @@ fn wick_rejection(
     Some((lower - upper) / (high - low) * compression * abnormal_volume * intensity)
 }
 
-fn block_profile(blocks: &Values, start: usize, t: usize) -> Option<Profile> {
-    // Consecutive block endpoints are five bars apart. An invalid block remains
+fn block_profile(blocks: &Values, start: usize, t: usize, block: usize) -> Option<Profile> {
+    // Consecutive block endpoints are one block apart. An invalid block remains
     // in place so a lag cannot bridge a break or a missing observation.
     let mut samples = [None; MAX_BLOCKS];
-    let endpoints = (start + BLOCK - 1..t).step_by(BLOCK);
+    let endpoints = (start + block - 1..t).step_by(block);
     let count = endpoints.len();
     for (slot, index) in samples.iter_mut().zip(endpoints) {
         *slot = blocks[index];
@@ -716,9 +732,7 @@ fn forecast_activity(
         t - start,
         &source[start..t],
     )?;
-    Some(
-        (surprise * lagged_response(&response)).tanh().max(0.0) * strength(response.energy(), LAGS),
-    )
+    Some((surprise * lagged_response(&response)).tanh().max(0.0) * response.strength())
 }
 
 fn body(inputs: &[Series], open_column: usize, t: usize, scale: f64) -> Option<f64> {
@@ -733,6 +747,7 @@ fn evaluate(
     returns: &Values,
     state: &Values,
     related: Option<&Values>,
+    block: usize,
 ) -> Option<f64> {
     let start = t.checked_sub(n)?;
     match kind {
@@ -753,15 +768,15 @@ fn evaluate(
         }
         17 => {
             let lower = related?;
-            let low = strength(state_profile(lower, start, t)?.energy(), LAGS);
-            let high = strength(state_profile(state, start, t)?.energy(), LAGS);
+            let low = state_profile(lower, start, t)?.strength();
+            let high = state_profile(state, start, t)?.strength();
             return Some(lower[t]? * low - state[t]? * high);
         }
         25 => {
-            let profile = block_profile(state, start, t)?;
+            let profile = block_profile(state, start, t, block)?;
             let (c, h, l, o) = valid_candle(inputs, 5, t)?;
             let wick = ((c.min(o) - l) - (h - c.max(o))) / (h - l);
-            return Some(wick * state[t]? * strength(profile.energy(), LAGS));
+            return Some(wick * state[t]? * profile.strength());
         }
         _ => {}
     }
@@ -779,8 +794,8 @@ fn evaluate(
         4 => {
             let range = related?;
             range[t]?;
-            let amplitude = strength(state_profile(range, start, t)?.energy(), LAGS);
-            let price_dependence = strength(Profile::autocorrelation(&price, n)?.energy(), LAGS);
+            let amplitude = state_profile(range, start, t)?.strength();
+            let price_dependence = Profile::autocorrelation(&price, n)?.strength();
             let extreme = shock.signum() * (shock.abs() - 2.0).max(0.0).tanh();
             Some(-extreme * amplitude * (1.0 - price_dependence))
         }
@@ -791,7 +806,7 @@ fn evaluate(
         ),
         6 => {
             let profile = cross_lag_profile(&price, n, &state[start..t])?;
-            Some((state[t]? * lagged_response(&profile)).tanh() * strength(profile.energy(), LAGS))
+            Some((state[t]? * lagged_response(&profile)).tanh() * profile.strength())
         }
         8 => {
             let reduction = related?;
@@ -799,17 +814,17 @@ fn evaluate(
             Some(-body(inputs, 3, t, price.std())? * reduction[t]? * regime)
         }
         9 => {
-            let previous = state[t - BLOCK]?;
+            let previous = state[t - block]?;
             let current = state[t]?;
             if previous <= 0.0 {
                 return None;
             }
             let relief = (1.0 - current / previous).max(0.0);
-            let regime = strength(block_profile(state, start, t)?.energy(), LAGS);
+            let regime = block_profile(state, start, t, block)?.strength();
             Some(body(inputs, 2, t, price.std())? * relief * regime)
         }
         11 => {
-            let regime = strength(block_profile(state, start, t)?.energy(), LAGS);
+            let regime = block_profile(state, start, t, block)?.strength();
             Some(direction * state[t]? * regime)
         }
         12 => {
@@ -826,7 +841,7 @@ fn evaluate(
             Some(direction * forecast_activity(related?, state, start, t, normalized)?)
         }
         19 => {
-            let regime = strength(block_profile(state, start, t)?.energy(), LAGS);
+            let regime = block_profile(state, start, t, block)?.strength();
             Some(related?[t]? * state[t]? * regime)
         }
         20 => Some(
@@ -834,7 +849,7 @@ fn evaluate(
         ),
         21 => {
             let flip = (-state[t]? * state[t - 1]?).max(0.0);
-            let regime = strength(state_profile(state, start, t)?.energy(), LAGS);
+            let regime = state_profile(state, start, t)?.strength();
             Some(body(inputs, 3, t, price.std())? * flip * regime)
         }
         22 => {
@@ -852,7 +867,7 @@ fn evaluate(
             if kind == 23 {
                 Some(normalized * profile.signed())
             } else {
-                Some(direction * normalized * strength(profile.energy(), LAGS))
+                Some(direction * normalized * profile.strength())
             }
         }
         24 => {

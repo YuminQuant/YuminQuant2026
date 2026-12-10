@@ -1,16 +1,15 @@
-use crate::core::{AssetClass, FactorContext, FactorSeries, FactorSpec, Frequency, Lookback};
-use crate::data::DataPool;
-use crate::error::Result;
+use crate::core::{AssetClass, FactorSpec, Frequency, Lookback};
 use crate::factor::future::minute_input::{
-    compute_future_minute_many, future_minute_request, FutureMinuteField,
+    FutureMinuteField,
     FutureMinuteField::{ContinuousMinute, ContractDiff, ContractLevel},
 };
 use crate::factor::future::multiscale_volatility::{log_return, Series, Values};
 use crate::factor::future::variance_timing::close_returns;
 use crate::factor::Factor;
 
-const FIRST_ID: usize = 565;
-const WINDOWS: [(usize, usize); 3] = [(5, 2), (15, 5), (30, 10)];
+use super::windowed::{self, WindowVariant, WINDOWS};
+
+const FIRST_ID: usize = 239;
 const C: FutureMinuteField = ContractLevel("close");
 const O: FutureMinuteField = ContractLevel("open");
 const H: FutureMinuteField = ContractLevel("high");
@@ -103,80 +102,61 @@ impl Inputs {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Reversal {
-    kind: usize,
-    variant: usize,
+fn recent_leg(n: usize) -> usize {
+    n.div_ceil(3)
 }
 
-pub(super) fn create(number: usize) -> Box<dyn Factor> {
-    let offset = number - FIRST_ID;
-    Box::new(Reversal {
-        kind: offset / WINDOWS.len(),
-        variant: offset % WINDOWS.len(),
-    })
-}
-
-impl Factor for Reversal {
-    fn spec(&self) -> FactorSpec {
-        let (alias, description) = FACTORS[self.kind];
-        let (width, short) = WINDOWS[self.variant];
-        let id = format!(
-            "yq_{:03}",
-            FIRST_ID + self.kind * WINDOWS.len() + self.variant
-        );
-        FactorSpec {
-            name: id.clone(), id, aliases: vec![format!("rvcont_{alias}_{width}m")],
-            asset_class: AssetClass::Future, frequency: Frequency::Minute1, version: "0.1.0".into(),
+pub(super) fn register(factors: &mut Vec<Box<dyn Factor>>) {
+    for (kind, &(alias, description)) in FACTORS.iter().enumerate() {
+        let id = format!("yq_{:03}", FIRST_ID + kind);
+        let group = Inputs::for_kind(kind);
+        let inputs = group.fields();
+        let template = FactorSpec {
+            name: id.clone(),
+            id,
+            aliases: vec![format!("rvcont_{alias}")],
+            asset_class: AssetClass::Future,
+            frequency: Frequency::Minute1,
+            version: "0.2.0".into(),
             tags: vec!["reversal_continuation".into()],
-            description: format!("{description} The full window is {width} minutes and the fixed recent leg, where used, is {short} minutes."),
-            dependencies: vec![future_minute_request(Inputs::for_kind(self.kind).fields())],
-            intraday_raw_dependencies: Vec::new(), lookback: Lookback { trading_days: 0 },
-        }
-    }
-
-    fn compute_provider_key(&self) -> String {
-        format!(
-            "future-reversal-continuation-{}",
-            Inputs::for_kind(self.kind) as u8
-        )
-    }
-
-    fn compute(&self, context: &FactorContext, data: &DataPool) -> Result<FactorSeries> {
-        Ok(self
-            .compute_many(&[self.spec().id], context, data)?
-            .remove(0))
-    }
-
-    fn compute_many(
-        &self,
-        ids: &[String],
-        context: &FactorContext,
-        data: &DataPool,
-    ) -> Result<Vec<FactorSeries>> {
-        let group = Inputs::for_kind(self.kind);
-        let (specs, factors): (Vec<_>, Vec<_>) = ids
-            .iter()
-            .filter_map(|id| {
-                id.strip_prefix("yq_")?
-                    .parse::<usize>()
-                    .ok()?
-                    .checked_sub(FIRST_ID)
+            description: description.into(),
+            dependencies: Vec::new(),
+            intraday_raw_dependencies: Vec::new(),
+            lookback: Lookback::default(),
+        };
+        let variants = WINDOWS
+            .into_iter()
+            .map(|n| {
+                let recent = recent_leg(n);
+                let detail = match kind {
+                    3 => "The pivot is selected inside the main window.".into(),
+                    7 | 9 => "Terminal runs are selected within the main window.".into(),
+                    10 => format!(
+                        "Intervening points: bars {}, {}, and {}.",
+                        n / 4,
+                        n / 2,
+                        3 * n / 4
+                    ),
+                    11 => format!("Intervening points: bars {} and {}.", n / 3, 2 * n / 3),
+                    _ => format!(
+                        "Recent leg: {recent} bars; earlier leg: {} bars.",
+                        n - recent
+                    ),
+                };
+                WindowVariant {
+                    n,
+                    history_bars: n,
+                    detail,
+                }
             })
-            .filter(|&offset| offset < FACTORS.len() * WINDOWS.len())
-            .map(|offset| Self {
-                kind: offset / WINDOWS.len(),
-                variant: offset % WINDOWS.len(),
-            })
-            .filter(|factor| Inputs::for_kind(factor.kind) == group)
-            .map(|factor| (factor.spec(), factor))
-            .unzip();
-        if specs.is_empty() {
-            return Ok(Vec::new());
-        }
-        compute_future_minute_many(&specs, context, data, group.fields(), 0, |inputs| {
-            Market::new(group, inputs).calculate(&factors)
-        })
+            .collect();
+        windowed::register(
+            factors,
+            template,
+            inputs,
+            variants,
+            move |inputs, widths| Market::new(group, inputs).calculate(kind, widths),
+        );
     }
 }
 
@@ -271,29 +251,24 @@ impl<'a> Market<'a> {
         (v >= 0.0).then_some(v)
     }
 
-    fn calculate(&self, factors: &[Reversal]) -> Vec<Series> {
+    fn calculate(&self, kind: usize, widths: &[usize]) -> Vec<Series> {
         let len = self.returns.len();
-        let mut result = vec![vec![None; len]; factors.len()];
-        for (variant, (n, k)) in WINDOWS.into_iter().enumerate() {
-            let selected = factors
-                .iter()
-                .enumerate()
-                .filter(|(_, f)| f.variant == variant)
-                .collect::<Vec<_>>();
-            if selected.is_empty() {
-                continue;
-            }
-            for t in n..len {
-                let Some(w) = Window::new(&self.returns[t + 1 - n..=t], k) else {
-                    continue;
-                };
-                let start = t + 1 - n;
-                for &(output, factor) in &selected {
-                    result[output][t] = self.eval(factor.kind, start, &w).filter(|x| x.is_finite());
+        widths
+            .iter()
+            .map(|&n| {
+                let mut result = vec![None; len];
+                for (t, result) in result.iter_mut().enumerate().skip(n) {
+                    let start = t + 1 - n;
+                    let Some(window) = Window::new(&self.returns[start..=t], recent_leg(n)) else {
+                        continue;
+                    };
+                    *result = self
+                        .eval(kind, start, &window)
+                        .filter(|value| value.is_finite());
                 }
-            }
-        }
-        result
+                result
+            })
+            .collect()
     }
 
     fn eval(&self, kind: usize, start: usize, w: &Window) -> Option<f64> {
@@ -341,7 +316,7 @@ impl<'a> Market<'a> {
             10 => return Some(double_test(w)),
             11 => return Some(failed_recovery(w)),
             28 => {
-                let mut changes = [None; 30];
+                let mut changes = [None; 360];
                 for (j, i) in (start..end).enumerate() {
                     changes[j] = Some(self.traded[i]? - self.traded[i - 1]?);
                 }
@@ -617,8 +592,8 @@ impl<'a> Market<'a> {
 struct Window {
     n: usize,
     split: usize,
-    path: [f64; 31],
-    returns: [f64; 30],
+    path: [f64; 361],
+    returns: [f64; 360],
     rms: f64,
     left: f64,
     right: f64,
@@ -629,8 +604,8 @@ impl Window {
     fn new(values: &Values, short: usize) -> Option<Self> {
         let n = values.len();
         let split = n - short;
-        let mut path = [0.0; 31];
-        let mut returns = [0.0; 30];
+        let mut path = [0.0; 361];
+        let mut returns = [0.0; 360];
         let mut energy = 0.0;
         for (j, &value) in values.iter().enumerate() {
             let r = value?;

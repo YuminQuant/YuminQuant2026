@@ -1,22 +1,12 @@
-use crate::core::{AssetClass, FactorContext, FactorSeries, FactorSpec, Frequency, Lookback};
-use crate::data::DataPool;
-use crate::error::Result;
-use crate::factor::future::minute_input::{
-    compute_future_minute, future_minute_request, FutureMinuteField, FutureMinuteField::Raw,
-};
+use super::windowed::{self, WindowVariant, WINDOWS};
+use crate::core::{AssetClass, FactorSpec, Frequency, Lookback};
+use crate::factor::future::minute_input::{FutureMinuteField, FutureMinuteField::Raw};
 use crate::factor::future::rolling::{atr, rolling_ema, with_atr};
 use crate::factor::future::trend::efficiency_ratio;
 use crate::factor::Factor;
 use crate::operators::{ts_delay, ts_diff, ts_max, ts_mean, ts_min};
 
-const FIRST_ID: usize = 68;
-const PERIOD: usize = 15;
-const FAST: usize = 5;
-const SLOW: usize = 30;
-const EMA: usize = 5;
-const LAG: usize = 5;
-const WINDOW: usize = 30;
-const ATR: usize = 15;
+const FIRST_ID: usize = 38;
 
 #[derive(Clone, Copy)]
 enum Signal {
@@ -36,19 +26,67 @@ enum Signal {
 
 use Signal::*;
 
-const SIGNALS: [(Signal, &str); 12] = [
-    (Oscillator, "Normalized 15-period Aroon oscillator based on the recency of the latest high and low."),
-    (Clarity, "Normalized Aroon oscillator discounted when both the high and the low are recent."),
-    (Slope, "Five-bar slope of the five-bar finite-window EMA of the Aroon oscillator."),
-    (Persistence, "Thirty-bar mean of the normalized Aroon oscillator."),
-    (Efficiency, "Signed 30-bar net change in the Aroon oscillator divided by its cumulative absolute change."),
-    (Renewal, "Thirty-bar mean of strict new-high events minus strict new-low events against the preceding 15 bars."),
-    (Breakout, "Tanh of net high and low breakout magnitude against the preceding 15 bars, scaled by 15-bar ATR."),
-    (Spread, "Half the difference between the normalized five- and 30-period Aroon oscillators."),
-    (Agreement, "Thirty-period Aroon oscillator weighted by directional agreement with the five-period oscillator."),
-    (PriceEfficiency, "Normalized Aroon oscillator multiplied by unsigned 15-bar Kaufman price efficiency."),
-    (Location, "Normalized Aroon oscillator weighted by agreement with the close's location in its high-low range."),
-    (Pullback, "Normalized Aroon oscillator weighted by the strength of an opposing close location in its high-low range."),
+const SIGNALS: [(Signal, &str, &str); 12] = [
+    (
+        Oscillator,
+        "aroon_oscillator",
+        "Normalized Aroon oscillator from the recency of the latest high and low.",
+    ),
+    (
+        Clarity,
+        "aroon_clarity",
+        "Aroon oscillator discounted when both extremes are recent.",
+    ),
+    (
+        Slope,
+        "aroon_slope",
+        "Lagged slope of the finite-window EMA of normalized Aroon.",
+    ),
+    (
+        Persistence,
+        "aroon_persistence",
+        "Rolling mean of the normalized Aroon oscillator.",
+    ),
+    (
+        Efficiency,
+        "aroon_efficiency",
+        "Signed net oscillator change divided by cumulative absolute change.",
+    ),
+    (
+        Renewal,
+        "aroon_renewal",
+        "Rolling imbalance of strict high and low renewal events.",
+    ),
+    (
+        Breakout,
+        "aroon_breakout",
+        "Tanh of net breakout magnitude scaled by ATR.",
+    ),
+    (
+        Spread,
+        "aroon_spread",
+        "Half the difference between fast and slow Aroon oscillators.",
+    ),
+    (
+        Agreement,
+        "aroon_agreement",
+        "Slow Aroon oscillator weighted by agreement with fast Aroon.",
+    ),
+    (
+        PriceEfficiency,
+        "aroon_price_efficiency",
+        "Aroon oscillator weighted by unsigned Kaufman price efficiency.",
+    ),
+    (
+        Location,
+        "aroon_location",
+        "Aroon oscillator weighted by agreement with close location.",
+    ),
+    (
+        Pullback,
+        "aroon_pullback",
+        "Aroon oscillator weighted by the strength of opposing close location.",
+    ),
 ];
 
 impl Signal {
@@ -61,53 +99,56 @@ impl Signal {
         }
     }
 
-    fn history(self) -> usize {
-        match self {
-            Slope => PERIOD + EMA - 1 + LAG,
-            Persistence | Renewal => PERIOD + WINDOW - 1,
-            Efficiency => PERIOD + WINDOW,
-            Breakout => PERIOD.max(ATR),
-            Spread | Agreement => SLOW,
-            _ => PERIOD,
+    fn variant(self, n: usize) -> WindowVariant {
+        let lag = n.div_ceil(3);
+        let outer = (2 * n).min(540);
+        let slow = (6 * n).min(720);
+        let (history_bars, detail) = match self {
+            Slope => (n + 2 * lag - 1, format!("Aroon {n}; smoothing and slope lag both ceil(main / 3) = {lag}.")),
+            Persistence | Renewal => (n + outer - 1, format!("Aroon or prior-extreme window {n}; outer mean window min(2 × main, 540) = {outer}.")),
+            Efficiency => (n + outer, format!("Aroon {n}; efficiency window min(2 × main, 540) = {outer}.")),
+            Breakout => (n, format!("Prior-extreme window and ATR both {n}.")),
+            Spread | Agreement => (slow, format!("Fast Aroon {n}; slow Aroon min(6 × main, 720) = {slow}.")),
+            PriceEfficiency => (n, format!("Aroon and price efficiency both {n}.")),
+            _ => (n, format!("Aroon {n} plus a base observation, using latest tied extremes.")),
+        };
+        WindowVariant {
+            n,
+            history_bars,
+            detail,
         }
     }
 }
 
-struct AroonFactor(usize);
-
-pub(super) fn create(index: usize) -> Box<dyn Factor> {
-    Box::new(AroonFactor(index))
-}
-
-impl Factor for AroonFactor {
-    fn spec(&self) -> FactorSpec {
-        let (signal, description) = SIGNALS[self.0];
-        let id = format!("yq_{:03}", FIRST_ID + self.0);
-        FactorSpec {
+pub(super) fn register(factors: &mut Vec<Box<dyn Factor>>) {
+    for (offset, (signal, alias, description)) in SIGNALS.into_iter().enumerate() {
+        let id = format!("yq_{:03}", FIRST_ID + offset);
+        let template = FactorSpec {
             name: id.clone(),
             id,
-            aliases: Vec::new(),
+            aliases: vec![alias.to_owned()],
             asset_class: AssetClass::Future,
             frequency: Frequency::Minute1,
-            version: "0.1.0".into(),
+            version: "0.2.0".into(),
             tags: vec!["AROON".into()],
             description: description.into(),
-            dependencies: vec![future_minute_request(signal.fields())],
-            lookback: Lookback { trading_days: 3 },
+            dependencies: Vec::new(),
             intraday_raw_dependencies: Vec::new(),
-        }
-    }
-
-    fn compute(&self, context: &FactorContext, data: &DataPool) -> Result<FactorSeries> {
-        let signal = SIGNALS[self.0].0;
-        compute_future_minute(
-            self.spec(),
-            context,
-            data,
+            lookback: Lookback::default(),
+        };
+        let variants = WINDOWS.into_iter().map(|n| signal.variant(n)).collect();
+        windowed::register(
+            factors,
+            template,
             signal.fields(),
-            signal.history(),
-            |inputs| evaluate(signal, inputs),
-        )
+            variants,
+            move |inputs, windows| {
+                windows
+                    .iter()
+                    .map(|&n| evaluate(signal, n, inputs))
+                    .collect()
+            },
+        );
     }
 }
 
@@ -179,9 +220,10 @@ fn oscillator(high: &[Option<f64>], low: &[Option<f64>], period: usize) -> Vec<O
 fn previous_breaks(
     high: &[Option<f64>],
     low: &[Option<f64>],
+    n: usize,
 ) -> (Vec<Option<f64>>, Vec<Option<f64>>) {
-    let previous_high = ts_delay(&ts_max(high, PERIOD, PERIOD), 1);
-    let previous_low = ts_delay(&ts_min(low, PERIOD, PERIOD), 1);
+    let previous_high = ts_delay(&ts_max(high, n, n), 1);
+    let previous_low = ts_delay(&ts_min(low, n, n), 1);
     let up = high
         .iter()
         .zip(previous_high)
@@ -206,36 +248,39 @@ fn combine(
         .collect()
 }
 
-fn evaluate(signal: Signal, inputs: &[Vec<Option<f64>>]) -> Vec<Option<f64>> {
+fn evaluate(signal: Signal, n: usize, inputs: &[Vec<Option<f64>>]) -> Vec<Option<f64>> {
+    let lag = n.div_ceil(3);
+    let outer = (2 * n).min(540);
+    let slow = (6 * n).min(720);
     let (high, low) = (&inputs[0], &inputs[1]);
     match signal {
-        Oscillator => oscillator(high, low, PERIOD),
-        Clarity => rolling_aroon(high, low, PERIOD, |_, state| {
+        Oscillator => oscillator(high, low, n),
+        Clarity => rolling_aroon(high, low, n, |_, state| {
             Some(state.oscillator() * (1.0 - state.up.min(state.down)))
         }),
-        Slope => ts_diff(&rolling_ema(&oscillator(high, low, PERIOD), EMA), LAG)
+        Slope => ts_diff(&rolling_ema(&oscillator(high, low, n), lag), lag)
             .into_iter()
-            .map(|value| value.map(|d| d / LAG as f64))
+            .map(|value| value.map(|d| d / lag as f64))
             .collect(),
-        Persistence => ts_mean(&oscillator(high, low, PERIOD), WINDOW, WINDOW),
+        Persistence => ts_mean(&oscillator(high, low, n), outer, outer),
         Efficiency => {
-            let osc = oscillator(high, low, PERIOD);
+            let osc = oscillator(high, low, n);
             combine(
-                &ts_diff(&osc, WINDOW),
-                &efficiency_ratio(&osc, WINDOW),
+                &ts_diff(&osc, outer),
+                &efficiency_ratio(&osc, outer),
                 |d, er| d.signum() * er,
             )
         }
         Renewal => {
-            let (up, down) = previous_breaks(high, low);
+            let (up, down) = previous_breaks(high, low, n);
             let events = combine(&up, &down, |u, d| {
                 f64::from(u8::from(u > 0.0)) - f64::from(u8::from(d > 0.0))
             });
-            ts_mean(&events, WINDOW, WINDOW)
+            ts_mean(&events, outer, outer)
         }
         Breakout => {
-            let (up, down) = previous_breaks(high, low);
-            let ranges = atr(&inputs[2], high, low, ATR);
+            let (up, down) = previous_breaks(high, low, n);
+            let ranges = atr(&inputs[2], high, low, n);
             up.into_iter()
                 .zip(down)
                 .zip(ranges)
@@ -246,19 +291,19 @@ fn evaluate(signal: Signal, inputs: &[Vec<Option<f64>>]) -> Vec<Option<f64>> {
                 .collect()
         }
         Spread | Agreement => combine(
-            &oscillator(high, low, FAST),
-            &oscillator(high, low, SLOW),
+            &oscillator(high, low, n),
+            &oscillator(high, low, slow),
             |fast, slow| match signal {
                 Spread => (fast - slow) / 2.0,
                 _ => slow * (1.0 + slow * fast) / 2.0,
             },
         ),
         PriceEfficiency => combine(
-            &oscillator(high, low, PERIOD),
-            &efficiency_ratio(&inputs[2], PERIOD),
+            &oscillator(high, low, n),
+            &efficiency_ratio(&inputs[2], n),
             |o, er| o * er,
         ),
-        Location | Pullback => rolling_aroon(high, low, PERIOD, |index, state| {
+        Location | Pullback => rolling_aroon(high, low, n, |index, state| {
             let o = state.oscillator();
             let q = state.location(inputs[2][index]?);
             Some(match signal {

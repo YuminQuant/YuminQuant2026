@@ -1,9 +1,8 @@
-use crate::core::{AssetClass, FactorContext, FactorSeries, FactorSpec, Frequency, Lookback};
-use crate::data::DataPool;
-use crate::error::Result;
+use super::windowed::{self, WindowVariant, WINDOWS};
+use crate::core::{AssetClass, FactorSpec, Frequency, Lookback};
 use crate::factor::common::intraday_raw::quantile_linear;
 use crate::factor::future::minute_input::{
-    compute_future_minute_many, future_minute_request, FutureMinuteField,
+    future_minute_request, FutureMinuteField,
     FutureMinuteField::{ContractDiff, ContractLevel},
 };
 use crate::factor::future::multiscale_volatility::{divide, log_return, map, zip, Series, Values};
@@ -14,10 +13,8 @@ use crate::factor::Factor;
 use crate::operators::cross_sectional::cs_neutralize_regression::solve_linear_system;
 use crate::operators::{ts_delay, ts_mean};
 
-const FIRST_ID: usize = 256;
-const WINDOWS: [usize; 3] = [5, 15, 30];
-const BASELINE_WINDOWS: [usize; 3] = [5, 15, 20];
-const MAX_WINDOW: usize = 30;
+const FIRST_ID: usize = 136;
+const MAX_WINDOW: usize = WINDOWS[WINDOWS.len() - 1];
 const SCALE_WINDOW: usize = 5;
 const EWMA_DECAY: f64 = 0.94;
 const CLIP_SIGMA: f64 = 3.0;
@@ -55,16 +52,12 @@ const FACTORS: [(&str, &str); 13] = [
     ("snr13_ma_alignment_snr", "Continuous agreement of three price moving averages, scaled by prior ATR and weighted by unsigned return signal-to-noise."),
 ];
 
-const DRIFT_WINDOWS: [(usize, usize); 3] = [(5, 10), (5, 15), (10, 20)];
-const MA_WINDOWS: [(usize, usize, usize); 3] = [(5, 10, 15), (5, 15, 20), (10, 20, 30)];
+fn prior_drift(n: usize) -> usize {
+    (2 * n).min(MAX_WINDOW)
+}
 
-fn window(kind: usize, variant: usize) -> usize {
-    // These formulas use up to five additional minutes for an input baseline.
-    if matches!(kind, 6..=11) {
-        BASELINE_WINDOWS[variant]
-    } else {
-        WINDOWS[variant]
-    }
+fn alignment_windows(n: usize) -> (usize, usize, usize) {
+    (n.div_ceil(3), n, 2 * n)
 }
 
 fn fields(kind: usize) -> &'static [FutureMinuteField] {
@@ -77,101 +70,57 @@ fn fields(kind: usize) -> &'static [FutureMinuteField] {
     }
 }
 
-#[derive(Clone, Copy)]
-struct SnrFactor {
-    kind: usize,
-    variant: usize,
-    number: usize,
-}
-
-pub(super) fn create(number: usize) -> Box<dyn Factor> {
-    let offset = number - FIRST_ID;
-    Box::new(SnrFactor {
-        kind: offset / WINDOWS.len() + 1,
-        variant: offset % WINDOWS.len(),
-        number,
-    })
-}
-
-impl Factor for SnrFactor {
-    fn spec(&self) -> FactorSpec {
-        let n = window(self.kind, self.variant);
-        let (alias, description) = FACTORS[self.kind - 1];
-        let (suffix, windows) = match self.kind {
-            4 => {
-                let (short, past) = DRIFT_WINDOWS[self.variant];
-                (format!("{short}m_{past}m"), format!("The recent window is {short} minutes and the preceding window is {past} minutes."))
-            }
-            13 => {
-                let (short, medium, long) = MA_WINDOWS[self.variant];
-                (format!("ma{short}_{medium}_{long}_{n}m"), format!("The moving averages use {short}, {medium} and {long} minutes. ATR and return noise use {n} minutes."))
-            }
-            10 => (format!("{n}m"), format!("The search looks back {n} minutes and open-interest shocks use a prior five-minute scale.")),
-            11 | 12 => (format!("{n}m"), format!("The regression uses {n} completed minute pairs.")),
-            _ => (format!("{n}m"), format!("The factor window is {n} minutes.")),
-        };
-        let id = format!("yq_{:03}", self.number);
-        FactorSpec {
+pub(super) fn register(factors: &mut Vec<Box<dyn Factor>>) {
+    for (index, &(alias, description)) in FACTORS.iter().enumerate() {
+        let kind = index + 1;
+        let id = format!("yq_{:03}", FIRST_ID + index);
+        let fields = fields(kind);
+        let template = FactorSpec {
             name: id.clone(),
             id,
-            aliases: vec![format!("{alias}_{suffix}")],
+            aliases: vec![alias.into()],
             asset_class: AssetClass::Future,
             frequency: Frequency::Minute1,
-            version: if self.kind == 10 { "0.2.0" } else { "0.1.0" }.into(),
+            version: "1.0.0".into(),
             tags: vec!["snr".into()],
-            description: format!("{description} {windows}"),
-            dependencies: vec![future_minute_request(fields(self.kind))],
+            description: description.into(),
+            dependencies: vec![future_minute_request(fields)],
             intraday_raw_dependencies: Vec::new(),
-            lookback: Lookback { trading_days: 3 },
+            lookback: Lookback::default(),
+        };
+        let variants = WINDOWS.into_iter().map(|n| variant(kind, n)).collect();
+        windowed::register(
+            factors,
+            template,
+            fields,
+            variants,
+            move |inputs, windows| evaluate(kind, windows, inputs),
+        );
+    }
+}
+
+fn variant(kind: usize, n: usize) -> WindowVariant {
+    let (history_bars, detail) = match kind {
+        4 => {
+            let prior = prior_drift(n);
+            (n + prior, format!("Recent drift sample {n}; preceding nonoverlapping drift sample min(2n, 360) = {prior}."))
         }
-    }
-
-    fn compute_provider_key(&self) -> String {
-        format!("future-minute-snr-{:02}", self.kind)
-    }
-
-    fn compute(&self, context: &FactorContext, data: &DataPool) -> Result<FactorSeries> {
-        Ok(self
-            .compute_many(&[self.spec().id], context, data)?
-            .remove(0))
-    }
-
-    fn compute_many(
-        &self,
-        requested_ids: &[String],
-        context: &FactorContext,
-        data: &DataPool,
-    ) -> Result<Vec<FactorSeries>> {
-        let first = self.number - self.variant;
-        let (specs, selected): (Vec<_>, Vec<_>) = (0..WINDOWS.len())
-            .filter_map(|variant| {
-                let spec = Self {
-                    kind: self.kind,
-                    variant,
-                    number: first + variant,
-                }
-                .spec();
-                requested_ids.contains(&spec.id).then_some((spec, variant))
-            })
-            .unzip();
-        if specs.is_empty() {
-            return Ok(Vec::new());
+        6 => (n + SCALE_WINDOW, format!("Holds {n} standardized returns; the variance baseline is a prior {SCALE_WINDOW}-bar EWMA with decay {EWMA_DECAY}.")),
+        7 | 8 => (n + SCALE_WINDOW, format!("Jump/bipower sample {n}; scale is the prior {SCALE_WINDOW}-bar RMS. Jump recency, where applicable, uses a fixed {JUMP_DECAY_MINUTES}-bar decay.")),
+        9 => (n + SCALE_WINDOW, format!("Weighted and unweighted return estimates use {n} bars; relative volume uses a prior {SCALE_WINDOW}-bar mean.")),
+        10 => (2 * n + SCALE_WINDOW + 1, format!("Historical event search and event decay use {n} bars each; OI uses a prior {SCALE_WINDOW}-bar mean absolute change.")),
+        11 => (n + SCALE_WINDOW + 1, format!("Fits {n} completed predictor/next-return pairs. Volume and OI normalization use {SCALE_WINDOW}-bar prior baselines.")),
+        12 => (n + 1, format!("Fits {n} completed lag-1/next-return pairs.")),
+        13 => {
+            let (fast, medium, slow) = alignment_windows(n);
+            (slow - 1, format!("Moving averages use ceil(n/3), n and 2n = {fast}/{medium}/{slow} bars. Prior ATR and return noise use {n} bars each."))
         }
-        // One extra close or OI level can anchor a lagged return or difference.
-        compute_future_minute_many(
-            &specs,
-            context,
-            data,
-            fields(self.kind),
-            MAX_WINDOW
-                + 1
-                + if self.kind == 10 {
-                    BASELINE_WINDOWS[2]
-                } else {
-                    0
-                },
-            |inputs| evaluate(self.kind, &selected, inputs),
-        )
+        _ => (n, format!("The estimate uses {n} bars, with no independent rolling window.")),
+    };
+    WindowVariant {
+        n,
+        history_bars,
+        detail,
     }
 }
 
@@ -440,9 +389,8 @@ fn predictive<const P: usize>(returns: &Values, features: [&Values; P], n: usize
     })
 }
 
-fn alignment(close: &Values, returns: &Values, tr: &Values, variant: usize) -> Series {
-    let n = WINDOWS[variant];
-    let (fast, medium, slow) = MA_WINDOWS[variant];
+fn alignment(close: &Values, returns: &Values, tr: &Values, n: usize) -> Series {
+    let (fast, medium, slow) = alignment_windows(n);
     let (a, b, c) = (
         ts_mean(close, fast, fast),
         ts_mean(close, medium, medium),
@@ -461,40 +409,30 @@ fn alignment(close: &Values, returns: &Values, tr: &Values, variant: usize) -> S
         .collect()
 }
 
-fn each(
-    kind: usize,
-    variants: &[usize],
-    calculate: impl Fn(usize, usize) -> Series,
-) -> Vec<Series> {
-    variants
-        .iter()
-        .map(|&variant| calculate(window(kind, variant), variant))
-        .collect()
+fn each(windows: &[usize], calculate: impl Fn(usize) -> Series) -> Vec<Series> {
+    windows.iter().copied().map(calculate).collect()
 }
 
-fn evaluate(kind: usize, variants: &[usize], inputs: &[Series]) -> Vec<Series> {
+fn evaluate(kind: usize, windows: &[usize], inputs: &[Series]) -> Vec<Series> {
     let close = &inputs[0];
     if kind == 2 {
         let log_close = map(close, f64::ln);
-        return each(kind, variants, |n, _| trend_drift(&log_close, n));
+        return each(windows, |n| trend_drift(&log_close, n));
     }
     let returns = zip(close, &ts_delay(close, 1), log_return);
     match kind {
-        1 => each(kind, variants, |n, _| {
+        1 => each(windows, |n| {
             map(&drift_noise(&returns, n, (n as f64).sqrt()), f64::tanh)
         }),
-        3 => each(kind, variants, |n, _| {
-            rolling_sample(&returns, n, robust_drift)
-        }),
-        4 => each(kind, variants, |_, v| {
-            let (short, prior) = DRIFT_WINDOWS[v];
-            let recent = drift_noise(&returns, short, 1.0);
-            let history = ts_delay(&drift_noise(&returns, prior, 1.0), short);
+        3 => each(windows, |n| rolling_sample(&returns, n, robust_drift)),
+        4 => each(windows, |n| {
+            let recent = drift_noise(&returns, n, 1.0);
+            let history = ts_delay(&drift_noise(&returns, prior_drift(n), 1.0), n);
             zip(&recent, &history, |a, b| Some((a - b).tanh()))
         }),
         5 => {
             let range = price_ranges(inputs, false);
-            each(kind, variants, |n, _| {
+            each(windows, |n| {
                 let drift = rolling_sample(&returns, n, |r| Some(mean(r) * (n as f64).sqrt()));
                 let parkinson = rolling_sample(&range, n, |r| {
                     Some((mean_square(r) / (4.0 * std::f64::consts::LN_2)).sqrt())
@@ -508,7 +446,7 @@ fn evaluate(kind: usize, variants: &[usize], inputs: &[Series]) -> Vec<Series> {
             let standardized = zip(&returns, &ts_delay(&variance, 1), |r, var| {
                 ratio(r, var.sqrt())
             });
-            each(kind, variants, |n, _| {
+            each(windows, |n| {
                 rolling_sample(&standardized, n, |r| {
                     Some((mean(r) * (n as f64).sqrt()).tanh())
                 })
@@ -521,13 +459,11 @@ fn evaluate(kind: usize, variants: &[usize], inputs: &[Series]) -> Vec<Series> {
                     Some(r.clamp(-CLIP_SIGMA * scale, CLIP_SIGMA * scale))
                 })
             });
-            each(kind, variants, |n, _| {
-                jumps(&returns, n, &rms, clipped.as_deref())
-            })
+            each(windows, |n| jumps(&returns, n, &rms, clipped.as_deref()))
         }
         9 => {
             let weights = map(&relative_volume(&inputs[1]), f64::ln_1p);
-            each(kind, variants, |n, _| {
+            each(windows, |n| {
                 rolling(returns.len(), n - 1, |t| {
                     let range = t + 1 - n..=t;
                     let mut r_buf = [0.0; MAX_WINDOW];
@@ -541,26 +477,24 @@ fn evaluate(kind: usize, variants: &[usize], inputs: &[Series]) -> Vec<Series> {
         }
         10 => {
             let shock = oi_shocks(&inputs[1], true);
-            each(kind, variants, |n, _| oi_event_drift(&returns, &shock, n))
+            each(windows, |n| oi_event_drift(&returns, &shock, n))
         }
         11 => {
             let log_volume = map(&relative_volume(&inputs[1]), f64::ln);
             let shock = oi_shocks(&inputs[2], false);
             let joint = zip(&log_volume, &shock, |v, d| Some(v * d));
-            each(kind, variants, |n, _| {
+            each(windows, |n| {
                 predictive(&returns, [&log_volume, &shock, &joint], n)
             })
         }
-        12 => each(kind, variants, |n, _| predictive(&returns, [&returns], n)),
+        12 => each(windows, |n| predictive(&returns, [&returns], n)),
         13 => {
             let valid_close = close
                 .iter()
                 .map(|v| v.filter(|value| *value > 0.0))
                 .collect::<Series>();
             let tr = price_ranges(inputs, true);
-            each(kind, variants, |_, v| {
-                alignment(&valid_close, &returns, &tr, v)
-            })
+            each(windows, |n| alignment(&valid_close, &returns, &tr, n))
         }
         _ => unreachable!("unknown SNR formula"),
     }

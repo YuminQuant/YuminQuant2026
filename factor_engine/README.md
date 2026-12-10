@@ -62,6 +62,10 @@ Only one date batch runs at a time. Regular daily factors run alongside that bat
 
 ## 期货分钟复权 / Futures minute adjustment
 
+期货分钟因子按公式注册。窗口型公式统一使用 `5,10,15,30,60,90,120,180,360` 根分钟 Bar，内部窗口由各公式从主窗口推导。生产和回测指定 `--factors yq_001` 会展开公式的全部窗口，指定 `--factors yq_001_15` 会选择该窗口。窗口型列名为 `yq_NNN_n`，固定定义写一列 `yq_NNN`。每个目标交易日计算时最多使用本日和前四个交易日。现有日文件由增量合并写回，回测旧列时可用 `--factor-root` 指定根目录并传入原物理列名。
+
+窗口说明报告可用 `python analysis_tools/scripts/report_future_factor_windows.py --metadata <factor_metadata.rust.parquet>` 从本版本生成的 Rust 因子元数据渲染。报告包含旧编号来源、各窗口内部参数、预热和实际输出列。
+
 期货时序因子按排序后的交易分钟序列计算。夜盘到日盘、早盘短休、午休和跨交易日均连接到上一根可用 bar，预热数据参与该序列。公共连续标记仅在组装后序列的第一根 bar 为 0，其后为 1。原始字段缺失、零方差、样本不足等情况按各因子公式处理。价格由复权开关调整，默认日间复权开启，日内各休盘复权关闭。
 
 ```bash

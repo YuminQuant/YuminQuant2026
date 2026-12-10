@@ -118,11 +118,19 @@ fn generated_registry(
     output.push_str(&format!(
         "pub fn {all_fn}() -> Vec<Box<dyn {trait_name}>> {{\n"
     ));
-    output.push_str("    vec![\n");
+    if trait_name == "Factor" {
+        output.push_str("    let mut factors: Vec<Box<dyn Factor>> = vec![\n");
+    } else {
+        output.push_str("    vec![\n");
+    }
     for module_path in module_paths {
         output.push_str(&format!("        {module_path}::create(),\n"));
     }
-    output.push_str("    ]\n");
+    if trait_name == "Factor" {
+        output.push_str("    ];\n    crate::factor::future::register_minute_factors(&mut factors);\n    factors\n");
+    } else {
+        output.push_str("    ]\n");
+    }
     output.push_str("}\n\n");
     output.push_str(&format!(
         "pub fn {map_fn}() -> HashMap<String, Box<dyn {trait_name}>> {{\n"

@@ -1,15 +1,14 @@
-use crate::core::{AssetClass, FactorContext, FactorSeries, FactorSpec, Frequency, Lookback};
-use crate::data::DataPool;
-use crate::error::Result;
+use crate::core::{AssetClass, FactorSpec, Frequency, Lookback};
 use crate::factor::future::minute_input::{
-    compute_future_minute_many, future_minute_request, FutureMinuteField,
+    FutureMinuteField,
     FutureMinuteField::{ContinuousMinute, ContractDiff, ContractLevel},
 };
 use crate::factor::future::multiscale_volatility::{Series, Values};
 use crate::factor::Factor;
-use std::collections::BTreeMap;
 
-const FIRST_ID: usize = 688;
+use super::windowed::{self, WindowVariant, WINDOWS};
+
+const FIRST_ID: usize = 280;
 const THRESHOLD: f64 = 100.0;
 const LAMBERT: f64 = 0.015;
 const PRICE: &[FutureMinuteField] = &[
@@ -35,100 +34,48 @@ const FACTORS: [(&str, &str); 5] = [
     ("participation_confirmation", "Follow signed CCI when current log volume exceeds its trailing median and net open interest increases. Median absolute deviation scales the volume surprise."),
 ];
 
-fn periods(kind: usize, variant: usize) -> (usize, usize) {
-    // Allocate history to the lagged CCI or extrema without exceeding 30 bars.
+fn lookback_lag(kind: usize, n: usize) -> usize {
     match kind {
-        1 | 2 => ([5, 15, 28][variant], 2),
-        3 => ([5, 15, 25][variant], [2, 3, 5][variant]),
-        _ => ([5, 15, 30][variant], 0),
+        1 | 2 => 2,
+        3 => (n / 5).max(2),
+        _ => 0,
     }
 }
 
-#[derive(Clone, Copy)]
-struct CciFactor {
-    kind: usize,
-    variant: usize,
-}
-
-pub(super) fn create(id: usize) -> Box<dyn Factor> {
-    let offset = id - FIRST_ID;
-    Box::new(CciFactor {
-        kind: offset / 3,
-        variant: offset % 3,
-    })
-}
-
-impl Factor for CciFactor {
-    fn spec(&self) -> FactorSpec {
-        let (alias, description) = FACTORS[self.kind];
-        let (n, lag) = periods(self.kind, self.variant);
-        let id = format!("yq_{:03}", FIRST_ID + self.kind * 3 + self.variant);
-        FactorSpec {
+pub(super) fn register(factors: &mut Vec<Box<dyn Factor>>) {
+    for (kind, &(alias, description)) in FACTORS.iter().enumerate() {
+        let id = format!("yq_{:03}", FIRST_ID + kind);
+        let inputs = if kind == 4 { PARTICIPATION } else { PRICE };
+        let template = FactorSpec {
             name: id.clone(),
             id,
-            aliases: vec![format!("cci_{alias}_{n}m")],
+            aliases: vec![format!("cci_{alias}")],
             asset_class: AssetClass::Future,
             frequency: Frequency::Minute1,
-            version: "0.1.0".into(),
+            version: "0.2.0".into(),
             tags: vec!["CCI".into()],
-            description: format!(
-                "{description} Uses a {n}-bar CCI and {} bars of total history.",
-                n + lag
-            ),
-            dependencies: vec![future_minute_request(if self.kind == 4 {
-                PARTICIPATION
-            } else {
-                PRICE
-            })],
+            description: description.into(),
+            dependencies: Vec::new(),
             intraday_raw_dependencies: Vec::new(),
-            lookback: Lookback { trading_days: 0 },
-        }
-    }
-
-    fn compute_provider_key(&self) -> String {
-        format!("future-minute-cci-{}", self.kind == 4)
-    }
-
-    fn compute(&self, context: &FactorContext, data: &DataPool) -> Result<FactorSeries> {
-        Ok(self
-            .compute_many(&[self.spec().id], context, data)?
-            .remove(0))
-    }
-
-    fn compute_many(
-        &self,
-        ids: &[String],
-        context: &FactorContext,
-        data: &DataPool,
-    ) -> Result<Vec<FactorSeries>> {
-        let has_participation = self.kind == 4;
-        let (specs, variants): (Vec<_>, Vec<_>) = ids
-            .iter()
-            .filter_map(|id| {
-                let offset = id
-                    .strip_prefix("yq_")?
-                    .parse::<usize>()
-                    .ok()?
-                    .checked_sub(FIRST_ID)?;
-                let factor = Self {
-                    kind: offset / 3,
-                    variant: offset % 3,
-                };
-                (factor.kind < FACTORS.len() && (factor.kind == 4) == has_participation)
-                    .then(|| (factor.spec(), factor))
-            })
-            .unzip();
-        if specs.is_empty() {
-            return Ok(Vec::new());
-        }
-        let fields = if has_participation {
-            PARTICIPATION
-        } else {
-            PRICE
+            lookback: Lookback::default(),
         };
-        compute_future_minute_many(&specs, context, data, fields, 0, |inputs| {
-            evaluate(inputs, &variants)
-        })
+        let variants = WINDOWS.into_iter().map(|n| {
+            let lag = lookback_lag(kind, n);
+            let detail = match kind {
+                1 | 2 => format!("CCI changes compare the current value and the prior {lag} bars."),
+                3 => format!("Divergence compares with the preceding {lag} bars, including the oscillator fit and extrema."),
+                4 => format!("Volume center and MAD use the prior {} bars of the CCI window; open interest uses one-bar change.", n - 1),
+                _ => "The CCI window is the only rolling parameter.".into(),
+            };
+            WindowVariant { n, history_bars: n - 1 + lag, detail }
+        }).collect();
+        windowed::register(
+            factors,
+            template,
+            inputs,
+            variants,
+            move |inputs, widths| evaluate(kind, inputs, widths),
+        );
     }
 }
 
@@ -175,7 +122,7 @@ fn cci_series(typical: &Values, links: &Values, n: usize) -> Vec<Option<Cci>> {
     result
 }
 
-fn evaluate(inputs: &[Series], factors: &[CciFactor]) -> Vec<Series> {
+fn evaluate(kind: usize, inputs: &[Series], widths: &[usize]) -> Vec<Series> {
     let (close, high, low, links) = (&inputs[0], &inputs[1], &inputs[2], &inputs[3]);
     let typical = (0..close.len())
         .map(|i| {
@@ -183,33 +130,26 @@ fn evaluate(inputs: &[Series], factors: &[CciFactor]) -> Vec<Series> {
             (l > 0.0 && l <= c && c <= h).then(|| (h + l + c) / 3.0)
         })
         .collect::<Series>();
-    let mut profiles = BTreeMap::new();
-    for f in factors {
-        let (n, _) = periods(f.kind, f.variant);
-        profiles
-            .entry(n)
-            .or_insert_with(|| cci_series(&typical, links, n));
-    }
-    factors
+    widths
         .iter()
-        .map(|f| {
-            let (n, lag) = periods(f.kind, f.variant);
-            let profile = &profiles[&n];
+        .map(|&n| {
+            let lag = lookback_lag(kind, n);
+            let profile = cci_series(&typical, links, n);
             (0..close.len())
                 .map(|i| {
                     let now = profile[i]?;
-                    match f.kind {
+                    match kind {
                         0 => Some(now.value),
                         1 | 2 => {
                             let previous = profile[i.checked_sub(1)?]?;
                             let older = profile[i.checked_sub(2)?]?.value;
-                            Some(if f.kind == 1 {
+                            Some(if kind == 1 {
                                 expansion(now.value, previous.value, older)
                             } else {
                                 reentry(now, previous, older, close[i]? - close[i - 1]?)
                             })
                         }
-                        3 => divergence(profile, close, i, lag),
+                        3 => divergence(&profile, close, i, lag),
                         4 => participation(now.value, &inputs[4], &inputs[5], i, n),
                         _ => unreachable!("unknown CCI factor"),
                     }
@@ -319,7 +259,7 @@ fn median(sample: &mut [f64]) -> f64 {
 
 fn participation(cci: f64, volume: &Values, delta: &Values, i: usize, n: usize) -> Option<f64> {
     let previous = &volume[(i + 1).checked_sub(n)?..i];
-    let mut history = [0.0; 29];
+    let mut history = [0.0; 359];
     let history = &mut history[..previous.len()];
     for (slot, &v) in history.iter_mut().zip(previous) {
         *slot = v.filter(|x| *x >= 0.0)?.ln_1p();

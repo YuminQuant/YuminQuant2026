@@ -545,7 +545,7 @@ pub fn compute_future_minute_many(
                         .collect::<Vec<_>>();
                     let mut previous = None;
                     let mut scale = 1.0;
-                    for day in history.iter().filter_map(|(history_date, tails)| {
+                    for day in history.iter().filter(|_| history_bars > 0).filter_map(|(history_date, tails)| {
                         let history_code = input.history_contract(*history_date, code, product, same_contract)?;
                         tails.get(history_code)
                     }) {

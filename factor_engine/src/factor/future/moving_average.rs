@@ -1,11 +1,7 @@
-use crate::core::{
-    AssetClass, FactorContext, FactorSeries, FactorSpec, Frequency,
-    Lookback,
-};
-use crate::data::DataPool;
-use crate::error::Result;
+use super::windowed::{self, WindowVariant, WINDOWS};
+use crate::core::{AssetClass, FactorSpec, Frequency, Lookback};
 use crate::factor::future::minute_input::{
-    compute_future_minute, future_minute_request, FutureMinuteField,
+    FutureMinuteField,
     FutureMinuteField::{ContractDiff, Raw},
 };
 use crate::factor::future::rolling::{atr, rolling_ema, with_atr};
@@ -35,93 +31,175 @@ enum Signal {
 use Average::{Dema, Ema, Trima};
 use Signal::*;
 
-const SIGNALS: [(Signal, &str); 25] = [
-    (MaRatio(5, 15), "Symmetric relative spread between the 5- and 15-bar simple moving averages of close."),
-    (CloseMa(5), "Symmetric relative spread between the current close and its 5-bar simple moving average."),
-    (MaRatio(15, 30), "Symmetric relative spread between the 15- and 30-bar simple moving averages of close."),
-    (Return(5), "Five-bar close-to-close return."),
-    (Return(15), "Fifteen-bar close-to-close return."),
-    (Return(30), "Thirty-bar close-to-close return."),
-    (AtrSpread(Ema, 5, 15), "Spread between 5- and 15-bar finite-window close EMAs, divided by 15-bar finite-window Wilder-weighted ATR."),
-    (AtrSpread(Ema, 15, 30), "Spread between 15- and 30-bar finite-window close EMAs, divided by 30-bar finite-window Wilder-weighted ATR."),
-    (EmaZscore(5), "Thirty-bar rolling z-score of the 5-bar finite-window close EMA."),
-    (EmaZscore(15), "Thirty-bar rolling z-score of the 15-bar finite-window close EMA."),
-    (EmaZscore(30), "Thirty-bar rolling z-score of the 30-bar finite-window close EMA."),
-    (AtrSpread(Trima, 5, 15), "Spread between 5- and 15-bar triangular moving averages of close, divided by 15-bar finite-window Wilder-weighted ATR."),
-    (AtrSpread(Trima, 15, 30), "Spread between 15- and 30-bar triangular moving averages of close, divided by 30-bar finite-window Wilder-weighted ATR."),
-    (AtrSpread(Dema, 5, 15), "Spread between 5- and 15-bar finite-window double exponential moving averages of close, divided by 15-bar finite-window Wilder-weighted ATR."),
-    (AtrSpread(Dema, 15, 30), "Spread between 15- and 30-bar finite-window double exponential moving averages of close, divided by 30-bar finite-window Wilder-weighted ATR."),
-    (VolumeEmaRatio(5, 15), "Symmetric relative spread between the 5- and 15-bar finite-window EMAs of per-minute trading volume."),
-    (VolumeEmaRatio(15, 30), "Symmetric relative spread between the 15- and 30-bar finite-window EMAs of per-minute trading volume."),
-    (InterestEmaRatio(5, 15), "Signed symmetric relative spread between 5- and 15-bar finite-window EMAs of the change in open interest. Changes use the same contract across trading days."),
-    (InterestEmaRatio(15, 30), "Signed symmetric relative spread between 15- and 30-bar finite-window EMAs of the change in open interest. Changes use the same contract across trading days."),
-    (VolumeInterestMean(5), "Five-bar mean of per-minute trading volume divided by open interest."),
-    (VolumeInterestMean(15), "Fifteen-bar mean of per-minute trading volume divided by open interest."),
-    (VolumeInterestMean(30), "Thirty-bar mean of per-minute trading volume divided by open interest."),
-    (VolumeNetInterest(5), "Total trading volume over five bars divided by the signed net change in open interest over the same bars."),
-    (VolumeNetInterest(15), "Total trading volume over fifteen bars divided by the signed net change in open interest over the same bars."),
-    (VolumeNetInterest(30), "Total trading volume over thirty bars divided by the signed net change in open interest over the same bars."),
+const EMA_ZSCORE_WINDOW: usize = 30;
+
+const FORMULAS: [(usize, &str, Signal, &str, &str); 11] = [
+    (
+        1,
+        "ma",
+        MaRatio(0, 0),
+        "MA",
+        "Symmetric relative spread of fast and slow simple moving averages of close.",
+    ),
+    (
+        2,
+        "close_ma",
+        CloseMa(0),
+        "MA",
+        "Symmetric relative spread of the current close and its moving average.",
+    ),
+    (
+        3,
+        "close_return",
+        Return(0),
+        "momentum",
+        "Close-to-close return over the main window.",
+    ),
+    (
+        4,
+        "ema_atr_spread",
+        AtrSpread(Ema, 0, 0),
+        "MA",
+        "Fast minus slow finite-window close EMA scaled by slow-window ATR.",
+    ),
+    (
+        5,
+        "ema_zscore",
+        EmaZscore(0),
+        "MA",
+        "Rolling z-score of the finite-window close EMA.",
+    ),
+    (
+        6,
+        "trima_atr_spread",
+        AtrSpread(Trima, 0, 0),
+        "MA",
+        "Fast minus slow triangular moving average scaled by slow-window ATR.",
+    ),
+    (
+        7,
+        "dema_atr_spread",
+        AtrSpread(Dema, 0, 0),
+        "MA",
+        "Fast minus slow finite-window double EMA scaled by slow-window ATR.",
+    ),
+    (
+        8,
+        "volume_ema_ratio",
+        VolumeEmaRatio(0, 0),
+        "volume",
+        "Symmetric relative spread of fast and slow volume EMAs.",
+    ),
+    (
+        9,
+        "oi_ema_ratio",
+        InterestEmaRatio(0, 0),
+        "open_interest",
+        "Signed symmetric spread of fast and slow EMAs of same-contract open-interest changes.",
+    ),
+    (
+        10,
+        "volume_oi_mean",
+        VolumeInterestMean(0),
+        "volume_open_interest",
+        "Rolling mean of volume divided by open interest.",
+    ),
+    (
+        11,
+        "volume_net_oi",
+        VolumeNetInterest(0),
+        "volume_open_interest",
+        "Total volume divided by signed net open-interest change over the same window.",
+    ),
 ];
 
 impl Signal {
-    fn inputs(self) -> (&'static [FutureMinuteField], usize, usize) {
+    fn parameters(self, n: usize) -> Self {
+        let slow = if n == 5 { 3 * n } else { 2 * n };
         match self {
-            MaRatio(..) | CloseMa(_) | Return(_) => (&[Raw("close")], 1, 30),
-            AtrSpread(..) => (&[Raw("close"), Raw("high"), Raw("low")], 3, 58),
-            EmaZscore(_) => (&[Raw("close")], 3, 58),
-            VolumeEmaRatio(..) => (&[Raw("vol")], 3, 30),
-            InterestEmaRatio(..) => (&[ContractDiff("oi")], 3, 30),
-            VolumeInterestMean(_) => (&[Raw("vol"), Raw("oi")], 3, 30),
-            VolumeNetInterest(_) => (&[Raw("vol"), ContractDiff("oi")], 3, 30),
+            MaRatio(..) => MaRatio(n, slow),
+            CloseMa(_) => CloseMa(n),
+            Return(_) => Return(n),
+            AtrSpread(Dema, ..) => AtrSpread(Dema, n, slow.min(450)),
+            AtrSpread(kind, ..) => AtrSpread(kind, n, slow),
+            EmaZscore(_) => EmaZscore(n),
+            VolumeEmaRatio(..) => VolumeEmaRatio(n, slow),
+            InterestEmaRatio(..) => InterestEmaRatio(n, slow),
+            VolumeInterestMean(_) => VolumeInterestMean(n),
+            VolumeNetInterest(_) => VolumeNetInterest(n),
+        }
+    }
+
+    fn fields(self) -> &'static [FutureMinuteField] {
+        match self {
+            MaRatio(..) | CloseMa(_) | Return(_) | EmaZscore(_) => &[Raw("close")],
+            AtrSpread(..) => &[Raw("close"), Raw("high"), Raw("low")],
+            VolumeEmaRatio(..) => &[Raw("vol")],
+            InterestEmaRatio(..) => &[ContractDiff("oi")],
+            VolumeInterestMean(_) => &[Raw("vol"), Raw("oi")],
+            VolumeNetInterest(_) => &[Raw("vol"), ContractDiff("oi")],
+        }
+    }
+
+    fn window_detail(self) -> (usize, String) {
+        let pair_rule = "Slow = 3 × main at 5, otherwise 2 × main";
+        match self {
+            MaRatio(fast, slow) | VolumeEmaRatio(fast, slow) =>
+                (slow - 1, format!("{pair_rule}: fast {fast}, slow {slow} bars.")),
+            InterestEmaRatio(fast, slow) =>
+                (slow, format!("{pair_rule}: fast {fast}, slow {slow} bars; same-contract OI difference needs an anchor.")),
+            AtrSpread(Dema, fast, slow) =>
+                (2 * slow - 2, format!("{pair_rule}, capped at 450 for nested DEMA: fast {fast}, slow {slow}, ATR {slow} bars.")),
+            AtrSpread(_, fast, slow) =>
+                (slow, format!("{pair_rule}: fast {fast}, slow {slow}, ATR {slow} bars.")),
+            EmaZscore(n) =>
+                (n + EMA_ZSCORE_WINDOW - 2, format!("EMA {n} bars; fixed z-score window {EMA_ZSCORE_WINDOW}.")),
+            CloseMa(n) | VolumeInterestMean(n) => (n - 1, format!("Primary rolling window {n} bars.")),
+            Return(n) => (n, format!("Close lag {n}; one base quote plus {n} return steps.")),
+            VolumeNetInterest(n) => (n, format!("Volume and OI-change aggregation {n} bars; same-contract OI anchor.")),
         }
     }
 }
 
-struct MovingAverageSignal(usize);
-
-pub(super) fn create(index: usize) -> Box<dyn Factor> {
-    Box::new(MovingAverageSignal(index))
-}
-
-fn id(index: usize) -> String {
-    format!("yq_{:03}", index + 1)
-}
-
-fn spec(index: usize) -> FactorSpec {
-    let (columns, days, _) = SIGNALS[index].0.inputs();
-    let tag = match SIGNALS[index].0 {
-        Return(_) => "momentum",
-        VolumeEmaRatio(..) => "volume",
-        InterestEmaRatio(..) => "open_interest",
-        VolumeInterestMean(_) | VolumeNetInterest(_) => "volume_open_interest",
-        MaRatio(..) | CloseMa(_) | AtrSpread(..) | EmaZscore(_) => "MA",
-    };
-    FactorSpec {
-        id: id(index),
-        aliases: Vec::new(),
-        name: id(index),
-        asset_class: AssetClass::Future,
-        frequency: Frequency::Minute1,
-        version: "0.1.0".into(),
-        tags: vec![tag.into()],
-        description: SIGNALS[index].1.into(),
-        dependencies: vec![future_minute_request(columns)],
-        intraday_raw_dependencies: Vec::new(),
-        lookback: Lookback { trading_days: days },
-    }
-}
-
-impl Factor for MovingAverageSignal {
-    fn spec(&self) -> FactorSpec {
-        spec(self.0)
-    }
-
-    fn compute(&self, context: &FactorContext, data: &DataPool) -> Result<FactorSeries> {
-        let signal = SIGNALS[self.0].0;
-        let (columns, _, bars) = signal.inputs();
-        compute_future_minute(self.spec(), context, data, columns, bars, |inputs| {
-            compute_signal(signal, inputs)
-        })
+pub(super) fn register(factors: &mut Vec<Box<dyn Factor>>) {
+    for (number, alias, formula, tag, description) in FORMULAS {
+        let variants = WINDOWS
+            .into_iter()
+            .map(|n| {
+                let (history_bars, detail) = formula.parameters(n).window_detail();
+                WindowVariant {
+                    n,
+                    history_bars,
+                    detail,
+                }
+            })
+            .collect();
+        let id = format!("yq_{number:03}");
+        let template = FactorSpec {
+            name: id.clone(),
+            id,
+            aliases: vec![alias.to_owned()],
+            asset_class: AssetClass::Future,
+            frequency: Frequency::Minute1,
+            version: "0.2.0".into(),
+            tags: vec![tag.to_owned()],
+            description: description.to_owned(),
+            dependencies: Vec::new(),
+            intraday_raw_dependencies: Vec::new(),
+            lookback: Lookback::default(),
+        };
+        windowed::register(
+            factors,
+            template,
+            formula.fields(),
+            variants,
+            move |inputs, windows| {
+                windows
+                    .iter()
+                    .map(|&n| compute_signal(formula.parameters(n), inputs))
+                    .collect()
+            },
+        );
     }
 }
 
@@ -147,19 +225,21 @@ fn compute_signal(signal: Signal, inputs: &[Vec<Option<f64>>]) -> Vec<Option<f64
                 .map(|(spread, range)| with_atr(range, |range| Some(spread? / range)))
                 .collect()
         }
-        EmaZscore(window) => ts_zscore(&rolling_ema(first, window), 30, 30),
+        EmaZscore(window) => ts_zscore(
+            &rolling_ema(first, window),
+            EMA_ZSCORE_WINDOW,
+            EMA_ZSCORE_WINDOW,
+        ),
         VolumeEmaRatio(fast, slow) => combine(
             &rolling_ema(first, fast),
             &rolling_ema(first, slow),
             symmetric,
         ),
-        InterestEmaRatio(fast, slow) => {
-            combine(
-                &rolling_ema(first, fast),
-                &rolling_ema(first, slow),
-                signed_symmetric,
-            )
-        }
+        InterestEmaRatio(fast, slow) => combine(
+            &rolling_ema(first, fast),
+            &rolling_ema(first, slow),
+            signed_symmetric,
+        ),
         VolumeInterestMean(window) => ts_mean(&combine(first, &inputs[1], divide), window, window),
         VolumeNetInterest(window) => combine(
             &ts_sum(first, window, window),

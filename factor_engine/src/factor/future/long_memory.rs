@@ -1,18 +1,16 @@
-use crate::core::{AssetClass, FactorContext, FactorSeries, FactorSpec, Frequency, Lookback};
-use crate::data::DataPool;
-use crate::error::Result;
+use crate::core::{AssetClass, FactorSpec, Frequency, Lookback};
 use crate::factor::future::minute_input::{
-    compute_future_minute_many, future_minute_request, FutureMinuteField,
+    FutureMinuteField,
     FutureMinuteField::{ContinuousMinute, ContractDiff, ContractLevel},
 };
 use crate::factor::future::multiscale_volatility::{log_return, Series, Values};
 use crate::factor::future::variance_timing::close_returns;
 use crate::factor::Factor;
 
-const FIRST_ID: usize = 394;
-const WINDOWS: [usize; 3] = [180, 240, 360];
+use super::windowed::{self, WindowVariant, WINDOWS};
+
+const FIRST_ID: usize = 182;
 const RECENT: usize = 5;
-const HISTORY_DAYS: usize = 5;
 // One extra bar for differencing, a five-bar feature and the five-bar holdout.
 const WARMUP_MARGIN: usize = 2 * RECENT + 1;
 
@@ -81,133 +79,117 @@ fn fields(kind: usize) -> &'static [FutureMinuteField] {
     }
 }
 
-#[derive(Clone, Copy)]
-struct LongMemoryFactor {
-    kind: usize,
-    variant: usize,
+fn sampling_stride(kind: usize, n: usize) -> usize {
+    match kind {
+        7 | 15 | 22 => (n / 4).clamp(2, RECENT),
+        24 => 2,
+        _ => 1,
+    }
 }
 
-pub(super) fn create(id: usize) -> Box<dyn Factor> {
-    let offset = id - FIRST_ID;
-    Box::new(LongMemoryFactor {
-        kind: offset / WINDOWS.len(),
-        variant: offset % WINDOWS.len(),
-    })
+fn estimation_width(kind: usize, n: usize) -> usize {
+    if kind == 5 {
+        n.max(8)
+    } else {
+        n.max(4 * sampling_stride(kind, n))
+    }
 }
 
-impl Factor for LongMemoryFactor {
-    fn spec(&self) -> FactorSpec {
-        let (alias, description) = FACTORS[self.kind];
-        let width = WINDOWS[self.variant];
-        let id = format!(
-            "yq_{:03}",
-            FIRST_ID + self.kind * WINDOWS.len() + self.variant
-        );
-        FactorSpec {
+fn scale_sizes(width: usize, stride: usize) -> [usize; 3] {
+    let points = width / stride;
+    let defaults = match stride {
+        1 => [5, 15, 30],
+        2 => [5, 10, 15],
+        _ => [3, 6, 12],
+    };
+    if points >= 2 * defaults[2] {
+        defaults
+    } else {
+        let longest = (points / 2).max(4).min(defaults[2]);
+        [2, (longest / 2).max(3), longest]
+    }
+}
+
+fn estimate_plan(kind: usize, n: usize) -> (usize, [usize; 3]) {
+    let stride = sampling_stride(kind, n);
+    let width = estimation_width(kind, n);
+    let fit = if kind == 5 { width / 2 } else { width };
+    (stride, scale_sizes(fit, stride))
+}
+
+pub(super) fn register(factors: &mut Vec<Box<dyn Factor>>) {
+    for (kind, &(alias, description)) in FACTORS.iter().enumerate() {
+        let id = format!("yq_{:03}", FIRST_ID + kind);
+        let template = FactorSpec {
             name: id.clone(),
             id,
-            aliases: vec![format!("hurst_{alias}_{width}m")],
+            aliases: vec![format!("hurst_{alias}")],
             asset_class: AssetClass::Future,
             frequency: Frequency::Minute1,
-            version: "0.1.0".into(),
+            version: "0.2.0".into(),
             tags: vec!["hurst".into()],
-            description: format!("{description} Scaling uses {width} one-minute bars."),
-            dependencies: vec![future_minute_request(fields(self.kind))],
+            description: description.into(),
+            dependencies: Vec::new(),
             intraday_raw_dependencies: Vec::new(),
-            lookback: Lookback {
-                trading_days: HISTORY_DAYS,
-            },
-        }
-    }
-
-    fn compute_provider_key(&self) -> String {
-        format!("future-minute-long-memory-{}", self.kind)
-    }
-
-    fn compute(&self, context: &FactorContext, data: &DataPool) -> Result<FactorSeries> {
-        Ok(self
-            .compute_many(&[self.spec().id], context, data)?
-            .remove(0))
-    }
-
-    fn compute_many(
-        &self,
-        ids: &[String],
-        context: &FactorContext,
-        data: &DataPool,
-    ) -> Result<Vec<FactorSeries>> {
-        let (specs, widths): (Vec<_>, Vec<_>) = WINDOWS
-            .iter()
-            .enumerate()
-            .filter_map(|(variant, &width)| {
-                let spec = Self { variant, ..*self }.spec();
-                ids.contains(&spec.id).then_some((spec, width))
-            })
-            .unzip();
-        let Some(&max_width) = widths.last() else {
-            return Ok(Vec::new());
+            lookback: Lookback::default(),
         };
-        let columns = fields(self.kind);
-        compute_future_minute_many(
-            &specs,
-            context,
-            data,
-            columns,
-            max_width + WARMUP_MARGIN,
-            |inputs| {
-                let market = Market {
-                    kind: self.kind,
-                    inputs,
-                    returns: close_returns(&inputs[0], &inputs[1]),
-                };
-                market.compute(&widths)
+        let variants = WINDOWS.into_iter().map(|n| {
+            let width = estimation_width(kind, n);
+            let (stride, [short, middle, long]) = estimate_plan(kind, n);
+            let fit = if kind == 5 { format!("Two disjoint {}-bar estimates", width / 2) } else { format!("One {width}-bar estimate") };
+            let detail = format!("{fit}; scale sizes {short}/{middle}/{long} observations at a {stride}-bar stride; recent features and holdout use {RECENT} bars where applicable.");
+            WindowVariant { n, history_bars: width + WARMUP_MARGIN, detail }
+        }).collect();
+        windowed::register(
+            factors,
+            template,
+            fields(kind),
+            variants,
+            move |inputs, widths| {
+                let returns = close_returns(&inputs[0], &inputs[1]);
+                let estimates = widths
+                    .iter()
+                    .map(|&n| estimation_width(kind, n))
+                    .collect::<Vec<_>>();
+                let mut output = Vec::with_capacity(widths.len());
+                let mut start = 0;
+                while start < widths.len() {
+                    let (stride, scales) = estimate_plan(kind, widths[start]);
+                    let end = start
+                        + widths[start..]
+                            .partition_point(|&n| estimate_plan(kind, n) == (stride, scales));
+                    let market = Market {
+                        kind,
+                        inputs,
+                        returns: &returns,
+                        stride,
+                        scales,
+                    };
+                    output.extend(market.compute(&estimates[start..end]));
+                    start = end;
+                }
+                output
             },
-        )
+        );
     }
 }
 
-#[derive(Clone, Copy)]
-struct Scale {
-    samples: usize,
-    iid_range: f64,
+// E[R/S] for independent Gaussian observations with population S. For
+// m observations the gamma ratio is Gamma((m-1)/2)/(sqrt(pi) Gamma(m/2)).
+fn iid_range(samples: usize) -> f64 {
+    let (first, mut ratio) = if samples % 2 == 0 {
+        (2, 1.0)
+    } else {
+        (3, 2.0 / std::f64::consts::PI)
+    };
+    for n in (first..samples).step_by(2) {
+        ratio *= (n - 1) as f64 / n as f64;
+    }
+    ratio
+        * (1..samples)
+            .map(|n| ((samples - n) as f64 / n as f64).sqrt())
+            .sum::<f64>()
 }
-
-const MINUTE_SCALES: [Scale; 3] = [
-    Scale {
-        samples: 5,
-        iid_range: 1.927_362_733_094_497_3,
-    },
-    Scale {
-        samples: 15,
-        iid_range: 3.881_221_076_490_524_6,
-    },
-    Scale {
-        samples: 30,
-        iid_range: 5.844_259_003_414_316,
-    },
-];
-const PAIR_SCALES: [Scale; 3] = [
-    MINUTE_SCALES[0],
-    Scale {
-        samples: 10,
-        iid_range: 3.023_331_086_565_937,
-    },
-    MINUTE_SCALES[1],
-];
-const FIVE_BAR_SCALES: [Scale; 3] = [
-    Scale {
-        samples: 3,
-        iid_range: 1.350_474_474_235_659_1,
-    },
-    Scale {
-        samples: 6,
-        iid_range: 2.176_725_718_709_772,
-    },
-    Scale {
-        samples: 12,
-        iid_range: 3.386_375_345_292_063_5,
-    },
-];
 
 fn rescaled_range(
     values: &Values,
@@ -255,26 +237,23 @@ fn rescaled_range(
 struct Memory {
     blocks: [Series; 3],
     log_sizes: [f64; 3],
-    scales: [Scale; 3],
+    scales: [usize; 3],
+    iid: [f64; 3],
     stride: usize,
 }
 
 impl Memory {
-    fn new(source: &Values, stride: usize, hac: bool) -> Self {
-        let scales = match stride {
-            2 => PAIR_SCALES,
-            RECENT => FIVE_BAR_SCALES,
-            _ => MINUTE_SCALES,
-        };
+    fn new(source: &Values, stride: usize, hac: bool, scales: [usize; 3]) -> Self {
         let blocks = scales.map(|scale| {
             (0..source.len())
-                .map(|end| rescaled_range(source, end, scale.samples, stride, hac))
+                .map(|end| rescaled_range(source, end, scale, stride, hac))
                 .collect()
         });
         Self {
             blocks,
-            log_sizes: scales.map(|s| (s.samples as f64).ln()),
+            log_sizes: scales.map(|scale| (scale as f64).ln()),
             scales,
+            iid: scales.map(iid_range),
             stride,
         }
     }
@@ -283,7 +262,7 @@ impl Memory {
         end.checked_sub(width)?;
         let mut normalized = [0.0; 3];
         for (i, (values, scale)) in self.blocks.iter().zip(self.scales).enumerate() {
-            let span = scale.samples * self.stride;
+            let span = scale * self.stride;
             let blocks = width / span;
             let mut sum = 0.0;
             let mut valid = 0;
@@ -293,12 +272,12 @@ impl Memory {
                     valid += 1;
                 }
             }
-            if valid < 2 || 2 * valid < blocks {
+            if blocks == 0 || valid < blocks.min(2) || 2 * valid < blocks {
                 return None;
             }
             // Exact expected R/S for independent Gaussian samples with
             // population S. Removing it centers each scale's finite-sample bias.
-            normalized[i] = (sum / valid as f64 / scale.iid_range).ln();
+            normalized[i] = (sum / valid as f64 / self.iid[i]).ln();
         }
         Some(normalized)
     }
@@ -320,7 +299,9 @@ impl Memory {
 struct Market<'a> {
     kind: usize,
     inputs: &'a [Series],
-    returns: Series,
+    returns: &'a Values,
+    stride: usize,
+    scales: [usize; 3],
 }
 
 impl Market<'_> {
@@ -390,18 +371,18 @@ impl Market<'_> {
     }
 
     fn compute(&self, widths: &[usize]) -> Vec<Series> {
-        let ret = &self.returns;
+        let ret = self.returns;
         match self.kind {
             0 => {
-                let m = Memory::new(ret, 1, false);
+                let m = Memory::new(ret, self.stride, false, self.scales);
                 self.series(widths, |i, n, end| {
                     Some(self.impulse(i)? * m.score(n, end)?)
                 })
             }
             1 => {
                 let signs = self.build(|i| Some(sign(ret[i]?)));
-                let a = Memory::new(&signs, 1, false);
-                let b = Memory::new(ret, 1, false);
+                let a = Memory::new(&signs, self.stride, false, self.scales);
+                let b = Memory::new(ret, self.stride, false, self.scales);
                 self.series(widths, |i, n, end| {
                     Some(prior_mean(&signs, i + 1)? * (a.slope(n, end)? - b.slope(n, end)?).tanh())
                 })
@@ -409,8 +390,8 @@ impl Market<'_> {
             2 => {
                 let up = self.build(|i| Some(ret[i]?.max(0.0).powi(2)));
                 let down = self.build(|i| Some((-ret[i]?).max(0.0).powi(2)));
-                let a = Memory::new(&up, 1, false);
-                let b = Memory::new(&down, 1, false);
+                let a = Memory::new(&up, self.stride, false, self.scales);
+                let b = Memory::new(&down, self.stride, false, self.scales);
                 self.series(widths, |i, n, end| {
                     let u = prior_mean(&up, i + 1)?;
                     let d = prior_mean(&down, i + 1)?;
@@ -423,13 +404,13 @@ impl Market<'_> {
                 })
             }
             3 => {
-                let m = Memory::new(ret, 1, true);
+                let m = Memory::new(ret, self.stride, true, self.scales);
                 self.series(widths, |i, n, end| {
                     Some(return_surprise(ret, i)? * m.score(n, end)?)
                 })
             }
             4 => {
-                let m = Memory::new(ret, 1, false);
+                let m = Memory::new(ret, self.stride, false, self.scales);
                 self.series(widths, |i, n, end| {
                     let [a, b, c] = m.scaling(n, end)?;
                     let [x, y, z] = m.log_sizes;
@@ -437,7 +418,7 @@ impl Market<'_> {
                 })
             }
             5 => {
-                let m = Memory::new(ret, 1, false);
+                let m = Memory::new(ret, self.stride, false, self.scales);
                 self.series(widths, |i, n, end| {
                     let half = n / 2;
                     let old_end = end.checked_sub(half)?;
@@ -447,16 +428,22 @@ impl Market<'_> {
             }
             6 => {
                 let range = self.build(|i| self.ohlc(i)?.log_range());
-                self.weighted(widths, &range, 1, |i| {
+                self.weighted(widths, &range, |i| {
                     Some(-sign(self.body(i)?) * positive(relative(&range, i)?))
                 })
             }
             7 => {
-                let rv = self.build(|i| Some(prior_power(ret, i + 1)?.sqrt()));
-                self.weighted(widths, &rv, RECENT, |i| {
+                let rv = self.build(|i| {
+                    let range = &ret[(i + 1).checked_sub(self.stride)?..=i];
+                    let energy = range
+                        .iter()
+                        .try_fold(0.0, |sum, &r| Some(sum + r?.powi(2)))?;
+                    Some((energy / self.stride as f64).sqrt())
+                });
+                self.weighted(widths, &rv, |i| {
                     Some(
                         sign(self.body(i)?)
-                            * positive(balance(rv[i.checked_sub(RECENT)?]?, rv[i]?)?),
+                            * positive(balance(rv[i.checked_sub(self.stride)?]?, rv[i]?)?),
                     )
                 })
             }
@@ -472,12 +459,12 @@ impl Market<'_> {
                         ratio(opening_gap, tr)
                     }
                 });
-                let m = Memory::new(&gap, 1, false);
+                let m = Memory::new(&gap, self.stride, false, self.scales);
                 self.series(widths, |i, n, end| Some(gap[i]? * m.score(n, end)?))
             }
             9 => {
                 let body = self.build(|i| self.ohlc(i)?.body_fraction());
-                let m = Memory::new(&body, 1, false);
+                let m = Memory::new(&body, self.stride, false, self.scales);
                 self.series(widths, |i, n, end| Some(body[i]? * m.score(n, end)?))
             }
             10 => {
@@ -487,7 +474,7 @@ impl Market<'_> {
             }
             11 => {
                 let clv = self.build(|i| self.ohlc(i)?.location());
-                self.weighted(widths, &clv, 1, |i| {
+                self.weighted(widths, &clv, |i| {
                     Some((clv[i]? - prior_mean(&clv, i)?) / 2.0)
                 })
             }
@@ -498,7 +485,7 @@ impl Market<'_> {
                     let prior = nonnegative(volume[i.checked_sub(1)?]?)?;
                     Some(current.ln_1p() - prior.ln_1p())
                 });
-                let m = Memory::new(&innovation, 1, false);
+                let m = Memory::new(&innovation, self.stride, false, self.scales);
                 self.series(widths, |i, n, end| {
                     Some(sign(self.body(i)?) * positive(innovation[i]?.tanh()) * m.score(n, end)?)
                 })
@@ -506,7 +493,7 @@ impl Market<'_> {
             13 => {
                 let volume = self.build(|i| nonnegative(self.column("vol")[i]?));
                 let log_volume = self.build(|i| Some(volume[i]?.ln_1p()));
-                self.weighted(widths, &log_volume, 1, |i| {
+                self.weighted(widths, &log_volume, |i| {
                     let absorption = 1.0 - self.ohlc(i)?.body_fraction()?.abs();
                     Some(-self.impulse(i)? * positive(relative(&volume, i)?) * absorption)
                 })
@@ -518,22 +505,22 @@ impl Market<'_> {
                         self.column("oi")[i.checked_sub(1)?]?,
                     )
                 });
-                self.weighted(widths, &turns, 1, |i| {
+                self.weighted(widths, &turns, |i| {
                     Some(-self.impulse(i)? * positive(-relative(&turns, i)?))
                 })
             }
             15 => {
                 let volume = self.build(|i| Some(nonnegative(self.column("vol")[i]?)?.ln_1p()));
                 let flow = self.build(|i| self.flow(i));
-                let corr = self.build(|i| block_correlation(&volume, &flow, i));
-                self.weighted(widths, &corr, RECENT, |i| Some(self.impulse(i)? * corr[i]?))
+                let corr = self.build(|i| block_correlation(&volume, &flow, i, self.stride));
+                self.weighted(widths, &corr, |i| Some(self.impulse(i)? * corr[i]?))
             }
             16 => {
                 let up = self.build(|i| Some(positive(self.flow(i)?)));
                 let down = self.build(|i| Some(positive(-self.flow(i)?)));
                 self.series(widths, {
-                    let a = Memory::new(&up, 1, false);
-                    let b = Memory::new(&down, 1, false);
+                    let a = Memory::new(&up, self.stride, false, self.scales);
+                    let b = Memory::new(&down, self.stride, false, self.scales);
                     move |i, n, end| {
                         let u = prior_mean(&up, i + 1)?;
                         let d = prior_mean(&down, i + 1)?;
@@ -550,7 +537,7 @@ impl Market<'_> {
             }
             17 => {
                 let agreement = self.build(|i| Some(sign(ret[i]?) * self.flow(i)?));
-                let m = Memory::new(&agreement, 1, false);
+                let m = Memory::new(&agreement, self.stride, false, self.scales);
                 self.series(widths, |i, n, end| {
                     let current = agreement[i]?;
                     Some(
@@ -563,13 +550,13 @@ impl Market<'_> {
             18 => {
                 let net_per_lot = self
                     .build(|i| ratio(self.column("delta_oi")[i]?.abs(), self.column("vol")[i]?));
-                self.weighted(widths, &net_per_lot, 1, |i| {
+                self.weighted(widths, &net_per_lot, |i| {
                     Some(-self.impulse(i)? * positive(-relative(&net_per_lot, i)?))
                 })
             }
             19 => {
                 let illiquidity = self.build(|i| ratio(ret[i]?.abs(), self.column("amount")[i]?));
-                self.weighted(widths, &illiquidity, 1, |i| {
+                self.weighted(widths, &illiquidity, |i| {
                     Some(sign(self.body(i)?) * positive(-relative(&illiquidity, i)?))
                 })
             }
@@ -577,7 +564,7 @@ impl Market<'_> {
                 let vwap = self.build(|i| ratio(self.column("amount")[i]?, self.column("vol")[i]?));
                 if self.kind == 20 {
                     let basis = self.build(|i| log_return(self.inputs[0][i]?, vwap[i]?));
-                    let m = Memory::new(&basis, 1, false);
+                    let m = Memory::new(&basis, self.stride, false, self.scales);
                     // A contract multiplier enters the log basis as a constant.
                     // It cancels in both block centering and the displacement.
                     let change = self.build(|i| Some(basis[i]? - basis[i.checked_sub(1)?]?));
@@ -591,8 +578,8 @@ impl Market<'_> {
                     })
                 } else {
                     let traded = self.build(|i| log_return(vwap[i]?, vwap[i.checked_sub(1)?]?));
-                    let a = Memory::new(&traded, 1, false);
-                    let b = Memory::new(ret, 1, false);
+                    let a = Memory::new(&traded, self.stride, false, self.scales);
+                    let b = Memory::new(ret, self.stride, false, self.scales);
                     self.series(widths, |i, n, end| {
                         Some(impulse(&traded, i)? * (a.slope(n, end)? - b.slope(n, end)?).tanh())
                     })
@@ -601,7 +588,7 @@ impl Market<'_> {
             22 => {
                 let amount = self.build(|i| nonnegative(self.column("amount")[i]?));
                 let concentration = self.build(|i| {
-                    let short = trailing(&amount, i + 1)?;
+                    let short = &amount[(i + 1).checked_sub(self.stride)?..=i];
                     let (sum, energy) =
                         short.iter().try_fold((0.0, 0.0), |(sum, energy), &x| {
                             let x = x?;
@@ -609,14 +596,18 @@ impl Market<'_> {
                         })?;
                     ratio(energy, sum * sum)
                 });
-                self.weighted(widths, &concentration, RECENT, |i| {
-                    Some(-self.impulse(i)? * ((concentration[i]? - 0.2) / 0.8).clamp(0.0, 1.0))
+                self.weighted(widths, &concentration, |i| {
+                    let neutral = 1.0 / self.stride as f64;
+                    Some(
+                        -self.impulse(i)?
+                            * ((concentration[i]? - neutral) / (1.0 - neutral)).clamp(0.0, 1.0),
+                    )
                 })
             }
             23 => {
                 let impact =
                     self.build(|i| ratio(self.ohlc(i)?.log_range()?, self.column("vol")[i]?));
-                self.weighted(widths, &impact, 1, |i| {
+                self.weighted(widths, &impact, |i| {
                     Some(-sign(self.body(i)?) * positive(relative(&impact, i)?))
                 })
             }
@@ -630,7 +621,7 @@ impl Market<'_> {
                         Some(2.0 * a * b / energy)
                     }
                 });
-                let m = Memory::new(&agreement, 2, false);
+                let m = Memory::new(&agreement, self.stride, false, self.scales);
                 self.series(widths, |i, n, end| {
                     let direction = sign(ret[i]? + ret[i.checked_sub(1)?]?);
                     Some(direction * agreement[i]? * m.score(n, end)?)
@@ -641,8 +632,8 @@ impl Market<'_> {
                     let limit = 2.0 * prior_power(ret, i)?.sqrt();
                     Some(ret[i]?.clamp(-limit, limit))
                 });
-                let a = Memory::new(&clipped, 1, false);
-                let b = Memory::new(ret, 1, false);
+                let a = Memory::new(&clipped, self.stride, false, self.scales);
+                let b = Memory::new(ret, self.stride, false, self.scales);
                 self.series(widths, |i, n, end| {
                     Some(self.impulse(i)? * (a.slope(n, end)? - b.slope(n, end)?).tanh())
                 })
@@ -669,10 +660,9 @@ impl Market<'_> {
         &self,
         widths: &[usize],
         state: &Values,
-        stride: usize,
         direction: impl Fn(usize) -> Option<f64>,
     ) -> Vec<Series> {
-        let m = Memory::new(state, stride, false);
+        let m = Memory::new(state, self.stride, false, self.scales);
         self.series(widths, |i, n, end| {
             Some(direction(i)? * positive(m.score(n, end)?))
         })
@@ -685,8 +675,8 @@ impl Market<'_> {
         upper: &Values,
         direction: impl Fn(usize) -> Option<(f64, f64)>,
     ) -> Vec<Series> {
-        let a = Memory::new(lower, 1, false);
-        let b = Memory::new(upper, 1, false);
+        let a = Memory::new(lower, self.stride, false, self.scales);
+        let b = Memory::new(upper, self.stride, false, self.scales);
         self.series(widths, |i, n, end| {
             let (left, right) = direction(i)?;
             let leg = |value, memory: &Memory| {
@@ -820,9 +810,13 @@ fn extremum(values: &Values, end: usize, f: impl Fn(f64, f64) -> f64) -> Option<
     rest.iter().try_fold((*first)?, |x, &y| Some(f(x, y?)))
 }
 
-fn block_correlation(x: &Values, y: &Values, i: usize) -> Option<f64> {
-    let (a, b) = (trailing(x, i + 1)?, trailing(y, i + 1)?);
-    let (x_mean, y_mean) = (prior_mean(x, i + 1)?, prior_mean(y, i + 1)?);
+fn block_correlation(x: &Values, y: &Values, i: usize, stride: usize) -> Option<f64> {
+    let start = (i + 1).checked_sub(stride)?;
+    let (a, b) = (&x[start..=i], &y[start..=i]);
+    let mean = |observations: &Values| {
+        Some(observations.iter().copied().sum::<Option<f64>>()? / stride as f64)
+    };
+    let (x_mean, y_mean) = (mean(a)?, mean(b)?);
     if a.iter().all(|value| *value == a[0]) || b.iter().all(|value| *value == b[0]) {
         return None;
     }

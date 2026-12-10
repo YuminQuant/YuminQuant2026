@@ -584,7 +584,9 @@ def execute_hdfs(args, groups, logger):
     config = ConfigManager().config
     paths = config["paths"]
     for key, value in paths.items():
-        if key.endswith("_dir") and (Path(value).is_absolute() or ".." in Path(value).parts or "\\" in value):
+        if key != "base_data_dir" and key.endswith("_dir") and (
+            Path(value).is_absolute() or ":" in value or ".." in Path(value).parts or "\\" in value
+        ):
             raise ValueError(f"HDFS staging requires a relative POSIX paths.{key}")
     previous = paths["base_data_dir"]
     if "stock_daily" in groups and "stock_trade_filter" not in groups:

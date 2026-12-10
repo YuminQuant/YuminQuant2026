@@ -747,7 +747,7 @@ def main():
     args = parse_args()
     if args.compact_index_daily:
         paths = ConfigManager().config["paths"]
-        index = paths["index_daily_dir"]
+        index = paths.get("index_daily_dir", "index_data/daily")
         if args.hdfs_deployment:
             with hdfs_deployment(args.hdfs_deployment, Path(project_root) / "tmp") as (fs, prefix, _):
                 years, days = compact_index_daily(f"{prefix}/{index}", fs=fs)
@@ -763,6 +763,17 @@ def main():
     download = [group for group in args.groups if group not in derived]
     logger.info(f">>> {args.mode} 数据更新开始，任务组: {args.groups}")
     if args.hdfs_deployment and download:
+        # The compute deployment may only configure engine paths; fill downloader defaults.
+        import tomllib
+
+        with (Path(project_root) / "config.example.toml").open("rb") as stream:
+            defaults = tomllib.load(stream)
+        config = ConfigManager().config
+        for section in ("paths", "exchanges"):
+            config[section] = {**defaults[section], **config.get(section, {})}
+        api = config.setdefault("api", {})
+        for key in ("rate_limits", "page_limits"):
+            api[key] = {**defaults["api"].get(key, {}), **api.get(key, {})}
         execute_hdfs(args, download, logger)
     elif download:
         for group in download:

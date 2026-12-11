@@ -349,6 +349,43 @@ fn read_parquet_builder(
     Ok(table)
 }
 
+// Keep Arrow batches bounded by width as well as by row count.
+fn wide_batch_rows(columns: usize) -> usize {
+    (8 * 1024 * 1024 / columns.max(1)).clamp(128, 8_192)
+}
+
+pub(crate) fn read_parquet_wide_excluding(
+    path: &Path,
+    exclude: impl Fn(&str) -> bool,
+) -> Result<Table> {
+    let file = crate::artifact_io::open_reader(path)?;
+    let context = |error: parquet::errors::ParquetError| {
+        err(format!("failed to read parquet {}: {error}", path.display()))
+    };
+    let builder = ParquetRecordBatchReaderBuilder::try_new(file).map_err(context)?;
+    let indices = builder.schema().fields().iter().enumerate()
+        .filter_map(|(i, field)| (!exclude(field.name())).then_some(i))
+        .collect::<Vec<_>>();
+    let schema = Arc::new(builder.schema().project(&indices)?);
+    let projection = ProjectionMask::roots(builder.parquet_schema(), indices);
+    let reader = builder.with_projection(projection)
+        .with_batch_size(wide_batch_rows(schema.fields().len()))
+        .build().map_err(context)?;
+    let null_types = BTreeMap::new();
+    let mut table = None::<Table>;
+    for batch in reader {
+        let incoming = table_from_record_batch(&batch?, &null_types)?;
+        match table.as_mut() {
+            Some(table) => table.append(&incoming)?,
+            None => table = Some(incoming),
+        }
+    }
+    match table {
+        Some(table) => Ok(table),
+        None => table_from_record_batch(&RecordBatch::new_empty(schema), &null_types),
+    }
+}
+
 pub fn parquet_column_names(path: &Path) -> Result<BTreeSet<String>> {
     let file = crate::artifact_io::open_reader(path).map_err(|error| {
         err(format!(
@@ -383,6 +420,27 @@ pub fn write_parquet_with_compression(
         .set_compression(compression)
         .build();
     write_parquet_batch(path, &table_record_batch(table)?, props)
+}
+
+pub(crate) fn write_parquet_wide(path: &Path, table: &Table) -> Result<()> {
+    let names = ordered_column_names(table);
+    let columns: Vec<_> = names.iter().map(|name| &table.columns[name]).collect();
+    let schema = Arc::new(Schema::new(names.iter().zip(&columns)
+        .map(|(name, column)| column.field(name)).collect::<Vec<_>>()));
+    let rows_per_batch = wide_batch_rows(columns.len());
+    let props = WriterProperties::builder()
+        .set_compression(Compression::SNAPPY)
+        .set_max_row_group_size(rows_per_batch)
+        .build();
+    let file = crate::artifact_io::open_writer(path)?;
+    let mut writer = ArrowWriter::try_new(file, schema.clone(), Some(props))?;
+    for start in (0..table.len).step_by(rows_per_batch) {
+        let end = (start + rows_per_batch).min(table.len);
+        let arrays = columns.iter().map(|column| column.to_arrow_range(start..end)).collect();
+        writer.write(&RecordBatch::try_new(schema.clone(), arrays)?)?;
+        writer.flush()?;
+    }
+    writer.into_inner()?.commit()
 }
 
 pub(crate) fn write_parquet_batch(

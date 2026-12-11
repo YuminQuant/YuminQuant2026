@@ -443,6 +443,10 @@ impl Engine {
                 loaded_intraday_raw_requests,profiles,status_message:Some("Raw preparation complete".into()) });
         }
 
+        let mut future_minute_day = (request.asset_class == AssetClass::Future
+            && request.frequency == Frequency::Minute1 && target_dates.len() == 1)
+            .then(|| storage.future_minute_day(target_dates[0]));
+
         if share_minute && !parallel_daily::has_shared_stage_state(&execution_groups, &factors) {
             let direct = parallel_daily::direct_plan(
                 &execution_groups, &target_dates, &specs, &factors, &calendar, request,
@@ -656,7 +660,11 @@ impl Engine {
                         stage_name, batch_start_date, batch_end_date
                     ));
                     let result_rows: usize = results.iter().map(|series| series.values.len()).sum();
-                    output_paths.extend(storage.write_results(&results)?);
+                    if let Some(day) = &mut future_minute_day {
+                        day.merge(&results)?;
+                    } else {
+                        output_paths.extend(storage.write_results(&results)?);
+                    }
                     drop(results);
                     let write_ms = write_started.elapsed().as_millis();
                     if request.profile {
@@ -696,6 +704,18 @@ impl Engine {
                 disclosure_cache.retain_disclosure_windows(&group_disclosure_windows);
             }
         }
+        }
+        if let Some(day) = future_minute_day {
+            progress.update(format!("phase=write_daily_output date={}", target_dates[0]));
+            let write_started = Instant::now();
+            if let Some(path) = day.finish()? {
+                output_paths.insert(path);
+                if request.profile {
+                    if let Some(profile) = profiles.last_mut() {
+                        profile.write_ms += write_started.elapsed().as_millis();
+                    }
+                }
+            }
         }
         progress.finish();
         if let Some(profile) = &minute_profile {

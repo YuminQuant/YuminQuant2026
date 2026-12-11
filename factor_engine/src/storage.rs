@@ -6,7 +6,9 @@ use crate::core::{
     AssetClass, BarraSeries, BarraSpec, FactorRowKey, FactorSeries, FactorSpec, Frequency,
     IntradayDailyRawSeries, IntradayDailyRawSpec, LabelSeries, LabelSpec,
 };
-use crate::data::parquet_io::{parquet_column_names, read_parquet, write_parquet};
+use crate::data::parquet_io::{
+    parquet_column_names, read_parquet, read_parquet_wide_excluding, write_parquet, write_parquet_wide,
+};
 use crate::data::table::{ColumnData, Table};
 use crate::error::{err, Result};
 
@@ -147,7 +149,7 @@ impl OutputBatch {
             }
             let refs = updates.iter().map(|(name, values)| (name.clone(), values.iter().collect())).collect();
             let table = merge_factor_columns(&destination, asset, frequency, date, &refs)?;
-            write_parquet(&destination, &table)?;
+            write_factor_parquet(&destination, asset, frequency, &table)?;
             Ok(destination)
         })
     }
@@ -374,6 +376,14 @@ impl FactorStorage {
         Self { factor_root }
     }
 
+    pub(crate) fn future_minute_day(&self, date: i32) -> FutureMinuteFactorDay {
+        FutureMinuteFactorDay {
+            path: self.output_path(AssetClass::Future, Frequency::Minute1, date),
+            date,
+            pending: None,
+        }
+    }
+
     pub fn write_results(&self, results: &[FactorSeries]) -> Result<Vec<PathBuf>> {
         self.write_results_with_progress(results, |_, _, _, _| {})
     }
@@ -405,7 +415,7 @@ impl FactorStorage {
                     let path = self.output_path(asset, frequency, date);
                     let _guard = crate::artifact_io::lock(&path)?;
                     let table = merge_factor_columns(&path, asset, frequency, date, &columns)?;
-                    write_parquet(&path, &table)?;
+                    write_factor_parquet(&path, asset, frequency, &table)?;
                     Ok((date, path))
                 },
             )?;
@@ -421,7 +431,7 @@ impl FactorStorage {
             progress(written.len(), total, trade_date, "merge");
             let table = merge_factor_columns(&path, asset_class, frequency, trade_date, &columns)?;
             progress(written.len(), total, trade_date, "write");
-            write_parquet(&path, &table)?;
+            write_factor_parquet(&path, asset_class, frequency, &table)?;
             written.push(path);
             progress(written.len(), total, trade_date, "complete");
         }
@@ -539,6 +549,82 @@ impl FactorStorage {
     }
 }
 
+/// A single-date job holds one compact wide table and publishes it once.
+pub(crate) struct FutureMinuteFactorDay {
+    path: PathBuf,
+    date: i32,
+    pending: Option<PendingFutureMinuteDay>,
+}
+
+struct PendingFutureMinuteDay {
+    table: Table,
+    _guard: Option<Box<dyn crate::artifact_io::ArtifactGuard>>,
+}
+
+impl FutureMinuteFactorDay {
+    pub(crate) fn merge(&mut self, results: &[FactorSeries]) -> Result<()> {
+        let mut updates = BTreeMap::<String, Vec<_>>::new();
+        for series in results.iter().filter(|series| !series.values.is_empty()) {
+            debug_assert_eq!(series.spec.asset_class, AssetClass::Future);
+            debug_assert_eq!(series.spec.frequency, Frequency::Minute1);
+            debug_assert!(series.values.iter().all(|item| item.key.trade_date() == self.date));
+            updates.entry(series.spec.output_column()).or_default().extend(&series.values);
+        }
+        if updates.is_empty() {
+            return Ok(());
+        }
+        let PendingFutureMinuteDay { table, _guard } = match self.pending.take() {
+            Some(pending) => pending,
+            None => {
+                let guard = crate::artifact_io::lock(&self.path)?;
+                let table = read_future_minute_output(&self.path, &updates)?;
+                PendingFutureMinuteDay { table, _guard: guard }
+            }
+        };
+        let table = merge_future_minute_columns(table, self.date, &updates)?;
+        self.pending = Some(PendingFutureMinuteDay { table, _guard });
+        Ok(())
+    }
+
+    pub(crate) fn finish(self) -> Result<Option<PathBuf>> {
+        if let Some(pending) = self.pending {
+            write_parquet_wide(&self.path, &pending.table)?;
+            return Ok(Some(self.path));
+        }
+        Ok(None)
+    }
+}
+
+fn write_factor_parquet(
+    path: &Path,
+    asset: AssetClass,
+    frequency: Frequency,
+    table: &Table,
+) -> Result<()> {
+    if asset == AssetClass::Future && frequency == Frequency::Minute1 {
+        write_parquet_wide(path, table)
+    } else {
+        write_parquet(path, table)
+    }
+}
+
+fn is_factor_output_key(name: &str) -> bool {
+    matches!(name, "trade_date" | "ts_code" | "trade_time")
+}
+
+fn read_future_minute_output(
+    path: &Path,
+    updates: &BTreeMap<String, Vec<&crate::core::FactorValue>>,
+) -> Result<Table> {
+    if crate::artifact_io::exists(path)? {
+        read_parquet_wide_excluding(path, |name| {
+            !is_factor_output_key(name) && updates.contains_key(name)
+        })
+    } else {
+        Ok(Table::empty())
+    }
+}
+
 // Build only one day's column buffers; explicit null updates overwrite old values.
 fn merge_factor_columns(
     path: &Path,
@@ -547,7 +633,11 @@ fn merge_factor_columns(
     trade_date: i32,
     updates: &BTreeMap<String, Vec<&crate::core::FactorValue>>,
 ) -> Result<Table> {
-    let existing = if crate::artifact_io::exists(&path)? {
+    if asset_class == AssetClass::Future && frequency == Frequency::Minute1 {
+        let existing = read_future_minute_output(path, updates)?;
+        return merge_future_minute_columns(existing, trade_date, updates);
+    }
+    let existing = if crate::artifact_io::exists(path)? {
         read_parquet(path, None)?
     } else {
         Table::empty()
@@ -581,26 +671,12 @@ fn merge_factor_columns(
             trade_time: Some(trade_time.clone()),
         },
     };
-    let replace_series = asset_class == AssetClass::Future && frequency == Frequency::Minute1;
-    let has_untouched_columns = existing.columns.keys().any(|name| {
-        !matches!(name.as_str(), "trade_date" | "ts_code" | "trade_time")
-            && !updates.contains_key(name)
-    });
     let mut keys = BTreeSet::new();
-    if !replace_series || has_untouched_columns {
-        keys.extend(old_keys.iter().flatten().cloned());
-    }
+    keys.extend(old_keys.iter().flatten().cloned());
     for values in updates.values() {
         keys.extend(values.iter().map(|value| key_of(value)));
     }
-    let mut keys = keys.into_iter().collect::<Vec<_>>();
-    if replace_series {
-        keys.sort_unstable_by(|left, right| {
-            left.trade_time
-                .cmp(&right.trade_time)
-                .then_with(|| left.ts_code.cmp(&right.ts_code))
-        });
-    }
+    let keys = keys.into_iter().collect::<Vec<_>>();
     let positions = keys
         .iter()
         .enumerate()
@@ -639,7 +715,7 @@ fn merge_factor_columns(
         .collect::<BTreeSet<_>>();
     for name in names {
         let mut values = vec![None; keys.len()];
-        if existing.columns.contains_key(&name) && !(replace_series && updates.contains_key(&name)) {
+        if existing.columns.contains_key(&name) {
             let old = existing.required_f64_cast(&name)?;
             for (idx, dest) in old_positions.iter().enumerate() {
                 if let Some(dest) = dest {
@@ -656,6 +732,105 @@ fn merge_factor_columns(
         table.insert(name, value_column(values, OutputValueDtype::F32))?;
     }
     Ok(table)
+}
+
+fn future_minute_key(value: &crate::core::FactorValue) -> (Option<&str>, &str) {
+    match &value.key {
+        FactorRowKey::Daily { ts_code, .. } => (None, ts_code),
+        FactorRowKey::Minute { trade_time, ts_code, .. } => (Some(trade_time), ts_code),
+    }
+}
+
+fn merge_future_minute_columns(
+    existing: Table,
+    trade_date: i32,
+    updates: &BTreeMap<String, Vec<&crate::core::FactorValue>>,
+) -> Result<Table> {
+    let has_untouched_columns = existing.columns.keys()
+        .any(|name| !is_factor_output_key(name) && !updates.contains_key(name));
+    let mut columns = BTreeMap::new();
+
+    let (same_rows, old_row_for_output) = {
+        let old_keys = if existing.len == 0 {
+            Vec::new()
+        } else {
+            let codes = existing.required_utf8("ts_code")?;
+            let times = existing.required_utf8("trade_time")?;
+            codes.iter().zip(times).map(|(code, time)| {
+                code.as_deref().map(|code| (time.as_deref(), code))
+            }).collect::<Vec<_>>()
+        };
+        // Borrow row keys and let tuple order sort by timestamp, then contract.
+        let mut positions = BTreeMap::new();
+        if has_untouched_columns {
+            positions.extend(old_keys.iter().flatten().map(|&key| (key, 0)));
+        }
+        for changes in updates.values() {
+            for item in changes {
+                positions.entry(future_minute_key(item)).or_insert(0);
+            }
+        }
+        for (index, position) in positions.values_mut().enumerate() {
+            *position = index;
+        }
+        let len = positions.len();
+        let same_rows = existing.len != 0
+            && positions.keys().copied().map(Some).eq(old_keys.iter().copied());
+        let mut old_row_for_output = Vec::new();
+        if !same_rows {
+            columns.insert("ts_code".into(), ColumnData::Utf8(
+                positions.keys().map(|&(_, code)| Some(code.to_owned())).collect(),
+            ));
+            columns.insert("trade_time".into(), ColumnData::Utf8(
+                positions.keys().map(|&(time, _)| time.map(str::to_owned)).collect(),
+            ));
+            if has_untouched_columns {
+                old_row_for_output.resize(len, None);
+                for (row, key) in old_keys.iter().enumerate() {
+                    if let Some(index) = key.and_then(|key| positions.get(&key)) {
+                        // Duplicate old keys retain the first row, including its null values.
+                        old_row_for_output[*index].get_or_insert(row);
+                    }
+                }
+            }
+        }
+        columns.insert("trade_date".into(), ColumnData::I32(vec![Some(trade_date); len]));
+        for (name, changes) in updates.iter().filter(|(name, _)| !is_factor_output_key(name)) {
+            // Futures updates replace the entire column; absent new rows stay null.
+            let mut values = vec![None; len];
+            for item in changes {
+                values[positions[&future_minute_key(item)]] = item.value.map(|value| value as f32);
+            }
+            columns.insert(name.clone(), ColumnData::F32(values));
+        }
+        (same_rows, old_row_for_output)
+    };
+
+    for (name, column) in existing.columns {
+        if columns.contains_key(&name) {
+            continue;
+        }
+        let column = match column {
+            ColumnData::F32(_) if same_rows => column,
+            _ if is_factor_output_key(&name) => column,
+            ColumnData::F32(values) => ColumnData::F32(
+                old_row_for_output.iter().map(|row| row.and_then(|row| values[row])).collect(),
+            ),
+            ColumnData::F64(_) | ColumnData::I32(_) | ColumnData::I64(_) => {
+                let values = if same_rows {
+                    (0..column.len()).map(|row| column.numeric_at(row).map(|value| value as f32)).collect()
+                } else {
+                    old_row_for_output.iter().map(|row| {
+                        row.and_then(|row| column.numeric_at(row)).map(|value| value as f32)
+                    }).collect()
+                };
+                ColumnData::F32(values)
+            }
+            _ => return Err(err(format!("column {} cannot be cast to float64", name))),
+        };
+        columns.insert(name, column);
+    }
+    Table::new(columns)
 }
 
 impl LabelStorage {

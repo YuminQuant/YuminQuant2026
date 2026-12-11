@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::sync::Arc;
 
 use arrow_array::{
@@ -158,15 +159,19 @@ impl ColumnData {
     }
 
     pub fn to_arrow(&self) -> ArrayRef {
+        self.to_arrow_range(0..self.len())
+    }
+
+    pub(crate) fn to_arrow_range(&self, range: Range<usize>) -> ArrayRef {
         match self {
             Self::Utf8(values) => {
-                Arc::new(StringArray::from_iter(values.iter().map(|v| v.as_deref())))
+                Arc::new(StringArray::from_iter(values[range].iter().map(|v| v.as_deref())))
             }
-            Self::I32(values) => Arc::new(Int32Array::from_iter(values.iter().copied())),
-            Self::I64(values) => Arc::new(Int64Array::from_iter(values.iter().copied())),
-            Self::F32(values) => Arc::new(Float32Array::from_iter(values.iter().copied())),
-            Self::F64(values) => Arc::new(Float64Array::from_iter(values.iter().copied())),
-            Self::Bool(values) => Arc::new(BooleanArray::from_iter(values.iter().copied())),
+            Self::I32(values) => Arc::new(Int32Array::from_iter(values[range].iter().copied())),
+            Self::I64(values) => Arc::new(Int64Array::from_iter(values[range].iter().copied())),
+            Self::F32(values) => Arc::new(Float32Array::from_iter(values[range].iter().copied())),
+            Self::F64(values) => Arc::new(Float64Array::from_iter(values[range].iter().copied())),
+            Self::Bool(values) => Arc::new(BooleanArray::from_iter(values[range].iter().copied())),
         }
     }
 

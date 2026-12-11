@@ -203,6 +203,10 @@ cargo run --release --manifest-path factor_engine/Cargo.toml -- backtest --asset
 - `--quantile 50` 使用中位数作为分界。因子值严格高于或低于中位数的样本分别进入上端和下端，等于中位数的样本不归入两端。
 - 板块分类、品种中英文名称和交易所代码见[期货板块](docs/FUTURE_SECTORS.md)。
 
+期货因子簇的跨年 Slurm 回测使用 `scripts/submit_future_cluster.py`。提交器从当前 HDFS Rust 二进制的 `future-factor-families` 读取每族的实际输出列，先按年生成六种收益标签，再按族运行完整区间的五日阈值回测和绘图。标签写入 `data/label/future_cluster/future/minute_1m/`，统一启用夜盘、早盘短休和午休的价格衔接。日度摘要和分布写回标准目录，因子簇 PNG 写入 `data/backtest/future/minute_1m/plots/`。
+
+提交时传入私有部署目录、最新 HDFS 二进制和与节点 Python 兼容的 Matplotlib 依赖归档。用 `--preview` 检查交易日、因子、行情与池覆盖及任务数。用 `--families yq_001 --validation-id <ID>` 将样例写到隔离子目录。正式运行省略这两个参数，同名回测产物会在原路径更新。
+
 ## 输出 / Outputs
 
 ```text

@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 use super::minute_input::{compute_future_minute_many, future_minute_request, FutureMinuteField};
 use crate::core::{FactorContext, FactorSeries, FactorSpec, Lookback};
@@ -46,7 +46,14 @@ pub(super) fn register(
     evaluate: impl Fn(&[Vec<Option<f64>>], &[usize]) -> Vec<Vec<Option<f64>>> + Send + Sync + 'static,
 ) {
     let windows: Vec<_> = variants.iter().map(|variant| variant.n).collect();
-    assert!(windows == WINDOWS || windows == [0], "invalid windows for {}", template.id);
+    assert!(
+        windows == [0]
+            || (!windows.is_empty()
+                && windows.iter().all(|&n| n > 0)
+                && windows.iter().collect::<BTreeSet<_>>().len() == windows.len()),
+        "invalid windows for {}",
+        template.id
+    );
     let id = template.id.clone();
     let variants = variants.into_iter().map(|variant| {
         assert!(

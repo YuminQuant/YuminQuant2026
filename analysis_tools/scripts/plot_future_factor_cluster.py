@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from io import BytesIO
 from pathlib import Path
 import sys
 
@@ -20,6 +21,7 @@ from yq_analysis.future_cluster import (
     HORIZONS, evaluate_future_cluster, family_columns, mean_directed_proxies,
 )
 from yq_analysis.future_io import load_future_backtest_result, load_future_sectors
+from yq_analysis.report_source import initialize_worker_hdfs, source_path
 
 
 def _heatmap(fig, ax, matrix: pd.DataFrame, title: str, limit: float, *, fmt: str) -> None:
@@ -79,15 +81,28 @@ def _holding(
 
 
 def plot(args: argparse.Namespace) -> None:
-    files = sorted(path for path in args.factor_dir.glob("*.parquet")
-                   if args.start_date <= int(path.stem) <= args.end_date)
+    hdfs = initialize_worker_hdfs() if args.hdfs else None
+    if args.factor_dir:
+        directories = [source_path(args.factor_dir)]
+    else:
+        root = source_path(args.factor_root)
+        directories = [root / str(year) for year in range(args.start_date // 10000, args.end_date // 10000 + 1)]
+    files = []
+    for directory in directories:
+        for path in directory.iterdir():
+            day, _, suffix = path.name.rpartition(".")
+            if suffix == "parquet" and day.isdigit() and args.start_date <= int(day) <= args.end_date:
+                files.append((int(day), path))
+    files.sort(key=lambda item: item[0])
     if not files:
-        raise ValueError(f"No factor files in the requested date range under {args.factor_dir}")
-    dates = [int(path.stem) for path in files]
+        raise ValueError("No factor files in the requested date range")
+    dates, paths = zip(*files)
     sectors = load_future_sectors(args.sector_doc)
-    variants = family_columns(files[0], args.factor)
+    variants = family_columns(paths[0], args.factor)
+    if args.columns and set(variants.values()) != set(args.columns.split(",")):
+        raise ValueError(f"Factor columns differ from the submitted registry for {args.factor}")
     diagnostics = evaluate_future_cluster(
-        files, args.label_root, args.pool, sectors["abbr"], variants, group=args.group,
+        paths, source_path(args.label_root), source_path(args.pool), sectors["abbr"], variants, group=args.group,
         common_sample=not args.native_sample, max_lag=args.max_lag,
     )
     windows = list(variants)
@@ -124,8 +139,16 @@ def plot(args: argparse.Namespace) -> None:
              "oriented by each sector's mean 5m Pearson IC.", ha="center", fontsize=8)
     fig.text(0.5, 0.030, "Holding: signed 1m returns, direction set by mean product 5m IC.",
              ha="center", fontsize=8)
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(args.output, dpi=args.dpi)
+    if args.hdfs_output:
+        if hdfs is None:
+            raise ValueError("--hdfs-output requires --hdfs")
+        with BytesIO() as png:
+            fig.savefig(png, format="png", dpi=args.dpi)
+            with hdfs.open_output(args.hdfs_output, overwrite=args.overwrite_existing) as out:
+                out.write(png.getbuffer())
+    else:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(args.output, dpi=args.dpi)
     plt.close(fig)
 
 
@@ -134,11 +157,18 @@ def main() -> None:
     parser.add_argument("--factor", required=True, help="Formula ID, e.g. yq_001")
     parser.add_argument("--start-date", type=int, required=True)
     parser.add_argument("--end-date", type=int, required=True)
-    parser.add_argument("--factor-dir", type=Path, required=True, help="Directory with daily factor Parquets")
+    factors = parser.add_mutually_exclusive_group(required=True)
+    factors.add_argument("--factor-dir", help="Single directory with daily factor Parquets")
+    factors.add_argument("--factor-root", help="Parent of date-partitioned factor year dirs")
+    parser.add_argument("--columns", help="Exact output columns from the submitted factor registry")
     parser.add_argument("--label-root", type=Path, required=True, help="Parent of date-partitioned label year dirs")
-    parser.add_argument("--pool", type=Path, required=True, help="Mapping pool Parquet for the evaluation year")
+    parser.add_argument("--pool", type=Path, required=True, help="Pool Parquet or directory of year files")
     parser.add_argument("--backtest-root", type=Path, required=True, help="Parent of window-level summary dirs")
-    parser.add_argument("--output", type=Path, required=True)
+    output = parser.add_mutually_exclusive_group(required=True)
+    output.add_argument("--output", type=Path)
+    output.add_argument("--hdfs-output", help="PNG path relative to the HDFS project root")
+    parser.add_argument("--hdfs", action="store_true", help="Use the authenticated worker's HDFS storage")
+    parser.add_argument("--overwrite-existing", action="store_true")
     parser.add_argument("--sector-doc", type=Path, default=ROOT / "factor_engine/docs/FUTURE_SECTORS.md")
     parser.add_argument("--group", default="all", help="all, sector:<abbr>, or product with exchange suffix")
     parser.add_argument("--native-sample", action="store_true", help="Use each horizon's full valid pairs in IC heatmaps")

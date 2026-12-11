@@ -9,10 +9,6 @@ from concurrent.futures import ThreadPoolExecutor
 import fnmatch
 import os
 import sys
-try:
-    import tomllib
-except ImportError:
-    import tomli as tomllib
 import pandas as pd
 
 _hdfs = None
@@ -23,6 +19,10 @@ def initialize_hdfs(config=None):
     global _hdfs, _config
     if config is None:
         return
+    try:
+        import tomllib
+    except ImportError:
+        import tomli as tomllib
     config = Path(config).resolve()
     sys.path.insert(0, str(config.parent))
     from yq_cluster.storage import Hdfs
@@ -35,6 +35,16 @@ def initialize_hdfs(config=None):
 
 def hdfs_config():
     return _config
+
+
+def initialize_worker_hdfs():
+    """Use the authenticated Slurm worker's storage settings."""
+    import json
+    from yq_cluster.storage import Hdfs
+
+    global _hdfs
+    _hdfs = Hdfs(json.loads(os.environ["YQ_HDFS_CONFIG"]), os.environ)
+    return _hdfs
 
 
 class HdfsPath:

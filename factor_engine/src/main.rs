@@ -109,6 +109,29 @@ fn run_cli() -> Result<()> {
             let end = flags.get("end-date").ok_or_else(||yq_factor_engine::error::err("missing --end-date"))?.parse::<i32>()?;
             println!("{:?}", calendar.open_dates_between(start,end));
         }
+        "future-factor-families" => {
+            let mut families = std::collections::BTreeMap::<String, Vec<String>>::new();
+            for spec in yq_factor_engine::engine::available_specs().into_iter().filter(|spec| {
+                spec.asset_class == AssetClass::Future && spec.frequency == Frequency::Minute1
+            }) {
+                let family = spec
+                    .id
+                    .rsplit_once('_')
+                    .filter(|(base, suffix)| {
+                        suffix.parse::<usize>().is_ok() && spec.aliases.iter().any(|alias| alias == base)
+                    })
+                    .map_or(spec.id.as_str(), |(base, _)| base);
+                families
+                    .entry(family.to_owned())
+                    .or_default()
+                    .push(spec.output_column());
+            }
+            for columns in families.values_mut() {
+                columns.sort();
+                columns.dedup();
+            }
+            println!("{}", serde_json::to_string(&families)?);
+        }
         "metadata" => {
             let flags = parse_flags(&args[1..])?;
             let engine = engine_from_flags(&flags)?;
@@ -1907,6 +1930,7 @@ fn print_help() {
     println!();
     println!("commands:");
     println!("  metadata [--config D:/path/to/config.toml]");
+    println!("  future-factor-families");
     println!("  list [--asset stock|future] [--frequency daily|minute_1m] [--ids-only true]");
     println!("  plan --asset stock|future --frequency daily|minute_1m --start-date YYYYMMDD --end-date YYYYMMDD");
     println!("  run  --asset stock|future --frequency daily|minute_1m --start-date YYYYMMDD --end-date YYYYMMDD");

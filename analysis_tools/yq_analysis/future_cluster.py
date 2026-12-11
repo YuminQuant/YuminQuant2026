@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 import re
 
 import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
+from yq_analysis.report_source import read_parquet
 
 
 HORIZONS = (1, 5, 10, 15, 30, 60)
@@ -31,8 +31,9 @@ def mean_directed_proxies(proxies: pd.DataFrame) -> pd.DataFrame:
     return means.mul(direction, axis=0)
 
 
-def family_columns(path: Path, family: str) -> dict[str, str]:
-    names = pq.read_schema(path).names
+def family_columns(path, family: str) -> dict[str, str]:
+    with path.open("rb") as stream:
+        names = pq.read_schema(stream).names
     pattern = re.compile(rf"{re.escape(family)}_(\d+)")
     variants = sorted((int(match[1]), name) for name in names if (match := pattern.fullmatch(name)))
     if variants:
@@ -43,11 +44,11 @@ def family_columns(path: Path, family: str) -> dict[str, str]:
 
 
 def _day_samples(
-    factor_file: Path, label_file: Path, columns: list[str], pool: pd.DataFrame,
+    factor_file, label_file, columns: list[str], pool: pd.DataFrame,
     sectors: pd.Series,
 ) -> pd.DataFrame:
-    factors = pq.read_table(factor_file, columns=JOIN_KEYS + columns).to_pandas()
-    labels = pq.read_table(label_file, columns=JOIN_KEYS + LABELS).to_pandas()
+    factors = read_parquet(factor_file, columns=JOIN_KEYS + columns)
+    labels = read_parquet(label_file, columns=JOIN_KEYS + LABELS)
     for table in (factors, labels):
         table["trade_date"] = table["trade_date"].astype(int)
         table["trade_time"] = pd.to_datetime(table["trade_time"])
@@ -114,18 +115,20 @@ def _daily_acf(rows: pd.DataFrame, values: np.ndarray, max_lag: int) -> tuple[np
 
 
 def evaluate_future_cluster(
-    factor_files: list[Path], label_root: Path, pool_path: Path, sectors: pd.Series,
+    factor_files: list, label_root, pool_path, sectors: pd.Series,
     variants: dict[str, str], *, group: str = "all", common_sample: bool = True,
     max_lag: int = 120,
 ) -> ClusterDiagnostics:
     if max_lag < 1:
         raise ValueError("max_lag must be positive")
-    pool = pd.read_parquet(pool_path).rename(columns={"ts_code": "product"})
+    dates = [int(path.name.removesuffix(".parquet")) for path in factor_files]
+    pool_files = ([pool_path] if pool_path.name.endswith(".parquet")
+                  else [pool_path / f"{year}.parquet" for year in sorted({d // 10000 for d in dates})])
+    pool = pd.concat(map(read_parquet, pool_files), ignore_index=True).rename(columns={"ts_code": "product"})
     pool["trade_date"] = pool["trade_date"].astype(int)
     memberships = dict(tuple(pool.groupby("trade_date")))
     corr_rows, acf_rows, proxy_rows = [], [], []
-    for path in factor_files:
-        date = int(path.stem)
+    for path, date in zip(factor_files, dates):
         if date not in memberships:
             raise ValueError(f"Missing pool mapping on {date}")
         labels = label_root / str(date // 10000) / path.name

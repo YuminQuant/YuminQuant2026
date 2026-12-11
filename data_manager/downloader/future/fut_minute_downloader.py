@@ -4,9 +4,12 @@ import threading
 import concurrent.futures
 import numpy as np
 import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 from datetime import datetime, timezone, timedelta
 from data_manager.core import BaseDownloader, ConfigManager
 from data_manager.core.daily_storage import daily_file_path
+from data_manager.core.future_minute_storage import normalize_future_minute_strings
 
 class FutureMinuteDownloader(BaseDownloader):
     """期货1分钟下载器 (本地日线联动 + 按交易日横截面切片，解决夜盘错位)"""
@@ -175,7 +178,8 @@ class FutureMinuteDownloader(BaseDownloader):
                         df_daily[c] = pd.to_numeric(df_daily[c], errors='coerce').astype(np.float32)
                 
                 df_daily.sort_values(by=['ts_code', 'trade_time'], inplace=True)
-                df_daily.to_parquet(file_path, index=False)
+                table = pa.Table.from_pandas(df_daily, preserve_index=False)
+                pq.write_table(normalize_future_minute_strings(table), file_path, compression="snappy")
                 self.logger.info(f"✅ [{trade_date}] 落地 {len(df_daily)} 行 -> {file_path}")
                 
         self.logger.info("=== [期货 1 分钟行情] 同步结束 ===")

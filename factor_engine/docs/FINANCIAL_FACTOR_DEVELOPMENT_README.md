@@ -1,22 +1,18 @@
-# Financial Factor Development / 财务因子开发说明
+# Financial Factor Development
 
 This document defines the current point-in-time financial, main-business,
 dividend, and analyst event workflow used by `factor_engine`.
 
-本文档定义 `factor_engine` 当前的 PIT 财报、主营业务、分红和分析师事件型因子开发规则。
-
-## Validation Policy / 验证方式
+## Validation Policy
 
 Embedded Rust test modules and test-only helpers have been removed from
 `factor_engine`. Use temporary checks during development when needed, then remove
 their source and artifacts after verification. Compilation is not a substitute
 for checking formulas, PIT visibility and batch alignment.
 
-`factor_engine` 不再保留内嵌 Rust 测试模块和测试专用辅助代码。开发期间可按需进行临时验证，完成后清理代码和产物；编译检查不能替代公式、PIT 可见性和跨 batch 对齐的核验。
+## Shared Query Performance
 
-## Shared Query Performance / 共享查询性能
-
-### Analyst Missing Values / 分析师因子缺失值
+### Analyst Missing Values
 
 All 51 registered analyst outputs are active, including the formerly deprecated
 24 outputs. This does not reactivate non-analyst comparable-value components.
@@ -36,13 +32,6 @@ Monthly outputs fill at the month-end anchor and hold the final snapshot.
 Daily outputs fill daily; exclude BJ and stocks outside the date's universe.
 Do not insert these fills into financial sources or PAFR/BET rolling inputs.
 
-51个 analyst 输出均为 active；不恢复非 analyst 的弃用因子。新增填充在各因子或
-provider 内显式执行，不放入全局写出层。保留原有财报分项补0、无分红按0、实际值与预测
-优先级、CAGR缺失回退财报增速等口径。单因子的行业/SIZE回归残差可在行业有有效拟合且
-SIZE有效时补0；合成因子先分别填子项的行业均值，再按原规则合成，不在合成后兜底补0。
-子项经过其他变换后不保证行业均值为0的，计算实际行业均值。行业无有效样本则留空。
-月末因子只在锚点填充后日频持有，不因此变成每日重新填充。
-
 For numeric daily inputs consumed exclusively through `data.daily_panel(...)`,
 declare `.with_panel_only()` in `requirements_for_context`. The loader builds
 the panel and releases the unused row table. A mixed batch retains the row table
@@ -52,12 +41,6 @@ those datasets. Keep PIT sources and classification tables on their normal APIs.
 Resolve each input's dates against its own factor context; final neutralization
 needs SIZE only on output dates (or the relevant monthly anchors), not the whole
 price warmup. Do not shorten the history required by the factor formula.
-
-只通过 `data.daily_panel(...)` 消费的日频数值数据，可在上下文请求中加
-`.with_panel_only()`，避免同时保留行表和宽网格。同批仍有消费者需要行表时会保留行表；
-只读 panel 的 provider 先筛列再切日期，不能对该数据调用 `data.daily(...)`。
-PIT 财报和行业分类仍使用原接口。各输入按自己的回溯窗口加载，最终中性化的 SIZE
-只加载输出日或月末锚点；不缩短公式要求的历史窗口。
 
 Align numeric daily sources with
 `target.column_from_panel(data.daily_panel(dataset)?, column)`.
@@ -69,26 +52,9 @@ with different axes start a new cache. Do not align these sources by row number.
 The factor/label engines consume minute-derived daily row tables into panels
 without retaining an unused duplicate row table.
 
-日频数值源用 `column_from_panel` 对齐：相同日期/股票轴直接共享数值，否则按日期和
-股票代码映射，保留目标网格的 present mask 和输出日期，缺源值仍为空。对齐结果只在
-batch panel 内弱引用复用，不放入跨批次状态；改变日期轴的切片另建缓存。分钟派生日频
-中间表在引擎转为 panel 后释放行表，不重复持有。需要行业字符串等行数据的请求仍走原接口。
-
-- 单股票 LTM 分红通过 `DividendReader::implemented_ltm_sum` 查询股票行索引，不扫描其他股票；保留原始行顺序、公告日和除息日过滤，以及原有浮点求和顺序。
-- 主营业务 `industry_update0_fingerprint` 在不可变 index 构建时按股票和报告期预计算，后续 marker 查询直接复用；新 batch/index 自然重建，不保留跨版本失效的指纹。
-- PIT 版本按公告日降序、修正标记降序排列，用二分定位首个可见版本。`ReportTypePreference` 顺序和同日版本选择规则不变。
-- 跨 batch 股票重排时移动 snapshot 所有权，不深拷贝其内容。新增股票保持空状态，移出股票的状态释放；日常返回 snapshot 的现有接口仍保留。
-
 Single-stock LTM dividend queries use a stock row index and preserve source-row summation order. Main-business fingerprints are computed once per immutable index and reused by marker queries. PIT version lookup uses binary search without changing report-type priority or same-day revision ordering. Instrument remapping moves snapshots instead of cloning their payloads; newly added instruments remain empty and removed instruments are released.
 
-### Annual Sources And Routing / 年度源表与股票事件路由
-
-- 三大报表的年度 PIT 索引随 `DisclosureTableCache` 的年度 source 有界保留，跨 date-batch 复用版本排序和股票事件列表。batch context 只组合年度索引引用、报告期键和当批可见上界，不复制报告记录或拼接 filtered table。
-- 年度版本定位使用每只股票一个紧凑有序行索引，先二分定位 `(end_date, report_type)` 区间，再二分选择公告日可见版本；不为每个报告期和报表类型分配多层树节点。稳定排序保留完全相同版本键的原始行优先级，去重后的日期数组释放多余容量。
-- 查询仍显式传入 PIT 日期，使用 `min(query_date, batch_end_date)`；`report_type` 优先级、`f_ann_date.or(ann_date)` 和同日 `update_flag` 规则不变。年度 source 含未来行，不代表这些行已可见。
-- 年份离开所需窗口时淘汰年度表及索引；列扩展/裁剪或文件大小、修改时间变化时重建对应索引。仍被当批 context 引用的 source 在最后一个使用者释放后回收。
-- 主营业务通过 `source_idx + row_idx` 读取年度表，分析师通过 `data.analyst_report_reader()` 读取多 source 行选择；不再构造合并的 batch 明细表。字符串借用原表，必要的数值列和 provider 专用解析结果仍有工作内存，不是零分配。
-- 股票路由先按股票和所需 report type 二分检查事件，未变化时跳过 marker 查表。分红路由包含公告、除息、LTM 到期（含闰年边界）；主营业务路由包含 source 版本。换 batch/source、股票重新进入样本、查询日期倒退时重新核验 marker，marker 未变仍不重算慢公式。
+### Annual Sources And Routing
 
 Statement annual PIT indexes live with bounded yearly sources and are reused across date batches. Batch contexts compose references and enforce an upper visibility bound; they do not append financial tables or copy report records. Queries retain explicit as-of dates and unchanged report-type/revision priorities. Source eviction releases the index when its last consumer finishes; column changes and file size/mtime changes invalidate the corresponding annual index.
 
@@ -96,7 +62,7 @@ Each stock uses one compact sorted row-index array rather than a tree per report
 
 Main-business rows reference yearly sources directly. Analyst consumers use `data.analyst_report_reader()` over shared source-row selections, borrowing strings while retaining necessary numeric/provider working buffers. These two batch views are rebuilt per date batch; their underlying annual tables are reused. Stock routing skips marker queries for unaffected stocks, but checks dividend expiry, source changes, universe reentry and historical-query clocks. Formula, global event schedule, raw replay and downstream cross-sectional semantics remain unchanged.
 
-## Core Rule / 核心规则
+## Core Rule
 
 Financial/event-style stock factors must not use `StockDailyPv` as an output
 panel anchor. Each data family owns its own grid:
@@ -106,20 +72,12 @@ panel anchor. Each data family owns its own grid:
 - Financial, main-business, dividend, and analyst event factors use the stock
   universe panel built from `data/chn_stock_data/info/stock_basic.parquet`.
 
-财务/事件型股票因子不得用 `StockDailyPv` 作为输出网格锚点。各类数据自己建立网格：
-
-- PV 因子使用 PV panel。
-- 分钟和日内因子使用自己的 raw/minute panel。
-- 财报、主营业务、分红、分析师事件型因子使用 `stock_basic.parquet` 构建的 stock universe panel。
-
 Never add `DataRequest::new(DatasetId::StockDailyPv, &["close"])` only to get a
 daily panel. If a formula genuinely needs prices, returns, turnover, market
 value, or other fast data, request the exact dataset and columns and align them
 onto the stock universe panel by `(trade_date, ts_code)`.
 
-不要为了拿日频 panel 而声明 `StockDailyPv.close`。如果公式确实需要价格、收益、换手、市值等快变量，只请求真实需要的字段，再按 `(trade_date, ts_code)` 映射到 stock universe panel。
-
-## Output Panel / 输出网格
+## Output Panel
 
 Use:
 
@@ -134,12 +92,6 @@ holding its final cross-section must still return every target trading date.
 Validate this through the engine CLI and written files, not only a direct
 `Factor::compute` call. Keep PV/minute factors on their own grids.
 
-使用 stock universe panel 的因子必须保留完整日频输出和预热网格。
-依赖声明中的稀疏日期只约束取数和输入表视图，不得裁剪 universe panel。
-月末计算并持有最终截面的因子，仍须返回每个目标交易日。
-验证必须覆盖引擎 CLI 和实际写出文件，不能只直接调用 `Factor::compute`。
-PV、分钟因子继续使用自己的网格。
-
 The panel is built from `stock_basic.parquet` with at least these fields:
 `ts_code`, `list_status`, `list_date`, `delist_date`, `exchange`, and `market`.
 The current implementation keeps A-share style codes ending in `.SH`, `.SZ`, or
@@ -149,25 +101,15 @@ The current implementation keeps A-share style codes ending in `.SH`, `.SZ`, or
 list_date <= trade_date && (delist_date is null || trade_date <= delist_date)
 ```
 
-该 panel 从 `stock_basic.parquet` 构建，至少读取 `ts_code`、`list_status`、`list_date`、`delist_date`、`exchange`、`market`。当前实现保留 `.SH`、`.SZ`、`.BJ` A 股代码，并按 `ts_code` 排序；当满足以下条件时该股票在该交易日 present：
-
-```text
-list_date <= trade_date && (delist_date 为空 || trade_date <= delist_date)
-```
-
 Records whose `ts_code` is not in `stock_basic` do not create output rows.
 Legal stocks with missing financial statements, missing SIZE, missing industry,
 or missing PV data remain in the output grid and produce `None` unless the
 factor explicitly fills missing values.
 
-不在 `stock_basic` 中的财报、主营业务、分红或分析师记录不会产生输出行。合法股票即使缺财报、缺 SIZE、缺行业、缺行情，也保留在输出网格中，因子值为 `None`，除非因子自身有明确填缺失逻辑。
-
-## PIT Readers / PIT 读取
+## PIT Readers
 
 Financial statement consumers should use `DataPool::financial_reader(...)`.
 Do not build factor-specific statement maps.
-
-财报消费者应使用 `DataPool::financial_reader(...)`，不要新增因子私有的财报 map。
 
 Example:
 
@@ -194,15 +136,7 @@ Useful reader helpers:
 - `ttm_sum_for_end_date(ts_code, trade_date, end_date, column)`: TTM sum anchored at a report period.
 - `latest_annual_value(...)`, `latest_annual_end_date(...)`, `annual_value_for_end_date(...)`, `annual_values(...)`: annual helpers.
 
-常用接口：
-
-- `record_for_end_date(ts_code, trade_date, end_date)`：指定报告期的 PIT 安全记录。
-- `latest_quarter_end_date(ts_code, trade_date)`：当前交易日可见的最新季度。
-- `ttm_sum(ts_code, trade_date, column)`：最新可得四季度 TTM 汇总。
-- `ttm_sum_for_end_date(ts_code, trade_date, end_date, column)`：以指定报告期为锚点的 TTM 汇总。
-- `latest_annual_value(...)`、`latest_annual_end_date(...)`、`annual_value_for_end_date(...)`、`annual_values(...)`：年度口径 helper。
-
-## Report Type / 报表类型
+## Report Type
 
 Financial statement rows contain `report_type`.
 
@@ -225,9 +159,7 @@ Within the same `ts_code + end_date + report_type`, only rows with
 `f_ann_date.or(ann_date) <= trade_date` are visible. Versions are sorted by
 `disclosure_date` descending, then `update_flag` descending.
 
-同一 `ts_code + end_date + report_type` 下，只能使用 `f_ann_date.or(ann_date) <= trade_date` 的记录。版本按 `disclosure_date` 倒序、`update_flag` 倒序选择。
-
-## Dependencies / 依赖声明
+## Dependencies
 
 Analyst-data factors must include the `analyst` tag, including factors consuming
 derived `StockConsensus` data or raw `StockAnalystReport`. When combined with PIT
@@ -236,15 +168,9 @@ must tag individual outputs by their dependencies: an analyst-dependent sibling
 does not make every output an analyst factor. Apply this rule to deprecated
 outputs as well; it does not change their generation policy.
 
-使用分析师明细或一致预期派生数据的因子必须标记 `analyst`；同时使用财报 PIT 的因子
-必须同时标记 `fundamental`。共享 provider 按各输出的实际依赖打标签，不因某个子项
-使用分析师数据而把整个因子簇标记为 analyst。deprecated 输出同样适用，但不改变其生产限制。
-
 Factor specs should request only needed value columns. The loader automatically
 adds PIT key/version columns such as `ts_code`, `ann_date`, `f_ann_date`,
 `end_date`, `report_type`, and `update_flag`.
-
-因子 spec 只应请求实际需要的数值列。loader 会自动补齐 PIT 键列和版本列，例如 `ts_code`、`ann_date`、`f_ann_date`、`end_date`、`report_type`、`update_flag`。
 
 Example:
 
@@ -261,20 +187,14 @@ Any request for financial, dividend, main-business, or analyst datasets causes
 to request `StockBasic` manually unless the formula itself uses stock-basic
 fields such as `list_date`.
 
-只要 request 中包含财报、分红、主营业务或分析师数据，`DataPool` 就会自动从 `stock_basic` 构建 stock universe panel。除非公式本身需要 `list_date` 等 stock-basic 字段，否则不需要手动请求 `StockBasic`。
-
-## Event Replay / 事件回放
+## Event Replay
 
 Pure slow financial factors should use `FactorUpdatePolicy::FinancialEventSnapshot`
 and `compute_financial_event_snapshot_streaming_on_panel(...)`.
 
-纯财报慢因子应使用 `FactorUpdatePolicy::FinancialEventSnapshot` 和 `compute_financial_event_snapshot_streaming_on_panel(...)`。
-
 There is no PV-anchor compatibility wrapper. The old API that internally read
 `data.daily_panel(DatasetId::StockDailyPv)` has been removed. Callers must pass
 the panel explicitly.
-
-目前没有 PV-anchor 兼容入口。旧的内部读取 `data.daily_panel(DatasetId::StockDailyPv)` 的 API 已删除。调用方必须显式传入 panel。
 
 Template:
 
@@ -304,16 +224,12 @@ event dates, compute the full event-date cross-section, including zscore,
 regression, peer/network reductions, and neutralization. On non-event dates,
 replay the latest final factor cross-section onto the same explicit panel.
 
-回放缓存存的是最终因子值，不是原始财务指标。事件日应计算完整截面，包括 zscore、回归、peer/network 降维和中性化；非事件日把最近一次最终因子截面回放到同一个显式 panel 上。
-
-## Slow Snapshot Cache / 慢指标缓存
+## Slow Snapshot Cache
 
 For stock-level slow formulas, prefer provider-state caching:
 `InstrumentAlignedSnapshotCache<T>` plus `routed_financial_stock_snapshots_for_date(...)`.
 This cache is aligned by `ts_code`, not by raw vector position, so changing
 batch order or instrument order does not shift financial values across stocks.
-
-股票级慢指标公式优先使用 provider-state 缓存：`InstrumentAlignedSnapshotCache<T>` + `routed_financial_stock_snapshots_for_date(...)`。该缓存按 `ts_code` 对齐，而不是按原始数组位置对齐，因此 batch 或股票顺序变化不会导致财务指标错位。
 
 Cache only stock-level slow snapshots. Do not cache daily fast variables:
 
@@ -321,13 +237,6 @@ Cache only stock-level slow snapshots. Do not cache daily fast variables:
 - percentile rank, zscore, regression, neutralization;
 - peer/network reductions such as F-Link weighted returns;
 - rolling calendar values unless the calendar boundary is part of the marker.
-
-只缓存股票级慢指标。不要缓存每日快变量：
-
-- 价格、收益、换手、市值、在市状态；
-- 分位数、zscore、回归、中性化；
-- F-Link 加权收益等 peer/network 降维结果；
-- 未写入 marker 的 rolling calendar 结果。
 
 Template:
 
@@ -393,7 +302,7 @@ let snapshots = routed_financial_stock_snapshots_for_date(
 );
 ```
 
-Route declaration / 路由声明:
+Route declaration
 
 - Declare all statement readers in `FinancialStockEventRoute::new(&[&income, &balance, ...])`; their report-type preferences also apply to routing.
 - For dividend-dependent snapshots add `.with_dividend(&dividend)`; for main-business snapshots add `.with_main_business(&mainbz)`. Keep the corresponding synthetic markers too.
@@ -401,19 +310,11 @@ Route declaration / 路由声明:
 - With no stock event, neither `marker_fn` nor `compute_fn` runs. On source/batch changes markers are revalidated; unchanged markers keep existing snapshots. `skip_fn` still runs each call and clears excluded stocks.
 - The lower-level `cached_financial_stock_snapshots_for_date` remains available for formulas whose invalidation cannot be fully declared: it always checks markers. Never use an incomplete route to skip synthetic events.
 
-声明全部财报 reader（包括 report type 口径）；分红和主营业务分别补 `with_dividend`、`with_main_business`，同时保留对应 synthetic marker。历史 PIT 查询使用 `at_date`，日历锚点或公式/请求集合变化要同时进入 `with_key` 和 marker。无股票事件时跳过 marker 和慢公式；batch/source 变化时先核验 marker，未变化的 snapshot 仍复用。排除条件每次检查，股票退出时清缓存。无法完整声明失效条件时使用底层逐次 marker 检查接口，不得漏报依赖。
-
 Callback roles:
 
 - `skip_fn(trade_date, ts_code, offset)`: return `true` for non-present rows or factor-excluded stocks; this clears that stock cache entry.
 - `marker_fn(...)`: declare every PIT record and synthetic event that can change the snapshot.
 - `compute_fn(...)`: calculate only the stock-level slow snapshot; it runs only when the marker changes.
-
-回调职责：
-
-- `skip_fn(trade_date, ts_code, offset)`：非 present 行或因子排除股票返回 `true`，同时清空该股票缓存。
-- `marker_fn(...)`：声明所有会影响 snapshot 的 PIT 记录链和 synthetic event。
-- `compute_fn(...)`：只计算股票级慢指标；只有 marker 变化时才执行。
 
 Marker rules:
 
@@ -422,14 +323,7 @@ Marker rules:
 - If the formula depends on non-statement events, add a synthetic marker. Dividend LTM windows are the main example.
 - If a marker is missing, do not reuse an old snapshot.
 
-marker 规则：
-
-- marker 使用记录指纹，而不是财务数值本身：`dataset + end_date + disclosure_date + report_type + update_flag`。
-- 所有影响 snapshot 的记录链都必须纳入 marker：最新季度、同比季度、上一季度、TTM 链、年度链等。
-- 如果公式依赖非财报事件，加入 synthetic marker。分红 LTM 窗口是典型例子。
-- marker 缺失时不能复用旧 snapshot。
-
-## Fast Data Alignment / 快变量对齐
+## Fast Data Alignment
 
 When a financial factor genuinely needs a fast dataset, keep the stock universe
 panel as the main grid and map the fast column onto it:
@@ -445,29 +339,19 @@ Missing fast data for legal stocks remains `None`. Cross-sectional regressions
 and neutralization should use only rows where raw factor, SIZE, and industry are
 all valid; rows outside that intersection stay in the output grid with `None`.
 
-合法股票缺快变量时保留为 `None`。截面回归和中性化只使用 raw 因子、SIZE、行业都有效的交集样本；交集外合法股票仍保留输出行，值为 `None`。
-
-## Update Policies / 更新策略
+## Update Policies
 
 Declare `FactorUpdatePolicy` explicitly in every factor wrapper/provider. Never
 infer update behavior from tags.
-
-每个因子 wrapper/provider 都必须显式声明 `FactorUpdatePolicy`，不要从 tag 自动推断。
 
 - `Daily`: valuation, price, return, turnover, market-cap, and any factor whose signal changes every trading day.
 - `FinancialEventSnapshot`: pure slow statement/event factors. Recompute the final cross-section only when financial events occur; replay final values otherwise.
 - `FinancialEventStateDailyFast`: mixed slow/fast factors. Update slow state only on events, then recompute fast branches every target date.
 
-- `Daily`：估值、价格、收益、换手、市值，以及任何有效信号每日变化的因子。
-- `FinancialEventSnapshot`：纯慢财报/事件因子。财务事件日重算最终截面，非事件日回放最终值。
-- `FinancialEventStateDailyFast`：快慢混合因子。事件日更新慢状态，每个目标交易日重新计算快变量分支。
-
 Financial event schedules are built from provider-declared event sources.
 Statement events use `f_ann_date.or(ann_date)`. Non-trading-day disclosures are
 picked up on the next target trading day because the engine checks
 `(last_processed_trade_date, current_trade_date]`.
-
-财务事件 schedule 由 provider 声明的事件源构建。财报事件使用 `f_ann_date.or(ann_date)`。非交易日公告会在下一个目标交易日生效，因为引擎检查 `(last_processed_trade_date, current_trade_date]`。
 
 ### UP: Event-Driven Model Reuse
 
@@ -506,7 +390,7 @@ and SIZE neutralization stays daily. There is no PV anchor or raw disk cache.
 This implementation excludes earnings express and uses latest visible PIT revisions,
 not a dedicated prior-year comparative field from the current report.
 
-## Missing Values / 缺失值
+## Missing Values
 
 Default behavior is conservative:
 
@@ -515,40 +399,25 @@ Default behavior is conservative:
 - Missing SIZE or industry means the stock cannot participate in neutralization and should remain `None` after that step.
 - Factor-specific fills must be local and documented in the factor implementation.
 
-默认处理保持保守：
-
-- 核心财务字段缺失或分母非法输出 `None`。
-- 可选加回项只有在因子口径明确说明时才能填 0 或其他值。
-- 缺 SIZE 或行业时，该股票不参与中性化，中性化后保留 `None`。
-- 因子级填缺失逻辑必须局部实现并在因子代码中说明。
-
 Financial similarity factors are a known special case: for present non-BJ
 stocks, missing per-metric percentile ranks may be filled with `0` after
 ranking, while all-zero vectors are excluded from cosine similarity.
 
-财务相似度因子是已知特例：对 present 且非 BJ 股票，单指标分位数 rank 缺失可在 rank 后填 `0`；全零向量不参与余弦相似度。
-
-## BJ Stock Rule / 北交所股票规则
+## BJ Stock Rule
 
 The stock universe panel includes `.BJ`; each factor decides whether `.BJ`
 participates.
-
-stock universe panel 本身包含 `.BJ`；是否参与由具体因子决定。
 
 Unless explicitly stated otherwise, financial peer/network factors exclude `.BJ`
 stocks from cross-sectional transforms, similarity matrices, regressions, and
 final valid outputs.
 
-除非因子另有说明，财务 peer/network 因子会将 `.BJ` 从截面处理、相似度矩阵、回归和最终有效输出中剔除。
-
-## Multi-output Providers / 多输出 Provider
+## Multi-output Providers
 
 When several financial factors share expensive setup, use a multi-output
 provider. The engine groups selected factors by `compute_provider_key()` and
 calls `compute_many(requested_ids, ...)` once per provider. Wrappers sharing a
 provider key must use the same state type and remain requested-aware.
-
-多个财务因子共享高成本前置计算时，应使用多输出 provider。engine 会按 `compute_provider_key()` 分组，并对每个 provider 调用一次 `compute_many(requested_ids, ...)`。共享 provider key 的 wrapper 必须使用同一种 state 类型，并且保持 requested-aware。
 
 Example layout:
 
@@ -558,7 +427,7 @@ factor/chn_stock/daily/f_momentum_80pec.rs
 factor/chn_stock/daily/link_new.rs
 ```
 
-## Implementation Checklist / 实现清单
+## Implementation Checklist
 
 1. Declare exact `DataRequest`s. Do not add `StockDailyPv.close` as an anchor.
 2. Use `let panel = data.stock_universe_panel()?;` for financial/event stock factors.
@@ -569,16 +438,6 @@ factor/chn_stock/daily/link_new.rs
 7. Align fast datasets onto the stock universe panel with `panel.column_from_table(...)`.
 8. Neutralize/regress on valid intersections only; preserve legal out-of-intersection stocks as `None`.
 9. Temporarily verify formulas, marker invalidation, batch/order alignment, missing values, and no PV-anchor dependency; remove verification code and artifacts afterwards.
-
-1. 精确声明 `DataRequest`，不得把 `StockDailyPv.close` 当锚点。
-2. 财务/事件型股票因子使用 `let panel = data.stock_universe_panel()?;`。
-3. 按需使用 `data.financial_reader(...)`、`data.main_business_reader()`、`data.dividend_reader()` 或 `data.analyst_report_reader()`。
-4. 股票级慢 snapshot 放进 provider state，使用 `InstrumentAlignedSnapshotCache<T>`。
-5. marker 覆盖所有 PIT 记录链和 synthetic event。
-6. 纯事件回放使用 `compute_financial_event_snapshot_streaming_on_panel(...)`。
-7. 快变量用 `panel.column_from_table(...)` 映射到 stock universe panel。
-8. 回归/中性化只用有效交集，交集外合法股票保留 `None`。
-9. 临时核验公式、marker 失效、batch/股票顺序对齐、缺失值及无 PV anchor 依赖；完成后清理验证代码和产物。
 
 Recommended validation commands:
 

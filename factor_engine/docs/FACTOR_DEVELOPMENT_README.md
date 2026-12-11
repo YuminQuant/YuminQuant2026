@@ -1,12 +1,8 @@
-# Factor Development README / 因子开发教程
-
-本教程面向新增 Rust 因子的研究员和工程实现者。核心原则是：一个正式因子一个 `.rs` 文件，依赖声明精确，公式尽量留在因子文件，公共层只放可复用的数据视图和数学工具。
+# Factor Development README
 
 This guide is for adding Rust factors to YuminQuant. The main rule is: one formal factor per `.rs` file, precise data dependencies, factor formulas in factor files, and reusable data/math helpers in `common` or `operators`.
 
-## 1. 普通日频因子 / Ordinary Daily Factor
-
-新增股票日频因子文件：
+## 1. Ordinary Daily Factor
 
 Create a stock daily factor file:
 
@@ -14,7 +10,7 @@ Create a stock daily factor file:
 factor_engine/src/factor/chn_stock/daily/my_factor.rs
 ```
 
-最小结构 / Minimal shape:
+Minimal shape:
 
 ```rust
 use crate::core::{
@@ -58,8 +54,6 @@ impl Factor for MyFactor {
 }
 ```
 
-`build.rs` 会自动扫描目录并注册，不需要手写 registry。新增或修改 `spec()` 后运行：
-
 `build.rs` discovers factor files automatically. After adding or editing `spec()`, run:
 
 ```powershell
@@ -68,13 +62,11 @@ cargo run --release --manifest-path factor_engine\Cargo.toml -- plan --asset sto
 cargo run --release --manifest-path factor_engine\Cargo.toml -- run --asset stock --frequency daily --start-date 20260424 --end-date 20260424 --factors my_factor --profile
 ```
 
-## 2. 数据依赖 / Data Dependencies
-
-所有输入列必须写进 `FactorSpec.dependencies`。引擎会按当前 factor batch 合并依赖，只读取需要的 parquet 和列。
+## 2. Data Dependencies
 
 Every input column must be declared in `FactorSpec.dependencies`. The engine merges dependencies per factor batch and reads only needed files and columns.
 
-常用数据集 / Common datasets:
+Common datasets:
 
 ```text
 DatasetId::StockDailyPv           open, high, low, close, pre_close, vol, amount
@@ -86,12 +78,11 @@ DatasetId::StockCiClassification  l1_code, l2_code, l3_code
 DataRequest::index_daily(...)     index close/pre_close etc.
 ```
 
-### 2.1 稀疏日期读取 / Sparse Date Loading
+### 2.Sparse Date Loading
 
-默认情况下，`DataRequest::new(...)` 读取当前因子自己的 dense `context.load_dates`。事件驱动因子，或者需要月末、周末、固定检查日等自定义样本日期的因子，应在 `requirements_for_context(context)` 内计算这些日期，并直接传给 `DataRequest::explicit_dates(...)`。
 By default, `DataRequest::new(...)` reads the factor's own dense `context.load_dates`. For event-driven factors or factors that need month-end, week-end, fixed-checkpoint, or any custom sample dates, compute those dates inside `requirements_for_context(context)` and pass them directly to `DataRequest::explicit_dates(...)`.
 
-推荐写法 / Recommended pattern:
+Recommended pattern:
 
 ```rust
 impl Factor for MyFactor {
@@ -106,23 +97,15 @@ impl Factor for MyFactor {
 }
 ```
 
-ROIC-WACC 这类因子由 provider 自己计算 `target_dates + recent week-end dates`，然后传给 `explicit_dates`。如果未来因子需要月末、季末或其他事件日期，不要新增 `target_and_month_ends` 这类硬编码 API，直接替换本地 `my_custom_dates(context)` 日期生成函数。
 For ROIC-WACC-style factors, the provider computes `target_dates + recent week-end dates` and passes that vector to `explicit_dates`. If a future factor needs month ends, quarter ends, or other event dates, do not add a new constructor; just change the local date generator.
 
-注意事项 / Notes:
-
-- `explicit_dates` 会排序并去重；如果因子仍要逐日输出，日期向量必须包含 `context.target_dates`。
-- 同一 dataset 的多个请求在物理 IO 层会按列和日期做 union。
-- compute 层会按 provider 自己声明的请求创建隔离视图；其他因子的稀疏/长窗口日期不会出现在本因子的 `DailyPanel` 或日频 raw table 中。
-- `FactorSpec.lookback.trading_days` 仍用于构造 factor-local context；它不再代表每个依赖都必须读取整个窗口。
-- 默认 `requirements_for_context()` 会把普通依赖解析为该因子自己的显式日期，因此同 batch 内其他因子的 lookback 不会污染本因子。
+Notes:
 
 - `explicit_dates` sorts and deduplicates dates. If the factor must output daily rows, include `context.target_dates` in the vector.
 - Requests for the same dataset are merged by columns and date union at the physical IO layer.
 - At compute time, each provider receives a request-scoped `DataPool` view; dates requested by other providers do not appear in this provider's `DailyPanel` or daily raw table.
 - `FactorSpec.lookback.trading_days` still builds the factor-local context window; it no longer means every dependency must be read over the whole window.
 - The default `requirements_for_context()` resolves ordinary dependencies into explicit dates for that factor, so another factor's long lookback does not pollute this factor's read window.
-
 
 When adding a new dataset, update in this order:
 
@@ -132,9 +115,7 @@ When adding a new dataset, update in this order:
 4. Add `DataPool` panel caching if it is a daily fact table.
 5. Add path/read tests.
 
-## 3. DailyPanel 表达式 / DailyPanel Expressions
-
-`DailyPanel` 是 `date x instrument` 对齐后的主视图。它支持时序、截面和二元操作。
+## 3. DailyPanel Expressions
 
 `DailyPanel` is the aligned `date x instrument` view used by daily factors.
 
@@ -149,8 +130,6 @@ let ret_1d = close.zip_binary(&open, |c, o| {
 let ranked = ret_1d.cs(|values| cs_pctrank(values, true))?;
 ```
 
-当另一个 daily table 共享 `trade_date + ts_code`，但没有自己的 panel 时：
-
 When another daily table shares `trade_date + ts_code` but has no cached panel:
 
 ```rust
@@ -158,9 +137,7 @@ let adj = panel.column_from_table(data.daily(DatasetId::StockAdjFactor)?, "adj_f
 let adj_close = panel.column("close")?.zip_binary(&adj, |close, factor| Some(close * factor))?;
 ```
 
-## 4. 分钟 raw + 日频后处理 / Minute Raw + Daily Postprocess
-
-分钟派生日频因子建议采用“正式因子薄封装 + common helper”的两层结构：
+## 4. Minute Raw + Daily Postprocess
 
 Minute-derived daily factors should use a two-layer design: a thin formal factor wrapper plus a reusable common helper.
 
@@ -179,9 +156,7 @@ Raw cache path:
 data/factors/_cache/intraday_daily/chn_stock/{year}/{trade_date}.parquet
 ```
 
-### 4.1 真实案例：flash_crash_prob_v / Real Example: flash_crash_prob_v
-
-`flash_crash_prob_v` 的正式因子文件很薄，只声明身份和公式类型：
+### 4.Real Example: flash_crash_prob_v
 
 The formal factor file for `flash_crash_prob_v` is intentionally thin; it only declares identity and formula kind:
 
@@ -197,13 +172,9 @@ crate::define_xyzq_vshape_structure_factor!(
 );
 ```
 
-复杂逻辑放在 `factor/common/xyzq_vshape_structure.rs`。这种写法适合一组因子共享同一套分钟扫描和中间统计。
-
 The heavy logic lives in `factor/common/xyzq_vshape_structure.rs`. This pattern is preferred when a family of factors shares one minute scan and intermediate statistics.
 
-### 4.2 raw id 与 raw spec / Raw IDs And Raw Spec
-
-先在公共 raw id 文件中定义要落盘的日频 raw：
+### 4.Raw IDs And Raw Spec
 
 First define the daily raw columns to be materialized:
 
@@ -211,8 +182,6 @@ First define the daily raw columns to be materialized:
 pub const MINV_RAW_ID: &str = "daily_minv";
 pub const NEGV_MEAN_RAW_ID: &str = "daily_negv_mean";
 ```
-
-然后声明 raw 需要读取哪些分钟字段，以及是否需要跨日窗口：
 
 Then declare which minute columns the raw provider needs, and whether it needs cross-day input:
 
@@ -224,13 +193,9 @@ pub fn raw_spec(raw_id: &str) -> IntradayDailyRawSpec {
 }
 ```
 
-`window_days = 1` 表示 raw 只需要当天分钟数据。只有真正需要跨日拼接的 raw 才应该提高这个窗口或使用 stateful provider。
-
 `window_days = 1` means the raw formula only needs the current day's minute file. Increase it, or use a stateful provider, only when the formula truly needs cross-day continuity.
 
-### 4.3 正式因子声明 raw 依赖 / Formal Factors Declare Raw Dependencies
-
-正式因子在 `FactorSpec.intraday_raw_dependencies` 中声明自己要消费哪些日频 raw。`flash_crash_prob_v` 需要 `daily_minv` 和 `daily_negv_mean`：
+### 4.Formal Factors Declare Raw Dependencies
 
 Formal factors declare required daily raw columns through `FactorSpec.intraday_raw_dependencies`. `flash_crash_prob_v` consumes `daily_minv` and `daily_negv_mean`:
 
@@ -244,17 +209,11 @@ let intraday_raw_dependencies = match def.kind {
 };
 ```
 
-这里的 `SHARED_RAW_LOOKBACK` 控制正式 `compute()` 需要读取多少天已物化 raw；它不等于 raw 计算时读取多少天分钟数据。
-
 `SHARED_RAW_LOOKBACK` controls how many days of materialized raw the final `compute()` needs. It is not the same thing as how many minute files the raw formula reads.
 
-### 4.4 同时输出多个 raw / Materializing Multiple Raw Columns
-
-如果多个 raw 来自同一次分钟扫描，优先实现 `minute_compute_many()`，不要让每个 raw 各自重复读分钟 parquet。
+### 4.Materializing Multiple Raw Columns
 
 If several raw columns share one minute scan, implement `minute_compute_many()` rather than repeating minute IO per raw.
-
-在正式因子的 `impl Factor` 里要显式告诉引擎三件事：
 
 In the formal factor's `impl Factor`, tell the engine three things explicitly:
 
@@ -264,19 +223,19 @@ impl Factor for StockDailyNegvMean {
         xyzq_vshape_structure::factor_spec(DEF)
     }
 
-    // 1. 这个 family 可以产出哪些 raw。
+    // 1. Declare the raw columns this family can produce.
     // 1. Which raw columns this family can materialize.
     fn intraday_raw_specs(&self) -> Vec<IntradayDailyRawSpec> {
         xyzq_vshape_structure::raw_specs()
     }
 
-    // 2. 同一 provider key 的 raw 会被合并调度。
+    // 2. Raw columns with the same provider key are scheduled together.
     // 2. Raw columns with the same provider key are scheduled together.
     fn intraday_raw_provider_key(&self, _raw_id: &str) -> String {
         "xyzq_vshape_structure_provider".to_string()
     }
 
-    // 3. 一次读取分钟数据，同时返回多个 raw series。
+    // 3. Read minute data once and return multiple raw series.
     // 3. Read minute data once and return multiple raw series.
     fn minute_compute_many(
         &self,
@@ -293,15 +252,9 @@ impl Factor for StockDailyNegvMean {
 }
 ```
 
-这里最关键的是 `intraday_raw_provider_key()`。如果两个 raw 的 provider key 相同，引擎会把它们放到同一个 materialize 批次里；如果 key 不同，即使公式共享逻辑，也可能被分开调度，导致重复扫描分钟数据。
-
 The key method is `intraday_raw_provider_key()`. Raw columns with the same provider key are materialized in one provider batch. If keys differ, the engine may schedule them separately even if the formula could share one minute scan.
 
-`minute_compute()` 适合只有一个 raw 的简单因子；`minute_compute_many()` 适合一组 raw 共享同一组中间结果的因子。比如 V-shape provider 一次计算 `negv_mean`、`negv_max`、`negvwgt_mean`、`negvwgt_max`、`daily_minv`。
-
 Use `minute_compute()` for a single independent raw. Use `minute_compute_many()` when a family of raw columns shares intermediate results. For example, the V-shape provider computes `negv_mean`, `negv_max`, `negvwgt_mean`, `negvwgt_max`, and `daily_minv` in one pass.
-
-common helper 里再实现真正的 multi-raw 输出函数：
 
 The common helper then implements the actual multi-raw materialization:
 
@@ -336,8 +289,6 @@ pub fn minute_compute_many(
 }
 ```
 
-实际代码里 `push_requested()` 负责“只写本次需要的 raw”，这样同一个 provider 可以服务多因子批次，又不会额外物化没选中的 sibling raw：
-
 In production code, `push_requested()` writes only selected raw columns. One provider can serve a family of factors without materializing unused sibling raw:
 
 ```rust
@@ -357,17 +308,9 @@ fn push_requested(
 }
 ```
 
-### 4.5 Requested raw and deprecated factors / requested raw 与 deprecated 因子
+### 4.5 Requested raw and deprecated factors
 
-中文规则：
-
-- 调度层只会把 active 因子的 raw requirements 传给 provider；`deprecated` 因子不会通过 `--all-factors` 或 `--tags` 进入 selected specs。
-- provider 收到的 `raw_ids` 就是本次真正需要的 raw 集合。多 raw provider 必须按这个集合计算，而不是把 family 中所有 sibling raw 都顺手算一遍。
-- 允许共享必要前置状态，例如同一天分钟收益、5min bar、20 日状态矩阵；但具体 raw 指标分支必须由 `requested.contains(raw_id)` 或 `requested.contains_any([...])` 控制。
-- deprecated 因子独有 raw 不应被计算、不应写入 `_cache/intraday_daily`，也不应参与最终 `compute()`；如果 active 因子复用同一个 raw id，则该 raw 仍然正常计算。
-- 新的多 raw provider 优先使用 `RequestedRawIds`，避免各 provider 自己重复手写 requested set 过滤逻辑。
-
-English rules:
+Rules for requested raw columns
 
 - The scheduler passes only active factor raw requirements into a provider. Deprecated factors are excluded from broad selections such as `--all-factors` and `--tags`.
 - The `raw_ids` argument is the exact raw set requested for this materialization. Multi-raw providers must compute from this set, not from every sibling raw in the family.
@@ -390,17 +333,13 @@ if need_tail {
 }
 ```
 
-这类因子运行时可以一次请求整组因子：
-
 You can run the whole sibling family in one batch:
 
 ```powershell
 cargo run --release --manifest-path factor_engine\Cargo.toml -- run --asset stock --frequency daily --start-date 20260424 --end-date 20260424 --factors negv_mean,negv_max,negvwgt_mean,negvwgt_max,flash_crash_prob_v --profile --refresh-minute-cache
 ```
 
-### 4.6 正式 compute 消费 raw / Daily Compute Consumes Raw
-
-正式因子不再读取分钟文件，而是读取日频 raw panel 做滚动、截面处理和中性化：
+### 4.Daily Compute Consumes Raw
 
 The final factor compute should consume daily raw panels, not minute files:
 
@@ -430,17 +369,9 @@ fn compute_flash_crash_prob_v(data: &DataPool) -> Result<PanelColumn> {
 }
 ```
 
-实际实现需要对 `None`、非有限值、零分母做更严格的清洗；上面片段只展示数据流。
-
 Production code should handle `None`, non-finite values, and zero denominators carefully; the snippet above focuses on data flow.
 
-### 4.7 开发检查清单 / Minute Factor Checklist
-
-- 只需要当天分钟数据的 raw 使用 `window_days = 1`。
-- 同一批 raw 共享分钟扫描时，实现 `minute_compute_many()` 和统一 provider key。
-- 跨日公式优先考虑 additive raw；不适合 additive 时再用 stateful provider。
-- raw 公式、raw id 或 raw version 变化后，用 `--refresh-minute-cache` 重跑。
-- raw id 如果因历史兼容导致名字和新语义不完全一致，必须在口径说明或代码注释里写清楚。
+### 4.Minute Factor Checklist
 
 - Use `window_days = 1` for same-day minute raw.
 - Use `minute_compute_many()` and a shared provider key when sibling raw columns share one scan.
@@ -449,27 +380,21 @@ Production code should handle `None`, non-finite values, and zero denominators c
 - Rerun with `--refresh-minute-cache` after raw formula, raw id, or raw version changes.
 - If historical raw names no longer match exact semantics, document the semantic change in tests or comments.
 
-## 5. 跨日状态机 raw / Cross-Day Stateful Raw
-
-当公式需要跨日连续序列，但不适合落大量分钟中间列时，可以使用 stateful provider。典型例子：
+## 5. Cross-Day Stateful Raw
 
 Use a stateful provider when the formula needs cross-day continuity but should not persist large minute-level intermediate columns. Typical examples:
 
-- 最近 5 日 5min 凸显因子：state 保存最近 5 日合成后的 5min return/salience。
-- 5min 流动性 additive raw：state 只保存前一交易日最后一根 5min Amihud，用来计算下一日第一根 `ΔAmihud`。
-
-状态机原则：
+- A five-session, five-minute salience factor keeps the latest five sessions of aggregated five-minute returns and salience in state.
+- A five-minute additive liquidity raw keeps only the previous session's final five-minute Amihud value to compute the next session's first `ΔAmihud`.
 
 Stateful provider rules:
 
-- state 只保存下一天真正需要的最小信息。
-- 每天读当天分钟文件，算完后释放当天原始分钟数据。
-- 首个目标日前的 warmup 只用于初始化 state。
-- raw version 或 raw id 改变时，避免和旧缓存混用。
+- Keep only the state needed for the next session.
+- Load minute data for one session and release it when that session finishes.
+- Use warmup dates before the first target solely to initialize state.
+- Keep changed raw versions or IDs separate from older caches.
 
-## 6. 后处理与中性化 / Postprocess And Neutralization
-
-因子后处理必须在公式里显式写出。常见选择：
+## 6. Postprocess And Neutralization
 
 Postprocess should be explicit in the factor formula. Common choices:
 
@@ -481,21 +406,13 @@ SIZE + SW level-1 sector neutralization
 20d return + SIZE + SW level-1 sector neutralization
 ```
 
-注意：回测 CLI 的 `sector` 代表申万一级行业；开发中如需中性化，建议清楚写明用 `StockSwClassification.l1_code` 还是 `StockCiClassification.l1_code`。
-
 Note: backtest CLI `sector` means Shenwan level-1 sector. In factor code, state clearly whether Shenwan or CITIC classification is used.
 
-## 7. Deprecated 与删除列 / Deprecated Tags And Column Removal
+## 7. Deprecated Tags And Column Removal
 
-不再推荐使用的因子不要删除 `.rs` 文件，给 metadata tags 增加 `deprecated`，这样 `--all-factors` 和 `--tags` 默认跳过。
-
-需要历史修复时，`run/plan --factors id1,id2 --include-deprecated` 可显式允许指定列表中的
-deprecated 因子。该开关不可与 `--tags` 或无明确 ID 的批量选择组合；默认仍禁止生产
-deprecated 因子，不改变 metadata 的标签或回测选择规则。
+For historical repairs, `run/plan --factors id1,id2 --include-deprecated` explicitly allows the named deprecated factors. This option requires explicit IDs and is incompatible with `--tags`. It leaves metadata tags and backtest selection rules intact.
 
 Do not delete old factor source files just to retire them. Add the `deprecated` tag so broad selections skip them.
-
-从正式因子库或外部 alpha root 删除历史列：
 
 Remove historical columns from factor parquet or external alpha roots:
 
@@ -506,11 +423,6 @@ python scripts\remove_factor_columns.py --start-date 20110101 --end-date 2026042
 python scripts\remove_factor_columns.py --factor-root data\models --start-date 20110101 --end-date 20260424 --columns ml_alpha_lstm --dry-run
 python scripts\remove_factor_columns.py --factor-root data\models --start-date 20110101 --end-date 20260424 --columns ml_alpha_lstm
 ```
-
-HDFS 清理是独立模式，不会同时修改本地因子库。先由部署环境准备认证、
-`YQ_HDFS_CONFIG` 与 artifact mounts，并提供注册现有 artifact backend 的
-`module:function`。必须显式指定 HDFS 挂载后的绝对 root 和 columns；未挂载时报错，
-不回退到本地。先 dry-run，再移除该开关执行：
 
 HDFS removal is separate from local cleanup. The deployment supplies authentication,
 `YQ_HDFS_CONFIG`, artifact mounts and an artifact-backend registration callable.
@@ -524,13 +436,6 @@ python -B scripts/remove_factor_columns.py \
   --workers 50 --io-requests-per-second 1000 --batch-rows 1024 --dry-run
 ```
 
-部署适配器必须实现分布式文件锁及同文件系统的原子覆盖。脚本在锁内只读保留列，
-分批流式写出 Snappy 临时文件，校验行数、schema 和源文件版本后原子替换；
-从不先删除旧文件。失败保留旧文件并清理本次临时文件。普通与 `_ml.parquet`
-分区都会检查。并发文件数最多 50，文件系统操作速率最多 1000 次/秒；该限制不是吞吐承诺，
-也不等于对底层每个 HDFS 数据包限速。未命中列的文件不重写，重复执行安全；
-多个日期不是一次整体事务，中途失败可修复后重跑。
-
 The backend must provide distributed locks and same-filesystem atomic overwrite.
 Only retained columns are read, in bounded batches. Closed Snappy temp files are
 validated before replacement; old files are never deleted first. Both manual and ML
@@ -538,9 +443,7 @@ partitions are inspected. Limits are 50 concurrent files and 1000 filesystem cal
 not guaranteed throughput or a network-packet limit. Unaffected files are not rewritten.
 Each file commits independently, so an interrupted run can be resumed safely.
 
-## 8. 常用验证 / Validation Checklist
-
-`factor_engine` 不再保留内嵌 Rust 测试。开发期间按需临时核验公式与对齐，完成后清理验证代码和产物；保留编译检查及小范围人工检查流程。
+## 8. Validation Checklist
 
 Embedded Rust tests have been removed. Use temporary formula/alignment checks
 during development and clean them up afterwards; compilation and small-scope
@@ -553,10 +456,10 @@ cargo run --release --manifest-path factor_engine\Cargo.toml -- metadata
 cargo run --release --manifest-path factor_engine\Cargo.toml -- run --asset stock --frequency daily --start-date 20260424 --end-date 20260424 --factors your_factor --profile
 ```
 
-常见问题 / Common issues:
+Common issues:
 
-- `missing required column ts_code`: 输入 parquet 结构不对或读取路径不对。
-- stale metadata: 新增/改名因子后忘记跑 `metadata`。
-- all-null output: 检查 lookback、输入日期、行业分类、PIT 数据是否可用。
-- 旧 raw cache: raw 公式变更后需要 `--refresh-minute-cache`。
-- Label 缺未来数据时可能跳过目标日，因子通常仍写出 null。
+- `missing required column ts_code` usually indicates a schema or input path mismatch.
+- Refresh stale metadata with `metadata` after adding or renaming a factor.
+- For all-null output, check lookback, input dates, sector classification and PIT data availability.
+- Refresh cached raw values with `--refresh-minute-cache` after changing a raw formula.
+- A label without future inputs may skip the target date. Factors generally still write null values.

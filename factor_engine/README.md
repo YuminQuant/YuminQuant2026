@@ -167,9 +167,7 @@ cargo run --release --manifest-path factor_engine/Cargo.toml -- backtest --asset
 - `--quantile 50` uses the median. Values strictly above and below the median enter their respective tails. Exact matches are excluded from both.
 - See [futures sectors](docs/FUTURE_SECTORS.md) for product names in English and Chinese, sector membership and exchange codes.
 
-Use `scripts/submit_future_cluster.py` for cross-year futures factor-family backtests on Slurm. The submitter reads each family's actual columns from the HDFS Rust binary's `future-factor-families` command, generates six return horizons in annual tasks, and runs full-period trailing-five backtests and plots by family. Labels use `data/label/future_cluster/future/minute_1m/` and adjust prices across the overnight-to-day transition, short morning recess and lunch. Daily summaries and distributions use the standard directories. Family PNGs go to `data/backtest/future/minute_1m/plots/`.
-
-Pass the private deployment directory, current HDFS engine binary and a plotting dependency archive compatible with the node's Python. Use `--preview` to inspect input coverage and task counts. Use `--families yq_001 --validation-id <ID>` to write a sample into isolated subdirectories. A production run omits these two options and replaces same-named results at their standard paths.
+For cross-year futures evaluation, `future-factor-families` lists each family's actual output columns. Group the backtest by family and give each task the full evaluation period. Annual label tasks write six return horizons under `data/label/future/minute_1m/`, counting trading bars and retaining price changes across recesses. The backtest publishes only the daily summary and factor statistics. See [factor-family analysis and plotting](../analysis_tools/README.md#futures-factor-family-plots) for postprocessing.
 
 ## Outputs
 

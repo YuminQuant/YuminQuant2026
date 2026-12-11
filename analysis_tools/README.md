@@ -101,6 +101,10 @@ The Distribution and Coverage view shows the existing `factor_stats.parquet` met
 
 Plotting defaults to four spawned worker processes. Use `--workers N` to match available resources. The spawn method avoids sharing Arrow and Matplotlib runtime state across a fork.
 
+### Futures factor-family plots
+
+Run the Rust minute-factor backtest first to produce `summary.parquet` and `factor_stats.parquet` for each window. Use [the analysis command](scripts/analyze_future_factor_cluster.py) to calculate multi-horizon IC, autocorrelation and sector proxies from minute factors and labels, writing one diagnostics Parquet. The [plotting command](scripts/plot_future_factor_cluster.py) reads that diagnostics file and the Rust summaries to render a PNG. For a one-off plot, put the diagnostics Parquet in `tmp/`. For HDFS inputs, run each command in the authenticated deployment environment with `--hdfs-config`.
+
 ### Generate Stock and Futures Reports Directly from HDFS
 
 On xz336, run these commands through the deployment's authenticated entrypoint to read HDFS results directly. Replace `<cluster.toml>` with the deployment configuration next to its `yq_cluster` package. The entrypoint owns authentication.

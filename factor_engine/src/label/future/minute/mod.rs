@@ -1,7 +1,9 @@
 pub mod future_open_return_10m;
+pub mod future_open_return_15m;
 pub mod future_open_return_1m;
 pub mod future_open_return_30m;
 pub mod future_open_return_5m;
+pub mod future_open_return_60m;
 
 use rayon::prelude::*;
 

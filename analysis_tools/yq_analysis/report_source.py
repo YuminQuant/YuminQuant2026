@@ -31,6 +31,7 @@ def initialize_hdfs(config=None):
     settings.update(FIXED_FACTOR_IO)
     _hdfs = Hdfs(settings, os.environ)
     _config = str(config)
+    return _hdfs
 
 
 def hdfs_config():

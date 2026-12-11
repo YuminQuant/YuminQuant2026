@@ -18,10 +18,10 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "analysis_tools"))
 
 from yq_analysis.future_cluster import (
-    HORIZONS, evaluate_future_cluster, family_columns, mean_directed_proxies,
+    HORIZONS, mean_directed_proxies, read_cluster_diagnostics,
 )
-from yq_analysis.future_io import load_future_backtest_result, load_future_sectors
-from yq_analysis.report_source import initialize_worker_hdfs, source_path
+from yq_analysis.future_io import load_future_backtest_result
+from yq_analysis.report_source import initialize_hdfs, initialize_worker_hdfs
 
 
 def _heatmap(fig, ax, matrix: pd.DataFrame, title: str, limit: float, *, fmt: str) -> None:
@@ -50,7 +50,7 @@ def _half_life(ax, acf: pd.DataFrame, windows: list[str], colors: dict) -> dict[
     for window in windows:
         values = curve[window].dropna()
         first = values.index[values.le(0.5)]
-        half_lives[window] = str(first[0]) if len(first) else (f">{values.index[-1]}" if len(values) else "NA")
+        half_lives[window] = str(int(first[0])) if len(first) else (f">{int(values.index[-1])}" if len(values) else "NA")
         ax.plot(values.index, values, color=colors[window], linewidth=1.8)
     ax.axhline(0.5, color="0.45", linestyle="--", linewidth=0.8)
     ax.set(title="Signal autocorrelation · half-life at 0.5", xlabel="Continuous trading lag (min)", ylabel="Mean daily ACF")
@@ -81,51 +81,30 @@ def _holding(
 
 
 def plot(args: argparse.Namespace) -> None:
-    hdfs = initialize_worker_hdfs() if args.hdfs else None
-    if args.factor_dir:
-        directories = [source_path(args.factor_dir)]
-    else:
-        root = source_path(args.factor_root)
-        directories = [root / str(year) for year in range(args.start_date // 10000, args.end_date // 10000 + 1)]
-    files = []
-    for directory in directories:
-        for path in directory.iterdir():
-            day, _, suffix = path.name.rpartition(".")
-            if suffix == "parquet" and day.isdigit() and args.start_date <= int(day) <= args.end_date:
-                files.append((int(day), path))
-    files.sort(key=lambda item: item[0])
-    if not files:
-        raise ValueError("No factor files in the requested date range")
-    dates, paths = zip(*files)
-    sectors = load_future_sectors(args.sector_doc)
-    variants = family_columns(paths[0], args.factor)
-    if args.columns and set(variants.values()) != set(args.columns.split(",")):
-        raise ValueError(f"Factor columns differ from the submitted registry for {args.factor}")
-    diagnostics = evaluate_future_cluster(
-        paths, source_path(args.label_root), source_path(args.pool), sectors["abbr"], variants, group=args.group,
-        common_sample=not args.native_sample, max_lag=args.max_lag,
-    )
+    hdfs = initialize_worker_hdfs() if args.hdfs else initialize_hdfs(args.hdfs_config)
+    diagnostics, metadata = read_cluster_diagnostics(args.diagnostics)
+    dates, variants, group = metadata["dates"], metadata["variants"], metadata["group"]
     windows = list(variants)
     horizon_labels = [f"{h}m" for h in HORIZONS]
     means = diagnostics.correlations.groupby(["window", "horizon"])[["ic", "cosic"]].mean()
     matrices = [means[k].unstack().reindex(index=windows, columns=HORIZONS).set_axis(horizon_labels, axis=1)
                 for k in ("ic", "cosic")]
     sector_means = mean_directed_proxies(diagnostics.proxies)
-    sector_order = ["All", *[s for s in sectors["abbr"].cat.categories
+    sector_order = ["All", *[s for s in metadata["sector_order"]
                             if s in sector_means.index.get_level_values("sector")]]
     proxies = [sector_means[k].unstack().reindex(index=windows, columns=sector_order)
                for k in ("ic_std", "cosic_rms")]
     fig, axes = plt.subplots(3, 2, figsize=(15, 12))
     fig.subplots_adjust(top=0.88, bottom=0.13, left=0.08, right=0.95, hspace=0.64, wspace=0.31)
     period = f"{pd.to_datetime(str(dates[0])):%Y-%m-%d} to {pd.to_datetime(str(dates[-1])):%Y-%m-%d}"
-    sample = "per-horizon samples" if args.native_sample else "common samples across six horizons"
-    fig.suptitle(f"{args.factor}  |  {args.group}  |  {period}  |  {len(dates)} trading days", y=0.978, fontsize=15)
+    sample = "common samples across six horizons" if metadata["common_sample"] else "per-horizon samples"
+    fig.suptitle(f"{metadata['factor']}  |  {group}  |  {period}  |  {len(dates)} trading days", y=0.978, fontsize=15)
     limit = _shared_limit(matrices)
     _heatmap(fig, axes[0, 0], matrices[0], "Mean daily Pearson IC", limit, fmt=".3f")
     _heatmap(fig, axes[0, 1], matrices[1], "Mean daily CosIC", limit, fmt=".3f")
     colors = dict(zip(windows, plt.get_cmap("coolwarm")(np.linspace(0, 1, len(windows)))))
     half_lives = _half_life(axes[1, 0], diagnostics.autocorrelation, windows, colors)
-    handles, durations = _holding(axes[1, 1], args.backtest_root, variants, args.group, dates, colors)
+    handles, durations = _holding(axes[1, 1], args.backtest_root, variants, group, dates, colors)
     fig.legend(list(handles.values()), [
         f"{w}  ({half_lives[w]} / {durations[w]:.1f}m)" for w in handles
     ], loc="upper center", bbox_to_anchor=(0.5, 0.952), ncol=5, fontsize=8, frameon=False,
@@ -154,25 +133,15 @@ def plot(args: argparse.Namespace) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--factor", required=True, help="Formula ID, e.g. yq_001")
-    parser.add_argument("--start-date", type=int, required=True)
-    parser.add_argument("--end-date", type=int, required=True)
-    factors = parser.add_mutually_exclusive_group(required=True)
-    factors.add_argument("--factor-dir", help="Single directory with daily factor Parquets")
-    factors.add_argument("--factor-root", help="Parent of date-partitioned factor year dirs")
-    parser.add_argument("--columns", help="Exact output columns from the submitted factor registry")
-    parser.add_argument("--label-root", type=Path, required=True, help="Parent of date-partitioned label year dirs")
-    parser.add_argument("--pool", type=Path, required=True, help="Pool Parquet or directory of year files")
+    parser.add_argument("--diagnostics", type=Path, required=True, help="Local Parquet from the analysis command")
     parser.add_argument("--backtest-root", type=Path, required=True, help="Parent of window-level summary dirs")
     output = parser.add_mutually_exclusive_group(required=True)
     output.add_argument("--output", type=Path)
     output.add_argument("--hdfs-output", help="PNG path relative to the HDFS project root")
-    parser.add_argument("--hdfs", action="store_true", help="Use the authenticated worker's HDFS storage")
+    storage = parser.add_mutually_exclusive_group()
+    storage.add_argument("--hdfs", action="store_true", help="Use the authenticated worker's HDFS storage")
+    storage.add_argument("--hdfs-config", type=Path, help="Use an authenticated deployment configuration")
     parser.add_argument("--overwrite-existing", action="store_true")
-    parser.add_argument("--sector-doc", type=Path, default=ROOT / "factor_engine/docs/FUTURE_SECTORS.md")
-    parser.add_argument("--group", default="all", help="all, sector:<abbr>, or product with exchange suffix")
-    parser.add_argument("--native-sample", action="store_true", help="Use each horizon's full valid pairs in IC heatmaps")
-    parser.add_argument("--max-lag", type=int, default=120)
     parser.add_argument("--dpi", type=int, default=100)
     plot(parser.parse_args())
 

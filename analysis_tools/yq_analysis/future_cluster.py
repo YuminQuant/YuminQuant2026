@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 import re
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
 import pyarrow.parquet as pq
 from yq_analysis.report_source import read_parquet
 
@@ -21,6 +23,36 @@ class ClusterDiagnostics:
     correlations: pd.DataFrame
     autocorrelation: pd.DataFrame
     proxies: pd.DataFrame
+
+
+DIAGNOSTIC_TABLES = {
+    "correlations": ["trade_date", "window", "horizon", "pairs", "ic", "cosic"],
+    "autocorrelation": ["trade_date", "window", "lag", "pairs", "acf"],
+    "proxies": ["trade_date", "sector", "window", "pairs", "ic_std", "cosic_rms", "ic", "cosic"],
+}
+
+
+def write_cluster_diagnostics(path, diagnostics: ClusterDiagnostics, metadata: dict) -> None:
+    """Publish analysis data independently of the Rust backtest outputs."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rows = pd.concat([
+        getattr(diagnostics, name).assign(diagnostic=name) for name in DIAGNOSTIC_TABLES
+    ], ignore_index=True)
+    table = pa.Table.from_pandas(rows, preserve_index=False).replace_schema_metadata({
+        b"cluster": json.dumps(metadata).encode(),
+    })
+    pq.write_table(table, path)
+
+
+def read_cluster_diagnostics(path) -> tuple[ClusterDiagnostics, dict]:
+    with path.open("rb") as stream:
+        parquet = pq.ParquetFile(stream)
+        metadata = json.loads(parquet.schema_arrow.metadata[b"cluster"])
+        rows = parquet.read().to_pandas()
+    return ClusterDiagnostics(**{
+        name: rows.loc[rows["diagnostic"].eq(name), columns]
+        for name, columns in DIAGNOSTIC_TABLES.items()
+    }), metadata
 
 
 def mean_directed_proxies(proxies: pd.DataFrame) -> pd.DataFrame:
@@ -163,9 +195,7 @@ def evaluate_future_cluster(
                 proxy_rows.append((date, sector, window, n, ic * sd, cosic * rms, ic, cosic))
 
     return ClusterDiagnostics(
-        pd.DataFrame.from_records(corr_rows, columns=["trade_date", "window", "horizon", "pairs", "ic", "cosic"]),
-        pd.DataFrame.from_records(acf_rows, columns=["trade_date", "window", "lag", "pairs", "acf"]),
-        pd.DataFrame.from_records(proxy_rows, columns=[
-            "trade_date", "sector", "window", "pairs", "ic_std", "cosic_rms", "ic", "cosic",
-        ]),
+        pd.DataFrame.from_records(corr_rows, columns=DIAGNOSTIC_TABLES["correlations"]),
+        pd.DataFrame.from_records(acf_rows, columns=DIAGNOSTIC_TABLES["autocorrelation"]),
+        pd.DataFrame.from_records(proxy_rows, columns=DIAGNOSTIC_TABLES["proxies"]),
     )

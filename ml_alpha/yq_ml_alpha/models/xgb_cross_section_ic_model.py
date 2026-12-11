@@ -140,6 +140,78 @@ def _mean_correlation(prediction, slices, target, active, ranked):
     return float(np.mean(scores))
 
 
+class _PooledPearsonObjective:
+    """Negative Pearson IC across every row, with positive diagonal curvature."""
+
+    def __init__(self, labels, params, device):
+        import torch
+
+        self.torch = torch
+        target, _ = _standardized_targets([(0, len(labels))], labels, False)
+        self.target = torch.as_tensor(target, device=device)
+        self.device = device
+        self.eps = params["score_epsilon"]
+        self.scale = params["gradient_scale"]
+        self.hessian = np.full(len(labels), params["curvature"], dtype="float32")
+
+    def __call__(self, prediction, _matrix):
+        scores = self.torch.as_tensor(prediction, dtype=self.torch.float32, device=self.device)
+        centered = scores - scores.mean()
+        std = (centered.square().mean() + self.eps**2).sqrt()
+        ic = (centered * self.target).mean() / std
+        grad = ic * centered / std.square() - self.target / std
+        return (grad * self.scale).cpu().numpy(), self.hessian
+
+
+def _pooled_correlation(prediction, labels):
+    x = np.asarray(prediction, dtype="float64")
+    y = np.asarray(labels, dtype="float64")
+    x = x - x.mean()
+    y = y - y.mean()
+    scale = np.linalg.norm(x) * np.linalg.norm(y)
+    return float(np.dot(x, y) / scale) if scale > 0 else 0.0
+
+
+def _pooled_matrix(xgb, frames, columns, params, *, ref=None):
+    """Build a quantile matrix from feature batches, retaining GPU pages in host RAM."""
+    import cupy as cp
+
+    if params["device"] == "cpu":
+        raise ValueError("Pooled IC external-memory training requires a CUDA device")
+
+    class Iterator(xgb.DataIter):
+        def __init__(self):
+            super().__init__(on_host=True)
+            self.reset()
+
+        def reset(self):
+            self.frame = 0
+            self.row = 0
+
+        def next(self, input_data):
+            while self.frame < len(frames):
+                frame, labels = frames[self.frame]
+                if self.row >= len(frame):
+                    self.frame += 1
+                    self.row = 0
+                    continue
+                stop = min(self.row + 32768, len(frame))
+                values = np.ascontiguousarray(
+                    frame.iloc[self.row:stop][columns].to_numpy(dtype="float32", copy=False)
+                )
+                inputs = cp.asarray(values)
+                target = cp.asarray(labels[self.row:stop], dtype=cp.float32)
+                input_data(data=inputs, label=target)
+                self.row = stop
+                return True
+            return False
+
+    return xgb.ExtMemQuantileDMatrix(
+        Iterator(), ref=ref, nthread=params["nthread"], max_bin=params["max_bin"],
+        cache_host_ratio=1.0, max_quantile_batches=16,
+    )
+
+
 def _resolve_device(xgb, requested):
     if requested == "cpu":
         return requested
@@ -170,21 +242,33 @@ class XGBoostCrossSectionICModel(AlphaModel):
         device = _resolve_device(xgb, params.get("device", "auto"))
         params["device"] = device
         mode = params.pop("correlation")
-        if mode not in {"ic", "rank_ic"}:
-            raise ValueError("correlation must be ic or rank_ic")
+        if mode not in {"ic", "rank_ic", "pooled_ic"}:
+            raise ValueError("correlation must be ic, rank_ic or pooled_ic")
+        pooled = mode == "pooled_ic"
         ranked = mode == "rank_ic"
         keys = ("score_epsilon", "gradient_scale", "curvature", "rank_bins", "rank_extent", "rank_temperature")
         objective_params = {"correlation": mode, **{key: params.pop(key) for key in keys if key in params}}
         train_dates, label = _date_layout(train_data, context.label_column)
         valid_dates, y_valid = _date_layout(valid_data, context.label_column)
-        target, active = _standardized_targets(train_dates, label, ranked)
-        valid_target, valid_active = _standardized_targets(valid_dates, y_valid, ranked)
-        objective = _DailyPearsonObjective(train_dates, target, active, objective_params, device)
         nthread = params["nthread"]
-        d_fit = xgb.QuantileDMatrix(train_data[context.feature_columns].to_numpy(dtype="float32", copy=False),
-                                    label=label, nthread=nthread, max_bin=params["max_bin"])
-        d_valid = xgb.QuantileDMatrix(valid_data[context.feature_columns].to_numpy(dtype="float32", copy=False),
-                                      ref=d_fit, nthread=nthread, max_bin=params["max_bin"])
+        if pooled:
+            import cupy as cp
+
+            cp.cuda.set_allocator(cp.cuda.MemoryAsyncPool().malloc)
+            if y_valid.std() == 0:
+                raise ValueError("Pooled IC validation requires varying labels")
+            objective = _PooledPearsonObjective(label, objective_params, device)
+            d_fit = _pooled_matrix(xgb, [(train_data, label)], context.feature_columns, params)
+            d_valid = _pooled_matrix(xgb, [(valid_data, y_valid)], context.feature_columns,
+                                     params, ref=d_fit)
+        else:
+            target, active = _standardized_targets(train_dates, label, ranked)
+            valid_target, valid_active = _standardized_targets(valid_dates, y_valid, ranked)
+            objective = _DailyPearsonObjective(train_dates, target, active, objective_params, device)
+            d_fit = xgb.QuantileDMatrix(train_data[context.feature_columns].to_numpy(dtype="float32", copy=False),
+                                        label=label, nthread=nthread, max_bin=params["max_bin"])
+            d_valid = xgb.QuantileDMatrix(valid_data[context.feature_columns].to_numpy(dtype="float32", copy=False),
+                                          ref=d_fit, nthread=nthread, max_bin=params["max_bin"])
         search = context.model_search
         study = optuna.create_study(direction="maximize",
                                     sampler=optuna.samplers.TPESampler(seed=params["seed"]))
@@ -206,7 +290,8 @@ class XGBoostCrossSectionICModel(AlphaModel):
             values = model.predict(d_valid, output_margin=True)
             if not np.isfinite(values).all():
                 raise ValueError("Cross-sectional XGBoost produced nonfinite validation predictions")
-            score = _mean_correlation(values, valid_dates, valid_target, valid_active, ranked)
+            score = (_pooled_correlation(values, y_valid) if pooled else
+                     _mean_correlation(values, valid_dates, valid_target, valid_active, ranked))
             if score > best_score:
                 best_score, best_model = score, model
             history.append({"trial": trial.number, "valid_score": score, "n_estimators": rounds, **candidate})
@@ -224,6 +309,15 @@ class XGBoostCrossSectionICModel(AlphaModel):
                 study.stop()
 
         study.optimize(evaluate, n_trials=int(search["n_trials"]), callbacks=[stop])
+        if pooled and search.get("refit_on_validation", False):
+            del objective, d_valid, d_fit, best_model
+            candidate = dict(study.best_params)
+            rounds = candidate.pop("n_estimators")
+            objective = _PooledPearsonObjective(np.concatenate([label, y_valid]), objective_params, device)
+            d_final = _pooled_matrix(xgb, [(train_data, label), (valid_data, y_valid)],
+                                     context.feature_columns, params)
+            best_model = xgb.train({**params, **candidate}, d_final, num_boost_round=rounds,
+                                   obj=objective, verbose_eval=False)
         self.model = best_model
         self.feature_columns = list(context.feature_columns)
         self.best_params_ = study.best_params

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Strategy002 · 中证 1000 指数增强 V1</title>
+<style>body{{font:15px/1.7 "Microsoft YaHei",sans-serif;max-width:1060px;margin:3em auto;padding:0 18px;color:#183147}}table{{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}}td,th{{text-align:right;border-bottom:1px solid #d6e0e9;padding:7px}}td:first-child,th:first-child{{text-align:left}}th{{background:#eef3f7}}svg{{width:100%;height:auto}}code{{overflow-wrap:anywhere}}</style>
+<h1>Strategy002 · 中证 1000 指数增强 V1</h1>
+<p>{first_date} 至 {last_date}，初始资金 {initial:,.0f} 元。信号模式 {alpha_mode}，风险档位 {profile}，每 {period} 个交易日调仓，相位偏移 {offset}。买入显性费率 {buy_bps:g} bp，卖出含税显性费率 {sell_bps:g} bp，最低佣金 {minimum_fee:g} 元，滑点 {slippage_bps:g} bp。</p>
+<details><summary>回测配置及实际约束</summary><pre>{configuration}</pre></details>
+<p>策略累计{sign}重建基准，相对净值变化 <b>{summary_excess}</b>，实际年化跟踪误差 <b>{summary_te}</b>，信息比率 <b>{summary_ir}</b>。年化相对收益 {summary_annual_relative}，超额净值最大回撤 {summary_relative_mdd}。</p>
+<h2>净值和超额</h2>
+<p><span style="color:#075a8d">策略净值</span> · <span style="color:#b2561e">重建全收益基准</span> · <span style="color:#267a5c">相对净值</span></p>
+{chart}
+<p>策略累计净收益 {summary_strategy}，基准收益 {summary_benchmark}，策略最大回撤 {summary_strategy_mdd}。沿实际成交路径逐日加回费用的收益为 {summary_gross_addback}。费用合计 {summary_costs:,.2f} 元，其中佣金 {costs_fee:,.2f} 元、印花税 {costs_tax:,.2f} 元。买卖合计日均换手 {summary_daily_turnover}。</p>
+<h2>分年度表现</h2>
+<table><thead><tr><th>年份</th><th>策略净收益</th><th>基准收益</th><th>相对收益</th><th>年化 TE</th><th>信息比率</th><th>费用（元）</th></tr></thead><tbody>{annual}</tbody></table>
+<h2>跟踪与执行</h2>
+<p>连续目标最高预测 TE {summary_max_target_te}，整手目标 {summary_max_rounded_te}，按当轮风险快照计算的日终持仓最高预测 TE {summary_max_held_te}。日终预测 TE 超过配置上限共 {summary_te_breach} 日。实际 TE 用每日净收益与基准收益之差年化。</p>
+<p>日均持股 {summary_average_positions:.0f} 只，平均成分股占权益 {summary_mean_members}。日终成分股低于配置下限共 {summary_member_breach} 日，股票仓位超范围 {summary_stock_weight_breach} 日，行业偏离超限 {summary_industry_breach} 日，风格超限 {summary_style_breach} 日。个股按本轮优化上下界核对，包含冻结与禁止增持限制，有偏离 {summary_individual_breach} 日。</p>
+<p>跳过求解失败的调仓共 {len_skipped} 次，低于最低调仓金额而跳过 {len_threshold_skips} 次。{skip_dates}</p>
+<p>比较基准用月度中证 1000 快照与个股复权收盘收益重建，月内权重滚动。无价格时按上次有效价格持平，恢复报价时计入变动。最低单日价格覆盖 {summary_min_coverage}。组合超额按策略净值除以基准净值计算。</p>
+<p>代码版本 <code>{commit}</code>。原始回测目录 <code>{source}</code>。</p>
+</html>

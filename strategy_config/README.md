@@ -22,7 +22,7 @@ Stock examples vary portfolio size, rank filters and execution assumptions; futu
 
 Select `risk_profile` under `[strategy]`, then override its defaults with the fields in the example TOML. Express weights, turnover and annualized tracking error as decimals and style deviations as standardized exposures. With `index_bands` enabled, use fields such as `csi1000_min_weight` and `csi1000_max_weight` to set separate constituent-weight bands for CSI 1000, CSI 500 and CSI 300.
 
-HDFS report jobs run `analysis_tools/scripts/report_strategy002.py <strategy_id> <HDFS-project-relative-output-directory> <commit>`. The script reads capital, rebalance frequency, rates and risk limits from the run's `run_config.toml`.
+HDFS report jobs run `analysis_tools/scripts/stock/strategy_002_report.py <strategy_id> <HDFS-project-relative-output-directory> <commit>`. The script reads capital, rebalance frequency, rates and risk limits from the run's `run_config.toml`.
 
 Stock strategies accept `[execution].min_commission` in yuan, with a default of zero. Minute order slices for strategies 001 and 002 accrue commission by rebalance cycle, stock and side. Stamp duty is assessed separately.
 
@@ -56,7 +56,7 @@ Futures `[execution]` supports `spread_ticks` and `slippage_ticks`, both default
 
 ## Outputs and analysis
 
-`yq_analysis.cta_report.load_cta_report` reads single-run or annual results for portfolio metrics, product metrics and cumulative net PnL. Product `avg_holding_minutes` matches fills FIFO by contract and side using minute bars. Within each product and closing date, weight holding minutes by closed lots, then equally weight the selected dates with closes. Exclude intraday recesses and overnight gaps from holding time.
+`yq_analysis.future.strategy.load_cta_report` reads single-run or annual results for portfolio metrics, product metrics and cumulative net PnL. Product `avg_holding_minutes` matches fills FIFO by contract and side using minute bars. Within each product and closing date, weight holding minutes by closed lots, then equally weight the selected dates with closes. Exclude intraday recesses and overnight gaps from holding time.
 
 Set `product_pnl = true` under `[output]` to write `product_pnl.parquet` with one row per futures product and trading day. Account settlements are in `holdings.parquet`. Gross PnL is realized PnL plus the change in unrealized PnL. Net PnL deducts commission and slippage. Product output also includes cumulative net PnL, fill counts, traded lots, gross two-sided notional and turnover as notional divided by opening account equity. Daily settlements use actual simulated fills and marks directly.
 

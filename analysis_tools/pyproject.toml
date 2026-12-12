@@ -18,6 +18,7 @@ dependencies = [
 [project.optional-dependencies]
 plot = ["matplotlib"]
 intraday = ["plotly"]
+notebook = ["nbformat", "nbclient", "ipykernel", "matplotlib"]
 
 [tool.setuptools.packages.find]
 where = ["."]

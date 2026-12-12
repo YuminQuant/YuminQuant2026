@@ -44,7 +44,7 @@ Only one date batch runs at a time. Regular daily factors run alongside that bat
 
 Futures minute factors register by formula. The standard main windows are 5, 10, 15, 30, 60, 90, 120, 180 and 360 one-minute bars. Each formula can declare a subset and derives its internal windows from the main window. For production or backtesting, `--factors yq_001` selects all registered windows for that formula and `--factors yq_001_15` selects one window. Windowed columns use `yq_NNN_n` and fixed formulas write one `yq_NNN` column. A target day may use its own bars and up to four prior trading days. Daily files are updated incrementally. To backtest older columns, use `--factor-root` with their physical column names.
 
-Generate the factor-window report with `python analysis_tools/scripts/report_future_factor_windows.py --metadata <factor_metadata.rust.parquet>` using Rust factor metadata from the corresponding version. It lists legacy identifiers, internal window parameters, warmup and output columns.
+Generate the factor-window report with `python analysis_tools/scripts/future/factor_windows.py --metadata <factor_metadata.rust.parquet>` using Rust factor metadata from the corresponding version. It lists legacy identifiers, internal window parameters, warmup and output columns.
 
 Futures time-series factors use ordered trading-minute bars, including warmup data. The sequence links each bar to its preceding available bar across session boundaries, including overnight-to-day transitions, short morning recesses, lunch and trading-day boundaries. The shared continuity marker is zero on the first assembled bar and one thereafter. Each formula defines how to handle missing fields, zero variance and insufficient data. Interday price adjustment is enabled by default. Adjustments for individual intraday recesses are off by default.
 
@@ -247,7 +247,7 @@ read-ahead and account events consume them in calendar order. A single account
 should cover the full date range so cash and rebalance phase persist across years.
 
 Runs save `run_config.toml`, `fills.csv`, and in net mode `rebalance.csv`.
-The generic report entry point is `analysis_tools/scripts/report_strategy.py`.
+The stock strategy report entry point is `analysis_tools/scripts/stock/strategy_report.py`.
 Research configurations and outputs belong in the ignored
 `research/strategy001/` directory.
 

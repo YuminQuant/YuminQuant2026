@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>因子回测全库分析 · 2016 起</title>
+<style>
+:root{--ink:#202a25;--muted:#66736b;--line:#dce2dd;--green:#226847;--red:#a23939;--paper:#fff;--wash:#f4f7f5;--amber:#956b19}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:65px}body{margin:0;background:var(--paper);color:var(--ink);font:14px/1.65 "Segoe UI","Microsoft YaHei",sans-serif;letter-spacing:0}a{color:var(--green);text-decoration:none}a:hover{text-decoration:underline}button,input,select{font:inherit;max-width:100%}button{cursor:pointer;border:1px solid var(--line);border-radius:4px;background:white;color:var(--ink);padding:6px 12px}button:hover{background:var(--wash)}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--green);outline-offset:2px}nav{position:sticky;top:0;z-index:5;background:#fffffff5;border-bottom:1px solid var(--line);backdrop-filter:blur(8px)}.nav-inner{max-width:1520px;margin:auto;padding:12px 28px;display:flex;gap:22px;align-items:center;flex-wrap:wrap}.brand{font-weight:700;color:var(--ink);margin-right:auto}.nav-inner a{font-size:13px}.page{max-width:1520px;padding:0 28px;margin:auto}header{padding:38px 0 22px;border-bottom:1px solid var(--line)}.eyebrow{font-size:12px;color:var(--muted);text-transform:uppercase}h1{font-size:32px;line-height:1.3;margin:8px 0 12px;font-weight:650}h2{font-size:22px;line-height:1.4;margin:0 0 12px;font-weight:650}h3{font-size:16px;margin:24px 0 9px}p{margin:8px 0}.muted{color:var(--muted)}.small{font-size:12px}.lead{max-width:1000px;color:var(--muted)}.stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));border-bottom:1px solid var(--line);padding:23px 0;gap:20px}.stat{border-right:1px solid var(--line);padding-right:18px}.stat:last-child{border:0}.stat .number{font-size:30px;line-height:1.4;font-variant-numeric:tabular-nums;font-weight:600}.stat .label{color:var(--muted);font-size:12px}.section{padding:32px 0;border-bottom:1px solid var(--line)}.section-head{display:flex;justify-content:space-between;gap:16px;align-items:baseline;flex-wrap:wrap}.note{padding:12px 16px;border-left:3px solid #b58b36;background:#fbf8ee;margin:16px 0;color:#634d23}.findings{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px;margin:20px 0}.findings article{border-top:2px solid var(--line);padding-top:12px}.findings h3{margin:0 0 8px}.chart{display:block;width:100%;height:auto;margin:18px 0 6px}.toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:18px 0 10px}.toolbar input,.toolbar select{border:1px solid var(--line);border-radius:4px;padding:7px 10px;background:white;min-width:120px;min-height:38px;color:var(--ink)}.toolbar input{flex:1;min-width:180px}.checks{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--muted)}.checks input{min-width:auto;min-height:auto;flex:none}.table-wrap{width:100%;overflow:auto;border-top:1px solid var(--line);border-bottom:1px solid var(--line);max-height:680px;position:relative}table{width:100%;border-collapse:separate;border-spacing:0;font-size:12px;font-variant-numeric:tabular-nums}th,td{padding:9px 12px;border-bottom:1px solid #e9edea;white-space:nowrap;text-align:right}th{font-weight:600;color:#46544a;background:var(--wash);position:sticky;top:0;z-index:2;text-align:right}th:first-child,td:first-child{text-align:left}thead th.sortable{cursor:pointer}th.sortable:hover{background:#e8eee9}.factor-table td:first-child,.factor-table th:first-child{position:sticky;left:0;z-index:3;background:white;max-width:380px}.factor-table th:first-child{z-index:4;background:var(--wash)}.factor-table td:first-child{font:12px/1.6 Consolas,monospace}.factor-table td:first-child a{display:inline-block;max-width:340px;overflow-wrap:anywhere;white-space:normal}tr:hover td{background:#f4f7f5}.pos{color:var(--green)}.neg{color:var(--red)}.warn{color:var(--amber)}.badge{font-size:11px;border-radius:3px;padding:3px 6px;background:#edf5ef;color:var(--green);white-space:nowrap}.badge.fail{background:#f9eeee;color:var(--red)}.badge.missing{background:#f7f1e6;color:var(--amber)}.pager{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap}.pager .actions{display:flex;align-items:center;gap:10px}.factor-heading{font:600 20px/1.5 Consolas,monospace;overflow-wrap:anywhere;margin:18px 0 4px}.description{overflow-wrap:anywhere;max-width:1100px;font-size:13px;color:var(--muted)}.tagline{margin:12px 0;color:var(--muted);font-size:12px;word-break:break-word}.mini-kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:14px;margin:18px 0;padding:16px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}.mini-kpis strong{display:block;font-size:21px;font-weight:600}.mini-kpis span{font-size:12px;color:var(--muted)}.tabs{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--line);margin:18px 0 16px}.tabs button{border:0;border-radius:0;border-bottom:2px solid transparent;margin-bottom:-1px;padding:10px 14px;color:var(--muted)}.tabs button[aria-selected=true]{border-bottom-color:var(--green);color:var(--green);font-weight:600}.tab-panel[hidden]{display:none}.pair-tables{display:grid;grid-template-columns:1fr 1fr;gap:24px}.method{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 30px}.method article h3{margin-top:8px}.method li{margin:7px 0}code{font-family:Consolas,monospace;font-size:12px;overflow-wrap:anywhere}.empty{padding:28px;text-align:center;color:var(--muted)}footer{padding:26px 0 40px;color:var(--muted);font-size:12px;overflow-wrap:anywhere}.quality-list li{margin:6px 0}#qa{display:none}.nowrap{white-space:nowrap}details>summary{cursor:pointer;font-weight:600;padding:10px 0}#factor-select{width:min(650px,100%)}
+.pair-tables>*{min-width:0}
+.stats{grid-template-columns:repeat(6,minmax(0,1fr))}.badge.adjusted{background:#fff1b8;color:#765500}.adjusted-note{background:#fff9e5;border-left-color:#b48922;color:#644d13}
+.checks{flex-shrink:0;white-space:nowrap}
+.distribution-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px 28px;margin:18px 0}.distribution-grid figure{margin:0;min-width:0;border-top:1px solid var(--line);padding-top:12px}.distribution-grid figcaption{font-size:14px;font-weight:600}.distribution-grid canvas{display:block;width:100%;height:245px}.distribution-grid .dist-stats{font-size:12px;color:var(--muted);min-height:22px}.distribution-grid details{min-width:0}@media(max-width:680px){.distribution-grid{grid-template-columns:1fr;gap:16px}.distribution-grid canvas{height:235px}}
+.factor-table td:first-child,.factor-table th:first-child{min-width:260px}
+@media(max-width:900px){.factor-table td:first-child,.factor-table th:first-child{min-width:220px}}
+@media(max-width:520px){html{scroll-padding-top:96px}.factor-table td:first-child,.factor-table th:first-child{min-width:165px}}
+@media(max-width:900px){.findings{grid-template-columns:1fr;gap:16px}.stats{grid-template-columns:repeat(3,minmax(0,1fr))}.mini-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}.pair-tables,.method{grid-template-columns:1fr}.stat{border:0}.nav-inner{gap:14px;padding:10px 18px}.page{padding:0 18px}.factor-table td:first-child,.factor-table th:first-child{max-width:220px}.factor-table td:first-child a{max-width:190px}}
+@media(max-width:520px){h1{font-size:26px}.brand{width:100%}.stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.stat .number{font-size:25px}.mini-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.toolbar>*{max-width:100%}.toolbar input{width:100%}.factor-heading{font-size:17px}th,td{padding:8px}.nav-inner a{font-size:12px}.section{padding:24px 0}.factor-table td:first-child,.factor-table th:first-child{max-width:165px}.factor-table td:first-child a{max-width:145px}}
+@media print{nav,.toolbar,.pager,.tabs{display:none}.page{max-width:none;padding:0}.table-wrap{max-height:none;overflow:visible}table{font-size:8px}th,td{padding:4px}.section{break-inside:avoid}body{font-size:11px}.tab-panel[hidden]{display:block}header{padding-top:0}}
+</style>
+</head>
+<body>
+<nav><div class="nav-inner"><span class="brand">YuminQuant · Research Review</span><a href="#overview">结论</a><a href="#all-factors">全库总表</a><a href="#factor-detail">逐因子结算</a>
+<a href="#categories">分类与冗余</a><a href="#methodology">口径与异常</a></div></nav>
+<main class="page">
+<header><div class="eyebrow">Local backtest settlement / 2016 onward</div><h1>因子回测全库分析</h1><p class="lead">沿用 notebook 的报告函数，以 <b>2016-01-01</b> 为起点，统一结算现有因子产物。首尾组合、多空、超额与 IC 分开呈现，不混淆收益方向、样本长度和截面覆盖率。</p><p class="muted small" id="dateline"></p></header>
+<div class="stats" id="stats"></div>
+<section class="section" id="overview"><div class="section-head"><h2>研究结论</h2><span class="muted small">描述性分析，不自动调整因子库</span></div><div id="findings" class="findings"></div><p id="stability-note"></p>
+<div class="note"><b>多空方向具有事后信息。</b>当前引擎按生成回测时全样本 RankIC 均值的符号调整 <code>long_short</code> 收益。本报告保留产物中的方向；截到2016年后不会重新定向。首尾组择优也是事后描述，不能直接当成事前可交易组合。</div>
+<img class="chart" src="data:image/png;base64,__OVERVIEW__" alt="全库因子覆盖率与多空年化收益散点图，以及多空年化收益分布直方图">
+<div id="metric-distributions"><h3>指标分布与门槛参考</h3><p class="small muted">每个因子计一票，横轴为指标值、纵轴为因子数量；P50虚线表示中位数，缺失和非有限值不计入，不截尾、不删除极值。分位数依据本报告已经四舍五入的结算指标计算，不代表显著性检验。</p><p class="small muted" id="excess-direction-note">绝对收益、超额收益及多头Sharpe统一采用回测RankIC定向后的同一多头端：正向取第10组，反向取第1组；方向读取回测已保存的结果，不按收益择优，也不将第10组收益简单取负。负收益仍保留。</p><div class="toolbar"><label>样本 <select id="dist-scope" aria-label="分布统计样本"><option value="all">全部因子</option><option value="active">仅活跃因子</option><option value="passed">仅原规则达标</option><option value="active-passed">活跃且原规则达标</option></select></label><label>类别 <select id="dist-category" aria-label="分布统计类别"><option value="">全部类别</option></select></label><span id="dist-count" class="small muted"></span></div><p class="small muted" id="dist-direction-count"></p><div id="return-distributions" class="distribution-grid"></div><details id="other-distributions"><summary>回撤、RankIC、RankICIR与覆盖率分布</summary><div id="risk-distributions" class="distribution-grid"></div></details><h3>分位数参考表</h3><div id="distribution-quantiles"></div><p class="small muted">绝对收益、超额收益和多头Sharpe均统计同一RankIC定向多头端，未按收益择优。超额收益IR采用该端每日超额收益的均值/样本标准差×√240（原报告excess_total中的sharpe字段）；多头Sharpe取portfolio_total中的sharpe字段，与原有多空Sharpe分别展示。RankIC定向使用生成回测时的全样本结果，不用报告中四舍五入后的RankIC均值重新判号，因此仍具有事后信息。回撤、波动率仍是标明的多空组合指标；回撤为负值，越接近0代表回撤越小。RankIC/RankICIR分布取绝对值看信号强度，不改变原始表格中的方向。这里的筛选仅改变分布统计范围，不修改全库结论或因子库。</p></div>
+<h3>进一步复核候选</h3><p class="small muted">仅在原规则达标、平均覆盖率≥80%、有效多空日收益≥480的样本中，按多空Sharpe排序。不是投资推荐，也未通过独立样本外检验。</p><div id="preferred"></div>
+<div class="pair-tables"><div><h3>折叠调整后仍未达标项</h3><div id="weak"></div></div><div><h3>低覆盖或短样本观察项</h3><div id="risk"></div></div></div>
+</section>
+<section class="section" id="all-factors"><div class="section-head"><h2>全库指标总表</h2><span class="muted small">收益、波动、回撤、覆盖率单位均为 %；IC 为小数</span></div>
+<p class="small muted">原始达标：多空年化收益&gt;0，且 max(第1组超额年化, 第10组超额年化)&gt;0。原始未达标者再按固定折叠规则检验：F1=0.5×(G1+G10)，F5=0.5×(G5+G6)，日多空=0.5×(F5−F1)；其年化&gt;0且max(F1超额年化,F5超额年化)&gt;0，标记为黄色“调整后达标”。不按收益翻转方向，未重估新增换手与成本；这是已有组收益的事后近似，不是股票层面的重新回测。原始指标仍保留，折叠指标单列；缺失指标单独列示。</p>
+<div class="toolbar"><input id="search" type="search" aria-label="搜索因子或标签" placeholder="搜索因子名称或标签"><select id="category" aria-label="数据类别"><option value="">全部类别</option></select><select id="status" aria-label="筛选结果"><option value="">全部结论</option><option>达标</option><option>调整后达标</option><option>未达标</option><option>指标不全</option><option>读取或结算失败</option></select><select id="state" aria-label="元数据状态"><option value="">全部元数据状态</option><option>活跃</option><option>弃用</option><option>未匹配元数据</option></select><label class="checks"><input type="checkbox" id="quality">覆盖率≥80%且≥480日</label></div>
+<div id="overview-table"></div><div class="pager"><span class="small muted" id="row-count"></span><div class="actions"><label class="small">每页 <select id="page-size" aria-label="每页行数"><option>25</option><option selected>50</option><option>100</option><option value="9999">全部</option></select></label><button id="prev" aria-label="上一页">←</button><span class="small" id="page-label"></span><button id="next" aria-label="下一页">→</button></div></div>
+</section>
+
+<section class="section" id="factor-detail"><div class="section-head"><h2>逐因子结算</h2><span class="muted small">完整分组指标及年度诊断</span></div><div class="toolbar"><select id="factor-select" aria-label="选择因子"></select><select id="group-mode" aria-label="选择分组视图"><option value="original">原始10组</option><option value="folded">折叠5组 · 近似</option></select></div><div id="folded-notice" class="note" hidden>F1=0.5×(G1+G10)，F2=0.5×(G2+G9)，F3=0.5×(G3+G8)，F4=0.5×(G4+G7)，F5=0.5×(G5+G6)。顺序固定为两端→中间，不按收益或RankIC翻转。每天在两条组收益之间恢复50/50权重，未重估新增换手与成本。仅保留10组收益、超额及共同基准全部有效的日期，不补0。每组约20%股票，不等于重新分成10组或精确复现abs(x−均值)。全库原始收益指标与分布不被替换，黄色标签额外标记固定折叠规则下通过的因子；切换视图不改变筛选标签。</div><div id="factor-top"></div>
+<div class="tabs" role="tablist"><button role="tab" aria-selected="true" data-tab="curves">曲线</button><button role="tab" aria-selected="false" data-tab="performance">收益与超额</button><button role="tab" aria-selected="false" data-tab="signal">IC与覆盖率</button><button role="tab" aria-selected="false" data-tab="years">年度与阶段</button><button role="tab" aria-selected="false" data-tab="diagnostics">异常与暴露</button></div>
+<div class="tab-panel" id="panel-curves"><div class="section-head"><h3 id="curve-mode-title">Notebook 同口径汇总图</h3><a id="curve-link" target="_blank" rel="noopener">查看原图</a></div><p id="curve-mode-description" class="small muted">自2016年起，使用每日收益复合形成累计曲线；多空与分组收益使用不同纵轴。保留源产物中的多空方向，不重新定向。</p><img id="factor-curve" class="chart" alt="因子回测汇总曲线" style="aspect-ratio:19/9;object-fit:contain"><div id="curve-error" class="note" hidden>本地曲线文件未找到。图片位于 analysis_tools/plots/stock/factor 下的 original 和 folded 目录，请与报告一起保留。</div></div>
+<div class="tab-panel" id="panel-performance" hidden><h3>绝对收益 / portfolio_total</h3><div id="absolute-table"></div><h3>超额收益 / excess_total</h3><div id="excess-table"></div></div>
+<div class="tab-panel" id="panel-signal" hidden><h3>主 IC / horizon=1</h3><div id="ic-table"></div><p class="small muted">IC正负反映因子方向，不单独代表好坏。abs_mean是每日|IC|的均值，不是|IC均值|。</p><h3>截面统计的时间平均</h3><div id="stats-table"></div><p class="small muted">coverage_mean、inf_rate_mean 保留原始0–1比例，未乘100；报告未补缺失因子。若原因子流程已经填过缺失值，coverage也包含填充值，不等同于原始信息覆盖率。observations_mean 为平均有效股票数，不是交易日数。</p></div>
+<div class="tab-panel" id="panel-years" hidden><h3>年度表现</h3><p id="year-mode-note" class="small muted">年度收益列均为年化值，首尾年份可能不完整。IC按 factor_date 所在年份；收益按 trade_date 所在年份。两者的边界日期可能有结算错位。</p><div id="year-table"></div><h3>前后阶段对比</h3><div id="split-table"></div><p id="split-mode-note" class="small muted">沿用固定的已存多空方向，不对各阶段重新选择方向或择优组合。</p></div>
+<div class="tab-panel" id="panel-diagnostics" hidden><h3>样本与异常</h3><ul id="factor-issues" class="quality-list"></ul><h3>Barra诊断值时间均值</h3><div id="barra-table"></div><p class="small muted">保持原文件 metric 分类，不将不同诊断值混成一个暴露；非交易日或非日频的记录不推断为每日暴露。</p></div>
+</section>
+<section class="section" id="categories"><h2>分类表现与信号冗余</h2><p class="small muted">按因子元数据标签自动分类，手动指定优先；无可识别标签时沿用已有分类。分类中位数是因子统计的中位数，不是组合收益。</p><div id="category-table"></div>
+<h3>日度多空收益的高相关因子对</h3><p class="small muted" id="correlation-note"></p><p id="local-correlation-scope" class="small muted"></p><div id="correlation-table"></div>
+</section>
+<section class="section" id="methodology"><h2>结算口径、边界与异常</h2><div class="method">
+<article><h3>与 notebook 一致的结算</h3><ul><li>收益：<code>trade_date ≥ 20160101</code>；因子统计：<code>trade_date ≥ 20160101</code>。</li><li>主 IC：<code>factor_date ≥ 20160101</code> 且 <code>horizon=1</code>；不混合多个 horizon。</li><li>直接调用本地 <code>yq_analysis.stock.factor.make_report</code>，年化240期，无风险利率0。保留其四舍五入方式和缺失值处理。</li><li>超额收益是已存每日 <code>excess_return</code> 的复合收益，不是“组合年化−基准年化”。基准沿用 <code>benchmark_return</code>，未替换为新指数。</li><li>ICIR = IC日序列均值 / 样本标准差，<b>未乘√240</b>。IC和RankIC均值为小数，而非百分数。</li></ul></article>
+<article><h3>可比性限制</h3><ul><li>不重算因子、不重跑回测、不重新定向原始多空，不补造缺失收益；不同因子有效起止日期可能不同。</li><li>分组1/10保持因子从低到高的原始分组；原始多空是引擎得分权重组合，<b>不等于第10组减第1组</b>。黄色标签只对固定F5−F1近似多空另作判断，不替换原始多空收益。</li><li>低覆盖&lt;50%、高覆盖≥80%、长样本≥480日仅作为本次诊断门槛，不是研报阈值。</li><li>产物未提供可验证的逐因子调仓周期、费用、滑点完整配置，报告不假设它们完全一致，不能将收益排名视为严格同条件竞赛。</li><li>本轮明确弃用的十二个因子已从报告移除；其他元数据未匹配的已回测因子仍保留。元数据状态不代表回测当时的生产状态。</li></ul></article>
+</div><h3>数据质量总览</h3><div id="audit-summary"></div><details><summary>逐因子异常清单</summary><div id="audit-table"></div></details><details><summary>来源与可复核信息</summary><div id="provenance" class="small muted"></div></details></section>
+<footer>因子图通过相对路径读取。复制报告时请同时保留原始图与折叠图的相对目录结构。</footer>
+</main><output id="qa"></output>
+<script type="application/json" id="report-data">__REPORT_PAYLOAD__</script>
+<script>
+'use strict';
+const D=JSON.parse(document.getElementById('report-data').textContent),$=id=>document.getElementById(id),F=new Map(D.factors.map(f=>[f.id,f]));
+const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ok=x=>typeof x==='number'&&Number.isFinite(x),fmt=(x,d=2)=>ok(x)?x.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d}):'—';
+const badge=s=>`<span class="badge ${s==='达标'?'':s==='调整后达标'?'adjusted':s==='未达标'?'fail':'missing'}">${esc(s)}</span>`;
+const signed=(x,d=2)=>`<span class="${ok(x)?x>0?'pos':x<0?'neg':'':''}">${fmt(x,d)}</span>`;
+const metric=(key,label,dec=2,sign=false)=>({key,label,dec,sign});
+const factorColumn={key:'id',label:'因子',render:v=>`<a href="#factor-detail" data-factor="${esc(v)}">${esc(v)}</a>`};
+function table(rows,columns,options={}){
+ if(!rows?.length)return '<div class="empty">没有可用数据；缺失值未当成0。</div>';
+ return `<div class="table-wrap"><table class="${options.factors?'factor-table':''}"><thead><tr>${columns.map(c=>`<th ${options.sortable?'class="sortable" tabindex="0" role="button"':''} ${options.sortable?'data-sort="'+esc(c.key)+'"':''}>${esc(c.label)}${options.sortKey===c.key?(options.desc?' ↓':' ↑'):''}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>'<tr>'+columns.map(c=>{const v=r[c.key];return `<td>${c.render?c.render(v,r):c.sign?signed(v,c.dec??2):typeof v==='number'?fmt(v,c.dec??2):v==null?'—':esc(v)}</td>`;}).join('')+'</tr>').join('')}</tbody></table></div>`;
+}
+const perfCols=[{key:'portfolio',label:'组合'},metric('observations','有效日数',0),metric('cumulative_return(%)','累计收益 %',2,true),metric('annual_return(%)','年化收益 %',2,true),metric('annual_volatility(%)','年化波动 %'),metric('sharpe','Sharpe',3,true),metric('max_drawdown(%)','最大回撤 %',2,true),metric('calmar','Calmar',3,true),metric('win_rate(%)','日胜率 %'),metric('turnover_mean(%)','平均换手 %'),metric('mean_return_bp_per_1pct_turnover','每1%换手收益 bp',3,true)];
+const overviewCols=[factorColumn,{key:'category',label:'类别'},{key:'status',label:'结论',render:badge},metric('ls_ann','原始多空年化 %',2,true),metric('adjusted_ls_ann','折叠多空年化 %',2,true),metric('adjusted_best_ex','折叠首尾择优超额 %',2,true),metric('g1_ex','第1组超额年化 %',2,true),metric('g10_ex','第10组超额年化 %',2,true),metric('g1_abs','第1组绝对年化 %',2,true),metric('g10_abs','第10组绝对年化 %',2,true),metric('ls_sharpe','原始多空Sharpe',3,true),metric('ls_mdd','原始多空最大回撤 %',2,true),metric('ic','IC均值',3,true),metric('rank_ic','RankIC均值',3,true),metric('ic_ir','ICIR',3,true),metric('rank_ir','RankICIR',3,true),metric('coverage','平均覆盖率 %'),metric('n','有效多空日数',0),metric('ic_n','有效IC日数',0),metric('recent_ann','2024起原始多空年化 %',2,true),{key:'year_pos',label:'完整年份原始多空为正',render:(v,r)=>`${v??'—'}/${r.year_n??'—'}`},metric('zero_days','全空截面日数',0),{key:'start',label:'收益起日',dec:0,render:v=>v??'—'},{key:'end',label:'收益止日',dec:0,render:v=>v??'—'},{key:'state',label:'元数据状态'}];
+const S=D.summary;
+$('dateline').textContent=`${S.total}个因子 · 收益实际日期 ${S.first}—${S.last} · 生成于 ${D.generated}（北京时间）`;
+$('stats').innerHTML=[['结算因子数',S.total,'已生成且未弃用的股票日频因子'],['原规则达标',S.original_passed,`${fmt(S.original_passed/S.total*100,1)}% / 原始多空与超额同时为正`],['调整后达标',S.adjusted_passed,'固定折叠5组筛选通过'],['仍未达标',S.failed,`另有${S.unavailable}项指标不全或失败`],['原始多空年化中位数',fmt(S.median_ls)+'%','不以折叠收益替换原值'],['低覆盖因子数',S.low_cov,'平均覆盖率低于50%']].map(([label,note,detail])=>`<div class="stat"><div class="label">${label}</div><div class="number">${note}</div><div class="muted small">${detail}</div></div>`).join('');
+$('findings').innerHTML=`<article><h3>收益：区分原始与折叠结果</h3><p>${S.positive_ls}项原始多空年化为正，${S.positive_ex}项原始首尾组至少一侧超额年化为正；二者交集为${S.original_passed}项。另有${S.adjusted_passed}项通过固定折叠规则，标记为${badge('调整后达标')}，剩余${S.failed}项未达标。</p><p class="small muted">黄色标签是组收益的事后重组近似，未重估新增交易成本，也不代表股票层面的新因子回测已通过。</p></article><article><h3>样本：覆盖率与长短必须一起读</h3><p>平均覆盖率的全库中位数为${fmt(S.median_cov)}%；${S.low_cov}项不足50%，${S.short}项原始多空有效日数不足480。${S.no_valid}项没有有效原始多空日收益。</p><p class="small muted">年化会放大短样本差异；低覆盖因子可能代表不同股票子集，不能只比较收益高低。</p></article><article><h3>配置：优先排除重复信息</h3><p>至少${D.correlation_method.min_common_days}个共同有效交易日的原始日多空收益中，报告记录${S.corr_count}对因子Pearson相关系数≥0.90。高收益的近重复版本不等于多份独立Alpha。</p><p class="small muted">按交易日取有效交集，不补0、不累计成月收益；沿用原回测多空方向，未控制共同风格或样本差异。</p></article>`;
+const recentEligible=D.factors.filter(f=>f.status==='达标'&&f.n>=480&&ok(f.recent_ann));
+const stable=D.factors.filter(f=>f.status==='达标'&&f.year_n>=5&&f.year_pos/f.year_n>=.7);
+$('stability-note').innerHTML=`<b>时段稳定性：</b>全样本达标、至少480个有效日且有2024年起收益的${recentEligible.length}项中，${recentEligible.filter(f=>f.recent_ann>0).length}项近期多空年化仍为正，${recentEligible.filter(f=>f.recent_ann<=0).length}项已非正。达标因子中，拥有至少5个完整年度且其中≥70%年度多空为正的有${stable.length}项。这些是事后稳定性诊断，不等于样本外验证。`;
+const compactCols=[factorColumn,metric('ls_ann','多空年化 %',2,true),metric('best_ex','择优超额年化 %',2,true),metric('ls_sharpe','Sharpe',3,true),metric('rank_ic','RankIC',3,true),metric('coverage','覆盖率 %'),metric('recent_ann','2024起多空年化 %',2,true),metric('n','日数',0)];
+$('preferred').innerHTML=table(D.preferred.map(id=>F.get(id)),compactCols,{factors:true});
+$('weak').innerHTML=D.weak.length?table(D.weak.map(id=>F.get(id)),[factorColumn,metric('ls_ann','原始多空年化 %',2,true),metric('adjusted_ls_ann','折叠多空年化 %',2,true),metric('adjusted_best_ex','折叠首尾择优超额 %',2,true)],{factors:true}):'<div class="empty">当前保留因子中无未达标项。</div>';
+$('risk').innerHTML=table(D.risk.map(id=>F.get(id)),[factorColumn,metric('coverage','覆盖率 %'),metric('n','有效日数',0)],{factors:true});
+$('category').innerHTML+=D.categories.map(c=>`<option>${esc(c.category)}</option>`).join('');
+$('category-table').innerHTML=table(D.categories,[{key:'category',label:'类别'},metric('count','因子数',0),metric('original_passed','原始达标',0),metric('adjusted_passed','调整后达标',0),metric('failed','仍未达标',0),metric('ls_median','原始多空年化中位 %',2,true),metric('ex_median','原始择优超额中位 %',2,true),metric('rank_median','|RankIC|中位',3),metric('coverage_median','覆盖率中位 %'),metric('low_cov','低覆盖数',0)]);
+$('correlation-note').textContent=`共有${S.corr_count}对日收益Pearson相关系数ρ≥0.90，按相关系数降序显示前40对。使用2016年起已保存的原始日多空收益（不是累计净值、月收益或因子截面值），沿用回测方向，不受折叠视图切换影响。每对至少${D.correlation_method.min_common_days}个共同有效交易日，按日期取交集，不补0、不前向填充。`;
+$('correlation-table').innerHTML=table(D.correlations,[{key:'left',label:'因子A',render:v=>`<a href="#factor-detail" data-factor="${esc(v)}">${esc(v)}</a>`},{key:'right',label:'因子B',render:v=>`<a href="#factor-detail" data-factor="${esc(v)}">${esc(v)}</a>`},metric('correlation','日收益Pearson相关系数',4),metric('days','共同有效交易日数',0)]);
+let page=0,sortKey='ls_ann',desc=true;
+function overview(){
+ const q=$('search').value.trim().toLowerCase(),cat=$('category').value,status=$('status').value,state=$('state').value;
+ let rows=D.factors.filter(f=>(!q||[f.id,...f.tags].join(' ').toLowerCase().includes(q))&&(!cat||f.category===cat)&&(!status||f.status===status)&&(!state||f.state===state)&&(!$('quality').checked||(f.coverage>=80&&f.n>=480)));
+ rows.sort((a,b)=>{let x=a[sortKey],y=b[sortKey];if(x==null)return y==null?0:1;if(y==null)return -1;let cmp=typeof x==='number'&&typeof y==='number'?x-y:String(x).localeCompare(String(y));return(desc?-1:1)*cmp;});
+ const size=+$('page-size').value,pages=Math.max(1,Math.ceil(rows.length/size));page=Math.max(0,Math.min(page,pages-1));
+ $('overview-table').innerHTML=table(rows.slice(page*size,(page+1)*size),overviewCols,{factors:true,sortable:true,sortKey,desc});
+ $('row-count').textContent=`显示 ${rows.length? page*size+1:0}—${Math.min((page+1)*size,rows.length)} / ${rows.length} 项（全库 ${D.factors.length} 项）`;
+ $('page-label').textContent=`${page+1} / ${pages}`;$('prev').disabled=page===0;$('next').disabled=page===pages-1;
+}
+for(const id of ['search','category','status','state','quality','page-size'])$(id).addEventListener(id==='search'?'input':'change',()=>{page=0;overview();});
+$('prev').onclick=()=>{page--;overview();};$('next').onclick=()=>{page++;overview();};
+$('overview-table').addEventListener('click',e=>{const th=e.target.closest('[data-sort]');if(!th)return;const key=th.dataset.sort;desc=sortKey===key?!desc:true;sortKey=key;page=0;overview();});
+$('overview-table').addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches('[data-sort]')){e.preventDefault();e.target.click();}});
+$('factor-select').innerHTML=D.factors.map(f=>`<option value="${esc(f.id)}">${esc(f.id)} · ${esc(f.category)}</option>`).join('');
+function detail(id){
+ const f=F.get(id),d=D.details[id];if(!f||!d)return;
+ $('factor-select').value=id;
+ $('factor-top').innerHTML=`<div class="factor-heading">${esc(id)}</div><div class="description">${esc(d.name)}<br>${esc(d.description)}</div><div class="tagline">${badge(f.status)} &nbsp; ${esc(f.state)} · ${esc(f.category)} · ${esc(f.tags.join(' / '))}</div><div class="mini-kpis">${[['多空年化 %',f.ls_ann,2],['第1组超额年化 %',f.g1_ex,2],['第10组超额年化 %',f.g10_ex,2],['RankIC均值',f.rank_ic,3],['平均覆盖率 %',f.coverage,2],['多空有效日数',f.n,0]].map(([label,value,digits])=>`<div><strong>${fmt(value,digits)}</strong><span>${label}</span></div>`).join('')}</div>`;
+ $('absolute-table').innerHTML=table(d.returns,perfCols);
+ $('excess-table').innerHTML=table(d.excess,perfCols);
+ $('ic-table').innerHTML=table(d.ic,[{key:'metric',label:'指标'},metric('observations','有效日数',0),metric('mean','均值',3,true),metric('std','样本标准差',3),metric('ir','IR（未年化）',3,true),metric('abs_mean','日绝对值均值',3),metric('abs_ir','绝对值IR',3)]);
+ const stats=d.stats?.[0]??{};const st=Object.entries(stats).filter(([key])=>key!=='factor_id').map(([metric,value])=>({metric,value}));
+ $('stats-table').innerHTML=table(st,[{key:'metric',label:'原始统计字段'},metric('value','时间平均值',6)]);
+ const yearCols=[{key:'year',label:'年度',dec:0,render:v=>v},metric('g1_abs','第1组绝对年化 %',2,true),metric('g10_abs','第10组绝对年化 %',2,true),metric('ls_ann','多空年化 %',2,true),metric('g1_ex','第1组超额年化 %',2,true),metric('g10_ex','第10组超额年化 %',2,true),metric('ls_mdd','多空最大回撤 %',2,true),metric('ic','IC',3,true),metric('rank_ic','RankIC',3,true),metric('coverage','平均覆盖率 %')];
+ $('year-table').innerHTML=table(d.yearly,yearCols);
+ $('split-table').innerHTML=table(d.split,[{key:'period',label:'区间'},metric('ls_ann','多空年化 %',2,true),metric('g1_ex','第1组超额年化 %',2,true),metric('g10_ex','第10组超额年化 %',2,true)]);
+ $('factor-issues').innerHTML=`<li>实际收益日期：${f.start??'—'}—${f.end??'—'}；有效IC日数：${fmt(f.ic_n,0)}；全空截面日数：${fmt(f.zero_days,0)}。</li>`+(d.issues.length?d.issues.map(x=>`<li class="warn">${esc(x)}</li>`).join(''):'<li>没有触发本报告的数据质量告警；不代表交易设定或模型均已验证。</li>');
+ $('barra-table').innerHTML=table(d.barra,[{key:'metric',label:'metric'},{key:'barra_factor',label:'Barra字段'},metric('value','原始诊断值日均',6,true)]);
+ $('curve-error').hidden=true;
+ const image=$('factor-curve');image.onload=()=>{$('curve-error').hidden=true;};image.onerror=()=>{$('curve-error').hidden=false;};
+ image.src=d.plot??'';image.alt=id+' · 2016年起回测汇总曲线';
+ $('curve-link').href=d.plot??'';
+ renderGroupMode(id);
+  const adjusted=d.folded?.screening;
+  if(adjusted){
+   const wording=f.status==='调整后达标'?'原始规则未达标；固定折叠5组调整后达标。':'原始规则与固定折叠5组调整均未达标。';
+   $('factor-top').insertAdjacentHTML('beforeend',`<div class="note ${f.status==='调整后达标'?'adjusted-note':''}">${wording} 固定多F5、空F1，各50%：折叠多空年化 <b>${fmt(adjusted.ls_ann)}%</b>，F1超额年化 ${fmt(adjusted.outer_excess)}%，F5超额年化 ${fmt(adjusted.center_excess)}%；共同有效日数 ${fmt(adjusted.n,0)}。不额外按收益选择方向，未重估新增换手与成本；下方原始指标不被替换。</div>`);
+  }
+}
+const foldLabel=name=>{const k=Number(String(name).replace('group_',''));return Number.isInteger(k)&&k>=1&&k<=5?'F'+k+' · G'+k+'+G'+(11-k):name;};
+function renderGroupMode(id){
+ const d=D.details[id],f=F.get(id),folded=$('group-mode').value==='folded',x=d.folded;
+ $('folded-notice').hidden=!folded;
+ const image=$('factor-curve');image.style.display='';$('curve-link').hidden=false;
+ $('curve-mode-title').textContent='Notebook 同口径汇总图';
+ $('curve-mode-description').textContent='自2016年起，使用每日收益复合形成累计曲线；多空与分组收益使用不同纵轴。保留源产物中的多空方向，不重新定向。';
+ $('year-mode-note').textContent='年度收益列均为年化值，首尾年份可能不完整。IC按factor_date所在年份；收益按trade_date所在年份。';
+ $('split-mode-note').textContent='沿用固定的已存多空方向，不对各阶段重新选择方向或择优组合。';
+ image.style.aspectRatio='19 / 9';
+ if(!folded)return;
+  $('factor-top').querySelector('.tagline').innerHTML='折叠5组近似视图 · 当前标签：'+badge(f.status)+' · 原始10组：'+badge(f.original_status??f.status)+' · '+esc(f.category);
+ $('curve-mode-title').textContent='折叠5组 · 组收益重组近似';
+ $('curve-mode-description').textContent='左上原始10组与右上折叠5组的柱状图使用相同有效日期；下方为5组累计绝对、累计超额曲线。固定外侧到中间，不按RankIC重新定向。';
+ $('year-mode-note').textContent='折叠5组的逐年指标；年化240期。首尾年份可能不完整，缺失日不补0；不包含新因子的IC。';
+ $('split-mode-note').textContent='各阶段沿用相同折叠组对与每日50/50权重，不重新选择中心、符号或组别。';
+ $('ic-table').innerHTML='<div class="empty">不能从10组收益还原折叠后股票因子的IC或RankIC，未计算或沿用原值。</div>';
+ $('stats-table').innerHTML='<div class="empty">未重建股票层面的因子值及覆盖率；原始统计请切回原始10组查看。</div>';
+ $('barra-table').innerHTML='<div class="empty">未重新估算折叠组合的Barra暴露，不继承原始多头组合暴露。</div>';
+ if(!x||x.error){
+  const reason=x?.error??'折叠数据尚不可用';
+  for(const target of ['absolute-table','excess-table','year-table','split-table'])$(target).innerHTML='<div class="empty">'+esc(reason)+'</div>';
+  $('factor-top').querySelector('.mini-kpis').innerHTML='<p class="muted">'+esc(reason)+'</p>';
+  image.style.display='none';$('curve-link').hidden=true;$('factor-issues').innerHTML='<li>'+esc(reason)+'</li>';return;
+ }
+ const kpis=[['F1年化绝对 %',x.outer_absolute,2],['F5年化绝对 %',x.center_absolute,2],['F1年化超额 %',x.outer_excess,2],['F5年化超额 %',x.center_excess,2],['5组形状相关（非IC）',x.shape,3],['共同有效日数',x.n,0]];
+ $('factor-top').querySelector('.mini-kpis').innerHTML=kpis.map(([label,v,digits])=>`<div><strong>${fmt(v,digits)}</strong><span>${label}</span></div>`).join('');
+ const columns=perfCols.filter(c=>!['turnover_mean(%)','mean_return_bp_per_1pct_turnover'].includes(c.key)).map(c=>c.key==='portfolio'?{...c,label:'折叠组',render:foldLabel}:c);
+ $('absolute-table').innerHTML=table(x.absolute,columns);
+ $('excess-table').innerHTML=table(x.excess,columns.map(c=>c.key==='sharpe'?{...c,label:'超额收益IR（年化）'}:c));
+ const groupColumn={key:'portfolio',label:'折叠组',render:foldLabel};
+ $('year-table').innerHTML=table(x.by_year,[{key:'year',label:'年度',render:v=>v},groupColumn,metric('absolute_ann','绝对年化 %',2,true),metric('excess_ann','超额年化 %',2,true),metric('sharpe','Sharpe',3,true),metric('excess_ir','超额收益IR',3,true),metric('max_drawdown','最大回撤 %',2,true)]);
+ $('split-table').innerHTML=table(x.periods,[{key:'period',label:'区间'},groupColumn,metric('absolute_ann','绝对年化 %',2,true),metric('excess_ann','超额年化 %',2,true)]);
+ $('factor-issues').innerHTML=`<li>共同有效收益日期：${x.start}—${x.end}；有效日数：${x.n}；剔除候选日：${x.excluded}。</li><li>各组收益由原始组收益按日50/50合成，未重估换手及成本。</li><li>形状相关只使用5个组的未四舍五入年化超额值，不是股票RankIC或显著性检验。</li>`;
+ image.style.aspectRatio='13 / 8.3';image.src=x.plot;image.alt=id+' · 折叠5组近似曲线';$('curve-link').href=x.plot;
+}
+$('group-mode').onchange=()=>detail($('factor-select').value);
+$('factor-select').onchange=()=>{detail($('factor-select').value);activateTab('curves');};
+function activateTab(name){document.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.tab===name)));document.querySelectorAll('.tab-panel').forEach(p=>p.hidden=p.id!=='panel-'+name);}
+document.addEventListener('click',e=>{const link=e.target.closest('[data-factor]');if(link){detail(link.dataset.factor);activateTab('curves');}});
+document.querySelectorAll('[data-tab]').forEach(button=>button.onclick=()=>{document.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-selected',String(b===button)));document.querySelectorAll('.tab-panel').forEach(p=>p.hidden=p.id!=='panel-'+button.dataset.tab);});
+$('audit-summary').innerHTML=`<p>指标不全或结算失败：<b>${S.unavailable}</b> 项；无有效多空日收益：<b>${S.no_valid}</b> 项；回测快照元数据未匹配：<b>${S.unknown_meta}</b> 项。异常因子始终保留在总表，缺失显示“—”，不替换为0。</p><p class="muted small">结束日期按产物实际 trade_date；回测因子截止日与成交、结算日期不同，因此收益可能延伸到因子最后一天之后。</p>`;
+const issues=D.factors.filter(f=>f.issues.length).map(f=>({id:f.id,status:f.status,issue:f.issues.join('；')}));
+$('audit-table').innerHTML=table(issues,[factorColumn,{key:'status',label:'结论',render:badge},{key:'issue',label:'异常说明',render:v=>`<span style="white-space:normal;display:block;min-width:300px;max-width:900px">${esc(v)}</span>`}],{factors:true});
+$('provenance').innerHTML=`<p>输入：<code>${esc(D.source)}</code>。当前保留${S.total}个因子，仅纳入本次已成功回测的活跃因子。T 日分组定权，T+1 收盘涨跌停只阻止新增仓位；未成交权重留作现金。mkt_mean 基准每日剔除 T 日 ST 和 T+1 收盘涨跌停股票，对其余有效收益等权平均。</p><p>报告函数SHA-256：<code>${esc(D.report_module_sha256)}</code></p><p>回测快照元数据SHA-256：<code>${esc(D.metadata_sha256)}</code></p><p>日相关性：2016年起原始日多空收益的Pearson相关，至少${D.correlation_method.min_common_days}个共同有效交易日；未对折叠多空计算相关性。</p><p>本报告未变更原始回测文件；折叠收益仅由现有10组日收益在内存中重组用于近似筛选。单HTML内嵌汇总结果，不包含股票逐日持仓。</p>`;
+for(const factor of D.factors){
+ const selected=D.details[factor.id].returns.find(r=>r.portfolio===factor.direction_group);
+ factor.oriented_absolute_ann=selected?.['annual_return(%)']??null;
+ factor.oriented_absolute_sharpe=selected?.sharpe??null;
+}
+const distributionSpecs=[
+ {key:'ls_sharpe',label:'多空 Sharpe',digits:3,unit:''},
+ {key:'oriented_excess_ann',label:'RankIC定向多头年化超额收益',digits:2,unit:'%'},
+ {key:'oriented_excess_ir',label:'RankIC定向多头超额收益IR（年化）',digits:3,unit:''},
+ {key:'oriented_absolute_ann',label:'RankIC定向多头年化绝对收益',digits:2,unit:'%'},
+ {key:'oriented_absolute_sharpe',label:'RankIC定向多头Sharpe',digits:3,unit:''},
+ {key:'ls_vol',label:'多空年化波动率',digits:2,unit:'%'},
+ {key:'ls_mdd',label:'多空最大回撤',digits:2,unit:'%'},
+ {key:'rank_ic',label:'|RankIC均值|',digits:3,unit:'',absolute:true},
+ {key:'rank_ir',label:'|RankICIR|（未年化）',digits:3,unit:'',absolute:true},
+ {key:'coverage',label:'截面平均覆盖率',digits:2,unit:'%'}
+];
+const quantile=(a,p)=>{if(!a.length)return null;const r=(a.length-1)*p,l=Math.floor(r),h=Math.ceil(r);return a[l]+(a[h]-a[l])*(r-l);};
+const distributionState={rows:[],stats:[],histograms:{}};
+function distributionRows(){const scope=$('dist-scope').value,cat=$('dist-category').value;return D.factors.filter(f=>(!scope.includes('active')||f.state==='活跃')&&(!scope.includes('passed')||f.status==='达标')&&(!cat||f.category===cat));}
+function drawDistribution(canvas,values,spec){
+ const bounds=canvas.getBoundingClientRect();if(bounds.width<1)return;
+ const ratio=Math.min(window.devicePixelRatio||1,2),w=bounds.width,h=bounds.height;
+ canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio);
+ const c=canvas.getContext('2d');c.scale(ratio,ratio);c.clearRect(0,0,w,h);c.fillStyle='#fff';c.fillRect(0,0,w,h);
+ const left=44,right=16,top=25,bottom=40,pw=w-left-right,ph=h-top-bottom;
+ c.font='11px "Segoe UI","Microsoft YaHei",sans-serif';c.fillStyle='#66736b';
+ if(!values.length){c.textAlign='center';c.fillText('没有有限值',w/2,h/2);delete distributionState.histograms[spec.key];return;}
+ let lo=values[0],hi=values.at(-1);
+ if(lo===hi){const pad=Math.max(Math.abs(lo)*.05,spec.unit==='%'?.5:.005);lo-=pad;hi+=pad;}
+ const bins=Math.max(8,Math.min(30,Math.ceil(Math.sqrt(values.length)))),step=(hi-lo)/bins,counts=Array(bins).fill(0);
+ for(const v of values)counts[Math.min(bins-1,Math.max(0,Math.floor((v-lo)/step)))]++;
+ const ymax=Math.max(1,...counts),ytop=Math.max(4,Math.ceil(ymax/4)*4),x=v=>left+(v-lo)/(hi-lo)*pw,y=v=>top+ph-v/ytop*ph;
+ c.fillStyle='#66736b';c.textAlign='left';c.fillText('因子数',left,13);
+ for(let i=0;i<=4;i++){const n=ytop*i/4,yy=y(n);c.strokeStyle='#edf0ee';c.beginPath();c.moveTo(left,yy);c.lineTo(w-right,yy);c.stroke();c.textAlign='right';c.fillStyle='#66736b';c.fillText(String(n),left-8,yy+4);}
+ for(let i=0;i<bins;i++){const xx=x(lo+i*step),width=pw/bins;c.fillStyle='#397a60';c.fillRect(xx+1,y(counts[i]),Math.max(.5,width-2),counts[i]/ytop*ph);}
+ if(lo<=0&&hi>=0){c.strokeStyle='#aeb8b1';c.beginPath();c.moveTo(x(0),top);c.lineTo(x(0),top+ph);c.stroke();}
+ const median=quantile(values,.5);c.save();c.setLineDash([4,3]);c.strokeStyle='#aa7621';c.lineWidth=1.5;c.beginPath();c.moveTo(x(median),top);c.lineTo(x(median),top+ph);c.stroke();c.restore();
+ c.fillStyle='#956b19';c.textAlign='right';c.fillText('P50 '+fmt(median,spec.digits)+spec.unit,w-right,13);
+ for(let i=0;i<=4;i++){const v=lo+(hi-lo)*i/4;c.fillStyle='#66736b';c.textAlign=i===0?'left':i===4?'right':'center';c.fillText(fmt(v,spec.digits)+spec.unit,x(v),h-19);}
+ distributionState.histograms[spec.key]={counts,lo,hi,step,left,right,top,bottom,width:w,height:h};
+ canvas.onmousemove=e=>{const r=canvas.getBoundingClientRect(),xx=e.clientX-r.left;if(xx<left||xx>w-right){canvas.title=spec.label;return;}const index=Math.min(bins-1,Math.max(0,Math.floor((xx-left)/pw*bins)));canvas.title=spec.label+'：'+fmt(lo+index*step,spec.digits)+spec.unit+' 至 '+fmt(lo+(index+1)*step,spec.digits)+spec.unit+'；'+counts[index]+' 个因子';};
+}
+function renderDistributions(){
+ const rows=distributionRows();distributionState.rows=rows;distributionState.stats=[];
+ $('dist-count').textContent=rows.length+' / '+D.factors.length+' 个因子；分布与总表筛选相互独立';
+ $('dist-direction-count').textContent='当前样本：'+rows.filter(f=>f.direction_sign>0).length+' 个正向因子取第10组，'+rows.filter(f=>f.direction_sign<0).length+' 个反向因子取第1组。';
+ for(const spec of distributionSpecs){
+  const values=rows.map(r=>r[spec.key]).filter(ok).map(v=>spec.absolute?Math.abs(v):v).sort((a,b)=>a-b);
+  const stat={metric:spec.label+(spec.unit?'（'+spec.unit+'）':''),n:values.length,missing:rows.length-values.length,min:values[0]??null,p05:quantile(values,.05),p25:quantile(values,.25),median:quantile(values,.5),p75:quantile(values,.75),p95:quantile(values,.95),max:values.at(-1)??null,mean:values.length?values.reduce((a,b)=>a+b,0)/values.length:null};
+  distributionState.stats.push(stat);
+  $('dist-stats-'+spec.key).textContent='有效N='+values.length+' · P25 '+fmt(stat.p25,spec.digits)+spec.unit+' · P50 '+fmt(stat.median,spec.digits)+spec.unit+' · P75 '+fmt(stat.p75,spec.digits)+spec.unit;
+  drawDistribution($('dist-canvas-'+spec.key),values,spec);
+ }
+ $('distribution-quantiles').innerHTML=table(distributionState.stats,[{key:'metric',label:'指标'},metric('n','有效因子数',0),metric('missing','缺失数',0),metric('min','最小值',3),metric('p05','P05',3),metric('p25','P25',3),metric('median','P50',3),metric('p75','P75',3),metric('p95','P95',3),metric('max','最大值',3),metric('mean','均值',3)]);
+}
+function distributionFigures(specs){return specs.map(s=>`<figure><figcaption>${esc(s.label)}${s.unit?'（'+s.unit+'）':''}</figcaption><canvas id="dist-canvas-${s.key}" role="img" aria-label="${esc(s.label)}分布直方图"></canvas><div id="dist-stats-${s.key}" class="dist-stats"></div></figure>`).join('');}
+$('return-distributions').innerHTML=distributionFigures(distributionSpecs.slice(0,6));
+$('risk-distributions').innerHTML=distributionFigures(distributionSpecs.slice(6));
+$('dist-category').innerHTML+=D.categories.map(c=>`<option>${esc(c.category)}</option>`).join('');
+for(const name of ['dist-scope','dist-category'])$(name).addEventListener('change',renderDistributions);
+$('other-distributions').addEventListener('toggle',renderDistributions);
+let distributionResize;window.addEventListener('resize',()=>{clearTimeout(distributionResize);distributionResize=setTimeout(renderDistributions,100);});
+overview();detail((D.added??[])[0]??D.preferred[0]??D.factors[0].id);renderDistributions();
+const lc=D.correlation_input;
+if(lc && lc.verified<lc.total) document.getElementById('local-correlation-scope').textContent=
+ '本地收益与报告版本一致：'+lc.verified+'/'+lc.total+' 个因子。仅重算可核对的因子对，其余沿用仍有效的历史已知结果；高相关对数是已知下限。';
+window.__reportQA={factors:D.factors.length,details:Object.keys(D.details).length,rendered:!!$('overview-table').querySelector('table'),passed:S.passed,originalPassed:S.original_passed,adjustedPassed:S.adjusted_passed,failed:S.failed,correlationFrequency:D.correlation_method.frequency,errors:[]};
+$('qa').textContent=JSON.stringify(window.__reportQA);
+</script></body></html>

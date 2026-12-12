@@ -18,7 +18,7 @@ data/strategy/{asset_class}/{strategy_id}/holdings.parquet
 
 `holdings.parquet` holds one end-of-day snapshot per trading session. `detail=true` enables a separate `trades.parquet` with one row per fill across stocks and futures.
 
-For futures, `product_pnl = true` under `[output]` enables daily product attribution with an account reconciliation check. Use `cta_strategy.ipynb` or `analysis_tools/yq_analysis/cta_report.py` for analysis. The output directory also contains a copy of the input configuration as `run_config.toml`.
+For futures, `product_pnl = true` under `[output]` enables daily product attribution with an account reconciliation check. Use `cta_strategy.ipynb` or `analysis_tools/yq_analysis/future/strategy/report.py` for analysis. The output directory also contains a copy of the input configuration as `run_config.toml`.
 
 ## Event Loop
 

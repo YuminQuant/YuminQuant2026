@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>期货分钟因子窗口改造</title>
+<style>
+:root {{ color-scheme: light; font: 15px/1.6 "Microsoft YaHei", system-ui, sans-serif; color: #192d33; background: #f4f7f6; }}
+body {{ margin: 0; }} main {{ max-width: 1160px; margin: auto; padding: 36px 20px 52px; }}
+h1 {{ font-size: clamp(25px, 5vw, 40px); margin: 0 0 14px; }}
+h2 {{ font-size: 22px; margin: 28px 0 4px; }} p {{ margin: 8px 0 16px; }}
+header, details {{ border: 1px solid #d7e1df; background: white; border-radius: 9px; }}
+header {{ padding: 24px; }} .summary {{ color: #16634f; font-weight: bold; }}
+label {{ display: block; font-weight: bold; margin: 24px 0 6px; }}
+input {{ width: min(100%, 520px); box-sizing: border-box; padding: 10px; border: 1px solid #69827a;
+  border-radius: 5px; font: inherit; }}
+details {{ margin: 6px 0; padding: 9px 13px; }} summary {{ cursor: pointer; font-weight: bold; }}
+.count {{ float: right; color: #16634f; }} code {{ font: .94em Consolas, monospace; }}
+.description {{ color: #385052; }} .scroll {{ overflow-x: auto; }}
+table {{ width: 100%; border-collapse: collapse; font-size: 13px; }}
+th,td {{ text-align: left; vertical-align: top; border-bottom: 1px solid #dbe4e2; padding: 7px 9px; }}
+th {{ background: #eff5f3; }} td:first-child, td:nth-child(n+3) {{ white-space: nowrap; }}
+</style>
+</head>
+<body><main>
+<header>
+<h1>期货分钟因子窗口改造</h1>
+<p class="summary">702 个旧编号归入 {count} 个公式 · {outputs} 个输出列 · {fixed} 个固定输出</p>
+<p>公共主窗口为 5、10、15、30、60、90、120、180、360 根 1 分钟 Bar。
+窗口型输出使用 <code>yq_NNN_n</code>，固定定义使用 <code>yq_NNN</code>。
+旧编号用于识别公式来源。列表中的输出以本次编译的 Rust 元数据为准。</p>
+<p>每个目标交易日使用本日及最多前四个交易日的数据。前置 Bar 含差分锚点、嵌套窗口和滞后。
+历史不足的分钟按公式返回缺失。日期批次可以同时读取多个目标交易日，
+每个目标日的计算仍只使用自己的历史范围。</p>
+</header>
+<label for="search">搜索公式、旧编号或参数</label><input type="search" id="search" autocomplete="off">
+<p id="no-match" hidden>没有匹配的公式。</p>
+{body}
+</main>
+<script>
+const input = document.querySelector('#search');
+const sections = [...document.querySelectorAll('section')];
+input.addEventListener('input', () => {{
+  const query = input.value.trim().toLowerCase();
+  let hits = 0;
+  for (const section of sections) {{
+    let visible = 0;
+    for (const formula of section.querySelectorAll('.formula')) {{
+      formula.hidden = !formula.textContent.toLowerCase().includes(query);
+      if (!formula.hidden) visible++;
+    }}
+    section.hidden = visible === 0;
+    hits += visible;
+  }}
+  document.querySelector('#no-match').hidden = hits > 0;
+}});
+</script>
+</body></html>

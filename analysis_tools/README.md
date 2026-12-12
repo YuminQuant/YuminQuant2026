@@ -93,9 +93,9 @@ The overview ranks factors by absolute IC by default and displays All IC and Cos
 
 Returns use the IC-adjusted daily series. Annualized return is mean daily return times 240, Sharpe uses 240 annual periods, and drawdown uses a value series starting at 1 plus cumulative daily returns. Valid zero-return days count toward return coverage. Minute-value coverage comes from the factor statistics, independently of return coverage.
 
-Selecting a factor opens its embedded PNG, resolved relative to the project. The sector and product appendix reads `factor_engine/docs/FUTURE_SECTORS.md` for abbreviations, bilingual names, codes and exchanges. Rerun the report to pick up mapping updates.
+Selecting a factor opens its family PNG via a relative link. The window selector controls individual sector, product and distribution tables. The sector and product appendix reads `factor_engine/docs/FUTURE_SECTORS.md` for abbreviations, bilingual names, codes and exchanges. Rerun the report to pick up mapping updates.
 
-When the summary includes `holding_rtn`, the overview, return correlations and cumulative curves use the engine's product-IC-adjusted 1-minute holding returns directly. IC, CosIC and tail returns still use the 5-minute label. Each horizon is identified in the plot. Older summaries without holding returns use the tail-return method.
+When the summary includes `holding_rtn`, the overview, return correlations and cumulative curves use the engine's product-IC-adjusted 1-minute holding returns directly. IC, CosIC and tail returns still use the 5-minute label. Each horizon is identified in the plot.
 
 The Distribution and Coverage view shows the existing `factor_stats.parquet` metrics in tables ordered by All, sector and product. Means, standard deviations and daily quantiles are averaged equally across days. Extrema use the full interval. The mean daily median is the average of daily medians. Constant and degenerate-quartile days measure distribution shape. Changes to this file invalidate the report cache. The 1-minute holding series is reported as one total.
 
@@ -103,7 +103,15 @@ Plotting defaults to four spawned worker processes. Use `--workers N` to match a
 
 ### Futures factor-family plots
 
-Run the Rust minute-factor backtest first to produce `summary.parquet` and `factor_stats.parquet` for each window. Use [the analysis command](scripts/analyze_future_factor_cluster.py) to calculate multi-horizon IC, autocorrelation and sector proxies from minute factors and labels, writing one diagnostics Parquet. The [plotting command](scripts/plot_future_factor_cluster.py) reads that diagnostics file and the Rust summaries to render a PNG. For a one-off plot, put the diagnostics Parquet in `tmp/`. For HDFS inputs, run each command in the authenticated deployment environment with `--hdfs-config`.
+Run the Rust minute-factor backtest first. Each output column has a `summary.parquet` with `future_cluster_v1` metadata and a `factor_stats.parquet` distribution table. The report groups actual columns by family, orders windows numerically and handles fixed factors such as `yq_059`. Any change to a member or its files invalidates the family plot. Summaries from before this schema require a new backtest.
+
+The [plotting command](scripts/plot_future_factor_cluster.py) reads only summaries. Use `--group all` (default), `--group sector:PrecMet` or `--group AG.SHF`. For HDFS inputs, use the authenticated deployment environment with `--hdfs-config`.
+
+```bash
+python -B analysis_tools/scripts/plot_future_factor_cluster.py --factor yq_001 --output analysis_tools/plots/future/yq_001.png
+```
+
+The first row compares 1/5/10/15/30/60-minute IC and CosIC on common valid samples. Overview IC uses all valid primary-label pairs, so the five-minute values can differ. The middle row shows signal autocorrelation and cumulative holding returns, with half-life and mean holding duration in the legend. The final row shows five-minute sector proxies oriented by each sector's mean Pearson IC. Rust computes these statistics over the full backtest period. Python reads the stored values, summarizes performance and renders the figures.
 
 ### Generate Stock and Futures Reports Directly from HDFS
 

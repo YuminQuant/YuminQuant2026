@@ -24,8 +24,8 @@ ROOT = Path(__file__).resolve().parents[2]
 ANALYSIS = ROOT / "analysis_tools"
 sys.path.insert(0, str(ANALYSIS))
 
-from yq_analysis.future_io import load_future_backtest_result, load_future_sectors
-from yq_analysis.future_plots import plot_future_return_summary
+from yq_analysis.future_io import load_future_sectors
+from yq_analysis.future_cluster import families, half_life_label, plot_family, read_family
 from yq_analysis.future_report import make_future_backtest_report
 from yq_analysis.metrics import clean_series, sharpe
 from yq_analysis.future_diagnostics import distribution_diagnostics
@@ -37,15 +37,10 @@ REPORT_PATH = ROOT / "data/reports/future_factor_review.html"
 METADATA = ROOT / "data/factors/factor_metadata.parquet"
 SECTORS = ROOT / "factor_engine/docs/FUTURE_SECTORS.md"
 TEMPLATE = ANALYSIS / "templates/future_factor_review.html"
-FACTOR_ID = re.compile(r"yq_\d{3,}")
 PAYLOAD = re.compile(r'<script type="application/json" id="report-data">([\s\S]*?)</script>')
 TRADING_DAYS = 240
 MIN_COMMON = 120
 MIN_CORRELATION = 0.90
-
-
-def factor_number(factor):
-    return int(factor.split("_", 1)[1])
 
 
 def single_tag(tags):
@@ -136,13 +131,13 @@ def fingerprint(path):
     return [stat.st_size, stat.st_mtime_ns, detail.st_size if detail else None, detail.st_mtime_ns if detail else None]
 
 
-def settle(factor, path, sectors, plots, work, plot_fresh):
-    result = load_future_backtest_result(path.parent.parent, factor)
+def settle(path, result, sectors):
+    factor = path.parent.name
     report = make_future_backtest_report(result["summary"], sectors)
     market = report["market"]
     if market.empty:
         raise ValueError("摘要缺少全品种日汇总")
-    # Use the same All IC as the panel in the existing plot.
+    # The overview uses native primary-label pairs, independent of the heatmap.
     all_metrics = report["sector_ic"].loc["All"]
     ic = all_metrics["ic"]
     market_net = clean_series(report["market_net"])
@@ -151,11 +146,7 @@ def settle(factor, path, sectors, plots, work, plot_fresh):
     product_returns = directed.assign(net=directed.sum(axis=1, min_count=2)).join(report["product_trade_num"])
     if report.get("holding_returns"):
         product_returns["net"] = report["daily_product"].groupby("ts_code").mean()
-    stage = None
-    plot = plots / f"{factor}.png"
-    if not plot_fresh:
-        stage = work / plot.name
-        plot_future_return_summary(report, title=f"{factor} | {result['quantile_mode']}", save=stage)
+    scope = result["cluster"]["scopes"]["all"]
     tags = ["label_id", "quantile_mode", "tail_quantile", "pool_id"]
     entry = {
         "id": factor, "fingerprint": fingerprint(path), "configuration": [result[k] for k in tags],
@@ -166,10 +157,30 @@ def settle(factor, path, sectors, plots, work, plot_fresh):
         "sectors": records(sector_returns),
         "products": records(product_returns),
         "holding_label": result["holding_label_id"],
+        "half_life": half_life_label(scope),
+        "holding_minutes": finite(market["holding_minutes"].mean()),
         "distribution": distribution_diagnostics(path.with_name("factor_stats.parquet")),
         **return_metrics(market_net),
     }
-    return entry, stage
+    return entry
+
+
+def settle_family(family, paths, sectors, work):
+    results = read_family(paths)
+    entries = [settle(paths[w], result, sectors) for w, result in results.items()]
+    stage = work / f"{family}.png"
+    plot_family(family, results, sectors, stage)
+    return entries, stage
+
+
+def publish_plot(stage, plot):
+    with NamedTemporaryFile(dir=plot.parent, suffix=".png", delete=False) as stream:
+        pending = Path(stream.name)
+    try:
+        pending.write_bytes(stage.read_bytes())
+        os.replace(pending, plot)
+    finally:
+        pending.unlink(missing_ok=True)
 
 
 def correlations(entries):
@@ -195,7 +206,7 @@ def correlations(entries):
 
 def cache_key(summaries):
     paths = [Path(__file__), SECTORS, *(ANALYSIS / "yq_analysis" / f"{name}.py" for name in
-             ("future_report", "future_io", "metrics", "future_plots", "future_diagnostics"))]
+             ("future_report", "future_io", "metrics", "future_cluster", "future_diagnostics"))]
     digest = hashlib.sha256()
     for path in paths:
         digest.update(path.read_bytes())
@@ -237,8 +248,8 @@ def plot_link(plot, report):
 
 
 def generate(summaries, output, plots, metadata, rebuild, workers=4):
-    files = {p.parent.name: p for p in summaries.glob("yq_*/summary.parquet")
-             if FACTOR_ID.fullmatch(p.parent.name)}
+    groups_by_family = families(summaries)
+    files = {p.parent.name: p for paths in groups_by_family.values() for p in paths.values()}
     if not files:
         raise ValueError(f"没有找到因子回测摘要：{summaries}")
     with ThreadPoolExecutor(max_workers=50) as reader:
@@ -257,49 +268,42 @@ def generate(summaries, output, plots, metadata, rebuild, workers=4):
         work = Path(directory)
         catalog = factor_catalog(metadata, set(files), work)
         jobs = {}
-        for factor, path in sorted(files.items(), key=lambda p: factor_number(p[0])):
-            current = fingerprints[factor]
-            plot = plots / f"{factor}.png"
-            plot_fresh = not rebuild and plot.is_file() and plot.stat().st_mtime_ns >= current[1]
-            saved = previous.get(factor)
-            if not (saved and saved["fingerprint"] == current and plot_fresh):
-                jobs[factor] = executor.submit(settle, factor, path, sectors, plots, work, plot_fresh)
-        for factor, path in sorted(files.items(), key=lambda p: factor_number(p[0])):
-            plot = plots / f"{factor}.png"
-            saved = previous.get(factor)
-            current = fingerprints[factor]
-            plot_fresh = (not rebuild and plot.is_file() and plot.stat().st_mtime_ns >= current[1])
-            if saved and saved["fingerprint"] == current and plot_fresh:
-                entry = saved
-                reused += 1
-            else:
+        old_members = {}
+        for item in previous.values():
+            old_members.setdefault(item["family"], set()).add(item["id"])
+        for family, paths in groups_by_family.items():
+            members = {path.parent.name for path in paths.values()}
+            plot = plots / f"{family}.png"
+            if (members == old_members.get(family) and plot.is_file()
+                    and all(previous[m]["fingerprint"] == fingerprints[m] for m in members)
+                    and plot.stat().st_mtime_ns == previous[next(iter(members))]["plot_mtime"]):
+                continue
+            jobs[family] = executor.submit(settle_family, family, paths, sectors, work)
+        for family, paths in groups_by_family.items():
+            plot = plots / f"{family}.png"
+            if family in jobs:
                 try:
-                    entry, stage = jobs[factor].result()
-                    if entry["fingerprint"] != current:
+                    items, stage = jobs.pop(family).result()
+                    if any(item["fingerprint"] != fingerprints[item["id"]] for item in items):
                         raise ValueError("摘要在读取期间发生变化")
-                    if stage is not None:
-                        pending = plot.with_suffix(".png.tmp")
-                        try:
-                            pending.write_bytes(stage.read_bytes())
-                            os.replace(pending, plot)
-                        finally:
-                            pending.unlink(missing_ok=True)
-                    updated += 1
-                    if updated % 50 == 0:
-                        print(f"已结算 {updated} 个新增或变化的因子", flush=True)
+                    publish_plot(stage, plot)
+                    updated += len(items)
                 except (OSError, ValueError, KeyError) as error:
-                    failed.append({"id": factor, "reason": str(error)})
-                    print(f"{factor}: {error}", file=sys.stderr)
+                    failed.append({"id": family, "reason": str(error)})
+                    print(f"{family}: {error}", file=sys.stderr)
                     continue
-            meta = catalog.get(factor, {"description": "", "aliases": [], "tags": []})
-            entry.pop("family", None)
-            entry.pop("tags", None)
-            entry.update(tag=single_tag(meta["tags"]), plot=plot_link(plot, output),
-                         description=meta["description"], aliases=meta["aliases"])
-            scope = next((row for row in entry.get("distribution", {}).get("scopes", []) if row["ts_code"] == "all"), {})
-            coverage = scope.get("coverage")
-            entry["minute_coverage"] = finite(100 * coverage) if coverage is not None else None
-            entries.append(entry)
+            else:
+                items = [previous[p.parent.name] for p in paths.values()]
+                reused += len(items)
+            for window, entry in zip(paths, items):
+                meta = catalog.get(entry["id"], {"description": "", "aliases": [], "tags": []})
+                entry.update(family=family, window=window, plot_mtime=plot.stat().st_mtime_ns,
+                             tag=single_tag(meta["tags"]), plot=plot_link(plot, output),
+                             description=meta["description"], aliases=meta["aliases"])
+                scopes = entry["distribution"]["scopes"]
+                coverage = next((row["coverage"] for row in scopes if row["ts_code"] == "all"), None)
+                entry["minute_coverage"] = finite(100 * coverage) if coverage is not None else None
+                entries.append(entry)
         if not entries:
             raise ValueError("没有可结算的期货因子")
         groups = {}
@@ -318,7 +322,7 @@ def generate(summaries, output, plots, metadata, rebuild, workers=4):
         encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
         html = TEMPLATE.read_text(encoding="utf-8").replace("__REPORT_PAYLOAD__", encoded.replace("<", "\\u003c"))
         publish(output, html)
-    print(f"{output} | 共 {len(entries)} 个因子，更新 {updated}，复用 {reused}，跳过 {len(failed)}")
+    print(f"{output} | 共 {len(entries)} 个因子，更新 {updated}，复用 {reused}，跳过 {len(failed)} 个因子族")
 
 
 def main():

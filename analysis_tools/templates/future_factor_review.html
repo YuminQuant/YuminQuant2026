@@ -49,7 +49,7 @@ ul{padding-left:22px}li+li{margin-top:6px}footer{margin-top:22px}
 <main class="page">
 <header class="hero">
 <h1>期货分钟因子回测总报告</h1>
-<p>先在每个品种的分钟时间序列上检验择时信号，再汇总各品种的表现。可按回测配置与因子 Tag筛选，逐因子查看收益、IC 和触发覆盖。</p>
+<p>总表按窗口列出绩效。点击因子编号对比同族各窗口的预测能力、信号半衰期和累计持仓收益。</p>
 <p id="updated" class="meta small"></p>
 <div id="report-cards" class="cards"></div>
 </header>
@@ -71,7 +71,7 @@ ul{padding-left:22px}li+li{margin-top:6px}footer{margin-top:22px}
 </div>
 </section>
 <section id="detail">
-<div class="section-head"><h2>逐因子诊断</h2><label>选择因子 <select id="factor"></select></label></div>
+<div class="section-head"><h2>逐因子诊断</h2><div class="controls"><label>因子族 <select id="family"></select></label><label>回望窗口 <select id="factor"></select></label></div></div>
 <div id="factor-info" class="detail-header"></div>
 <div class="tabs" aria-label="诊断视图">
 <button type="button" data-view="curves" aria-selected="true">回测图</button>
@@ -91,6 +91,9 @@ ul{padding-left:22px}li+li{margin-top:6px}footer{margin-top:22px}
 <li>新摘要的收益统计直接读取已按品种 IC 定向的 holding_rtn（1分钟持仓收益），不重复调整方向；IC 和两端收益仍使用5分钟标签。年化收益为日均收益 × 240，Sharpe 按 240 日年化。最大回撤用逐日累加的净值计算，初始净值为 1。</li>
 <li>总表「分钟值日均覆盖率」读取 factor_stats.parquet 的 All 行 coverage，再对交易日等权平均，以百分比显示；不再用收益有效日占比代替。</li>
 <li>每合约日均触发数为每日触发上、下阈值的分钟总数，除以当日有阈值且有有效数据的合约数，再对交易日平均。</li>
+<li>总表 IC 和 CosIC 使用主标签自身的有效样本。热力图只使用因子和六个期限标签都有效的分钟，再对交易日等权平均。两处的 5 分钟 IC 可以不同。</li>
+<li>半衰期是日均自相关首次降至 0.5 或以下的滞后分钟数。自相关配对不跨合约或休盘。大于号表示截至最后一个有效滞后仍未降至 0.5。平均持仓时间取 All 行 holding_minutes 的有效日均值。</li>
+<li>板块代理收益分别为每日 IC × 标签标准差和 CosIC × 标签均方根，按各板块全期平均 5 分钟 IC 的方向统一调整。图中每个窗口使用各自的方向。</li>
 <li>收益明细沿用回测图的定向结果。累计图按日加总 bp。因子相关性使用同配置下共同有效交易日的全体日收益。</li>
 <li>摘要文件路径、大小和更新时间用于识别新增和更新。摘要和图分别保存在项目目录中，HTML 通过相对路径打开图。</li>
 <li>分布诊断只读取 factor_stats.parquet，以表格展示 All、板块与品种统计，不绘制分布图。日均值、日均标准差及每日分位数按交易日等权平均；极值取区间极值。表格中的「日中位数均值」不是跨品种中位数。</li>
@@ -122,6 +125,7 @@ const COLUMNS = [
  metric('ic','IC',OVERVIEW_DIGITS),metric('cosic','CosIC',OVERVIEW_DIGITS),
  metric('annual_return','年化收益 %',OVERVIEW_DIGITS),metric('sharpe','Sharpe',OVERVIEW_DIGITS),
  metric('max_drawdown','最大回撤 %',OVERVIEW_DIGITS),
+ ['half_life','半衰期 min'],quantity('holding_minutes','持仓 min',1),
  ['minute_coverage','分钟值日均覆盖率',x=>Number.isFinite(x)?`${format(x,2)}%`:'—']
 ];
 const RETURN_COLUMNS = [
@@ -148,7 +152,8 @@ function isMatch(f) {
  return [f.id,f.tag,f.description,...f.aliases].join(' ').toLowerCase().includes(state.search);
 }
 function sorter(a,b){
- const x=a[state.key],y=b[state.key];
+ const value=f=>state.key==='half_life'?(f.half_life==='NA'?null:f.half_life.startsWith('>')?Infinity:Number(f.half_life)):f[state.key];
+ const x=value(a),y=value(b);
  if(x==null)return y==null?a.id.localeCompare(b.id):1;
  if(y==null)return -1;
  const order=typeof x==='number'?x-y:String(x).localeCompare(String(y),'zh-CN',{numeric:true});
@@ -157,7 +162,7 @@ function sorter(a,b){
 function drawOverview(){
  const rows=groupEntries();
  const first=Math.min(...rows.map(f=>f.first)),last=Math.max(...rows.map(f=>f.last));
- byId('group-range').textContent=`${date(first)} 至 ${date(last)} · ${rows.length} 个因子`;
+ byId('group-range').textContent=`${date(first)} 至 ${date(last)} · ${rows.length} 个输出列`;
  const filtered=rows.filter(isMatch).sort(sorter);
  const count=filtered.length;
  const pages=Math.ceil(count/PAGE);
@@ -173,7 +178,7 @@ function drawClassification(){
    counts.set(f.tag,(counts.get(f.tag)??0)+1);
  }
  const rows=[...counts].map(([name,count])=>({name,count}));
- byId('tag-table').innerHTML=table(rows,[['name','Tag'],quantity('count','因子数')]);
+ byId('tag-table').innerHTML=table(rows,[['name','Tag'],quantity('count','输出列数')]);
  const group=doc.groups.find(x=>x.name===state.group);
  byId('correlation-info').textContent=`共同有效日 ≥ ${doc.min_common}，|ρ| ≥ ${format(doc.min_correlation)}。共 ${group.count} 对，显示前 ${group.pairs.length} 对。`;
  byId('correlations').innerHTML=table(group.pairs,[['left','因子 A',factorLink],['right','因子 B',factorLink],
@@ -181,9 +186,13 @@ function drawClassification(){
 }
 function drawDetail(){
  const f=LOOKUP.get(state.selected);
+ byId('family').value=f.family;
+ const siblings=groupEntries().filter(item=>item.family===f.family);
+ byId('factor').innerHTML=siblings.map(item=>`<option value="${esc(item.id)}">${item.window==='fixed'?'固定参数':esc(item.window)+' min'}</option>`).join('');
+ byId('factor').value=f.id;
  byId('factor-info').innerHTML=`<h3>${esc(f.id)} · ${esc(f.tag||'—')}</h3><p class="muted small">${date(f.first)} 至 ${date(f.last)} · ${esc(f.group)}${f.aliases.length?' · '+esc(f.aliases.join(', ')):''}</p>${f.description?`<p>${esc(f.description)}</p>`:''}`;
  const tabs={
-  curves:()=>`<figure><figcaption>期货择时回测图 <span class="muted small">底部为1分钟持仓合计收益：红色表示盈利，绿色表示亏损；右上多空分项为5分钟两端收益。</span></figcaption><img src="${esc(f.plot)}" loading="lazy" alt="${esc(f.id)} 的板块 IC、累计收益和品种收益图"></figure>`,
+  curves:()=>`<figure><figcaption>${esc(f.family)} · 全部窗口 <span class="muted small">上排为六期限共同样本 IC 和 CosIC，中排为信号自相关与 1 分钟累计持仓收益，下排为按 IC 定向的 5 分钟板块代理收益。表格随所选窗口切换。</span></figcaption><img src="${esc(f.plot)}" loading="lazy" alt="${esc(f.family)} 的 IC、CosIC、半衰期、累计持仓收益与板块代理收益"></figure>`,
   sectors:()=>table(f.sectors,[['sector','板块'],...RETURN_COLUMNS]),
   products:()=>table(f.products,[['ts_code','品种'],...RETURN_COLUMNS]),
   distribution:()=>distributionView(f)
@@ -215,12 +224,12 @@ function refreshGroup(){
  state.page=0;state.tag='';
  const items=groupEntries();
  byId('tag').innerHTML='<option value="">全部 Tag</option>'+[...new Set(items.map(f=>f.tag))].filter(Boolean).map(name=>`<option>${esc(name)}</option>`).join('');
- byId('factor').innerHTML=items.map(f=>`<option value="${esc(f.id)}">${esc(f.id)} · ${esc(f.tag||'—')}</option>`).join('');
+ byId('family').innerHTML=[...new Set(items.map(f=>f.family))].map(name=>`<option>${esc(name)}</option>`).join('');
  state.selected=items[0].id;
  drawOverview();drawClassification();drawDetail();
 }
-byId('updated').textContent=`已收录 ${doc.factors.length} 个因子 · ${doc.groups.length} 种回测配置 · 更新于 ${doc.generated}（北京时间）`;
-byId('report-cards').innerHTML=[['因子',doc.factors.length],['分布统计',doc.factors.filter(f=>f.distribution?.available).length],['收益口径',doc.factors.every(f=>f.holding_label==='future_open_return_1m')?'1分钟持仓收益':'按摘要配置'],['IC与两端收益',doc.factors.every(f=>f.configuration[0]==='future_open_return_5m')?'5分钟标签':'按摘要配置']].map(([label,value])=>`<div class="card"><span class="muted small">${label}</span><strong>${esc(value)}</strong></div>`).join('');
+byId('updated').textContent=`已收录 ${new Set(doc.factors.map(f=>f.family)).size} 个因子族 · ${doc.factors.length} 个输出列 · ${doc.groups.length} 种回测配置 · 更新于 ${doc.generated}（北京时间）`;
+byId('report-cards').innerHTML=[['因子输出列',doc.factors.length],['分布统计',doc.factors.filter(f=>f.distribution?.available).length],['收益口径',doc.factors.every(f=>f.holding_label==='future_open_return_1m')?'1分钟持仓收益':'按摘要配置'],['IC与两端收益',doc.factors.every(f=>f.configuration[0]==='future_open_return_5m')?'5分钟标签':'按摘要配置']].map(([label,value])=>`<div class="card"><span class="muted small">${label}</span><strong>${esc(value)}</strong></div>`).join('');
 byId('group').innerHTML=doc.groups.map(g=>`<option value="${esc(g.name)}">${esc(g.name)} · ${g.size} 项</option>`).join('');
 byId('issues').hidden=!doc.failed.length;
 byId('issue-table').innerHTML=table(doc.failed,[['id','因子'],['reason','原因']]);
@@ -230,6 +239,11 @@ byId('tag').addEventListener('change',e=>{state.tag=e.target.value;state.page=0;
 byId('search').addEventListener('input',e=>{state.search=e.target.value.trim().toLowerCase();state.page=0;drawOverview();});
 byId('prev').addEventListener('click',()=>{state.page--;drawOverview();});
 byId('next').addEventListener('click',()=>{state.page++;drawOverview();});
+byId('family').addEventListener('change',e=>{
+ const siblings=groupEntries().filter(f=>f.family===e.target.value);
+ const current=LOOKUP.get(state.selected);
+ showFactor((siblings.find(f=>f.window===current.window)||siblings[0]).id);
+});
 byId('factor').addEventListener('change',e=>showFactor(e.target.value));
 document.querySelector('.tabs').addEventListener('click',e=>{
  const button=e.target.closest('[data-view]');if(!button)return;

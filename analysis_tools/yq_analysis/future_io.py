@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pandas as pd
@@ -15,6 +16,7 @@ def load_future_backtest_result(root: str | Path, factor_id: str) -> dict:
         summary = source.read().to_pandas()
     return {
         "summary": summary,
+        "cluster": json.loads(metadata.get(b"future_cluster_v1", b"null")),
         "holding_label_id": metadata.get(b"holding_label_id", b"").decode(),
         "holding_direction": metadata.get(b"holding_direction", b"").decode(),
         "label_id": metadata.get(b"label_id", b"").decode(),

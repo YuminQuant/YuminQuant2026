@@ -26,7 +26,6 @@ struct Holding {
 
 #[derive(Clone, Debug)]
 struct FundSnapshot {
-    end_date: i32,
     ann_date: i32,
     holdings: Vec<Holding>,
 }
@@ -39,6 +38,7 @@ struct Network {
 
 #[derive(Default)]
 struct TractionState {
+    quarter: Option<i32>,
     funds: BTreeMap<String, FundSnapshot>,
     last_processed: Option<i32>,
     last_target_date: Option<i32>,
@@ -57,9 +57,9 @@ impl Factor for StockDailyTraction20d {
     fn spec(&self) -> FactorSpec {
         FactorSpec {
             id: "traction20d".into(), aliases: vec![], name: "traction20d".into(),
-            asset_class: AssetClass::Stock, frequency: Frequency::Daily, version: "0.2.0".into(),
-            tags: ["deprecated", "KYZQ", "alternative", "cs_network", "fund_holdings", "pit", "traction", "momentum", "monthly_update", "neutralize", "sector", "daily"].into_iter().map(str::to_string).collect(),
-            description: "KYZQ fund top-ten A-share holdings traction computed at each completed trading month-end using PIT disclosures, current 20-day mean turnover and available compounded adjusted returns (min_periods=1). Neutralize own Alpha and SW L1 without SIZE; replay the final cross-section by stock code until next month-end. Mid-month starts reconstruct the previous month-end, not a start-date snapshot.".into(),
+            asset_class: AssetClass::Stock, frequency: Frequency::Daily, version: "0.3.0".into(),
+            tags: ["KYZQ", "alternative", "cs_network", "fund_holdings", "pit", "traction", "momentum", "monthly_update", "neutralize", "sector", "daily"].into_iter().map(str::to_string).collect(),
+            description: "KYZQ fund top-ten A-share holdings traction, latest common PIT quarter only. Approximate quarterly filings by the first calendar month after quarter-end, excluding later full holdings. At month-end use 20-day mean traded value and compounded adjusted returns (min_periods=1). Neutralize own Alpha and SW L1 without SIZE; hold until next month-end.".into(),
             dependencies: vec![
                 DataRequest::new(DatasetId::FundPortfolio, FUND_PORTFOLIO_COLUMNS),
                 DataRequest::new(DatasetId::StockDailyPv, &["close", "amount"]),
@@ -185,29 +185,45 @@ fn select_holdings(group: FundDisclosureView<'_>) -> (Vec<Holding>, bool) {
     (holdings, false)
 }
 
-fn apply_disclosure(state: &mut TractionState, group: FundDisclosureView<'_>) -> bool {
+// The source has no filing type. Later full reports share the same period end.
+fn quarterly_filing(period: i32, announcement: i32) -> bool {
+    let year = period / 10000;
+    let month = match period % 10000 {
+        331 => year * 100 + 4,
+        630 => year * 100 + 7,
+        930 => year * 100 + 10,
+        1231 => (year + 1) * 100 + 1,
+        _ => return false,
+    };
+    announcement / 100 == month
+}
+
+fn apply_disclosure(state: &mut TractionState, group: FundDisclosureView<'_>) {
+    let period = group.end_date();
+    if !quarterly_filing(period, group.ann_date()) || state.quarter.is_some_and(|q| q > period) {
+        return;
+    }
+    // Replace the whole universe, not just funds that filed again.
+    if state.quarter != Some(period) {
+        state.funds.clear();
+        state.quarter = Some(period);
+    }
     if state
         .funds
         .get(group.fund_code())
-        .is_some_and(|old| (old.end_date, old.ann_date) > (group.end_date(), group.ann_date()))
+        .is_some_and(|old| old.ann_date >= group.ann_date())
     {
-        return false;
+        return;
     }
     let (holdings, conflict) = select_holdings(group);
     state.conflict_groups += usize::from(conflict);
-    let changed = state.funds.get(group.fund_code()).is_none_or(|old| {
-        (old.end_date, old.ann_date) != (group.end_date(), group.ann_date())
-            || old.holdings != holdings
-    });
     state.funds.insert(
         group.fund_code().into(),
         FundSnapshot {
-            end_date: group.end_date(),
             ann_date: group.ann_date(),
             holdings,
         },
     );
-    changed
 }
 
 fn build_network(funds: &BTreeMap<String, FundSnapshot>, amounts: &HashMap<&str, f64>) -> Network {

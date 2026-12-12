@@ -11,6 +11,7 @@ use rayon::prelude::*;
 use crate::backtest::data::{
     active_factor_matches_tags, external_factor_ids_from_root, factor_metadata_matches,
 };
+use super::future_diagnostics::{self as diagnostics, Labels, Review, HORIZONS, LAGS};
 use crate::backtest::metrics::{daily_factor_stats, FactorStatsDaily};
 use crate::backtest::preprocess::coverage_stats;
 use crate::backtest::request::DEFAULT_BACKTEST_THREADS;
@@ -130,20 +131,20 @@ impl ThresholdHistory {
 }
 
 #[derive(Default)]
-struct Mean {
+pub(super) struct Mean {
     sum: f64,
     count: usize,
 }
 
 impl Mean {
-    fn push(&mut self, value: Option<f64>) {
+    pub(super) fn push(&mut self, value: Option<f64>) {
         if let Some(value) = value {
             self.sum += value;
             self.count += 1;
         }
     }
 
-    fn value(&self) -> Option<f64> {
+    pub(super) fn value(&self) -> Option<f64> {
         (self.count > 0).then(|| self.sum / self.count as f64)
     }
 }
@@ -326,6 +327,7 @@ struct DayGroups {
 
 #[derive(Default)]
 struct ProductRows {
+    segment_ends: Vec<usize>,
     pooled: Vec<usize>,
     contracts: BTreeMap<String, Vec<usize>>,
     sector: Option<&'static str>,
@@ -349,6 +351,7 @@ struct FactorDistribution {
 }
 
 struct FactorSummary {
+    review: Review,
     rows: Vec<Observation>,
     distributions: Vec<FactorDistribution>,
     history: Option<ThresholdHistory>,
@@ -358,6 +361,7 @@ struct FactorSummary {
 impl FactorSummary {
     fn new(mode: QuantileMode, quantile: u8) -> Self {
         Self {
+            review: Review::default(),
             rows: Vec::new(),
             distributions: Vec::new(),
             history: matches!(mode, QuantileMode::Trailing5).then(ThresholdHistory::default),
@@ -412,10 +416,20 @@ impl FactorSummary {
         returns: Option<&DayReturns>,
     ) {
         let mut all = Metrics::default();
+        let mut all_lags = [[0.; 6]; LAGS];
+        let mut sector_lags = BTreeMap::new();
         let mut sector_holdings = BTreeMap::<&str, Metrics>::new();
         for (code, group) in &groups.by_product {
             let rows = &group.pooled;
             let Some(returns) = returns else { continue };
+            let x: Vec<_> = group.contracts.values().flatten()
+                .map(|&i| factor[i].unwrap_or(f64::NAN)).collect();
+            let lags = diagnostics::lag_moments(&x, &group.segment_ends);
+            self.review.add(code, rows, factor, &returns.labels, &lags);
+            diagnostics::pool(&mut all_lags, &lags);
+            if let Some(sector) = group.sector {
+                diagnostics::pool(sector_lags.entry(sector).or_insert([[0.; 6]; LAGS]), &lags);
+            }
             let thresholds = match &self.history {
                 Some(history) => history.mean(code),
                 None => TailThresholds::for_day(rows, factor, self.quantile),
@@ -458,6 +472,7 @@ impl FactorSummary {
             });
         }
         if let Some(returns) = returns {
+            self.review.add("all", &groups.all, factor, &returns.labels, &all_lags);
             all.add_pair_metrics(&groups.all, factor, &returns.tails);
             self.rows.push(Observation {
                 date,
@@ -465,6 +480,7 @@ impl FactorSummary {
                 metrics: all,
             });
             for (sector, rows) in &groups.by_sector {
+                self.review.add(&format!("sector:{sector}"), rows, factor, &returns.labels, &sector_lags[sector]);
                 let mut metrics = sector_holdings.remove(sector).unwrap_or_default();
                 metrics.add_pair_metrics(rows, factor, &returns.tails);
                 self.rows.push(Observation {
@@ -590,7 +606,7 @@ pub fn run(config: &EngineConfig, request: &FutureMinuteBacktestRequest) -> Resu
         for (&factor, summary) in batch.iter().zip(summaries) {
             let summary_path = output_dir.join(factor).join("summary.parquet");
             jobs.push(Box::new(move || {
-                write_summary(&summary_path, &summary.rows, label, request)?;
+                write_summary(&summary_path, &summary.rows, &summary.review, label, request)?;
                 Ok(summary_path)
             }));
             let stats_path = output_dir.join(factor).join("factor_stats.parquet");
@@ -695,6 +711,7 @@ struct EvaluationDay {
 }
 
 struct DayReturns {
+    labels: Labels,
     tails: Vec<Option<f64>>,
     holding: HashMap<String, Vec<HoldingMinute>>,
 }
@@ -830,12 +847,14 @@ fn write_factor_stats(path: &Path, rows: &[FactorDistribution]) -> Result<()> {
 fn write_summary(
     path: &Path,
     rows: &[Observation],
+    review: &Review,
     label: &str,
     request: &FutureMinuteBacktestRequest,
 ) -> Result<()> {
     let props = WriterProperties::builder()
         .set_compression(Compression::SNAPPY)
         .set_key_value_metadata(Some(vec![
+            KeyValue::new("future_cluster_v1".to_string(), review.metadata()),
             KeyValue::new("label_id".to_string(), label.to_string()),
             KeyValue::new("holding_label_id".to_string(), HOLDING_LABEL.to_string()),
             KeyValue::new("holding_direction".to_string(), "product_mean_daily_ic".to_string()),
@@ -912,6 +931,21 @@ fn group_rows(
         .into_iter()
         .map(|(code, rows)| (code.to_string(), rows))
         .collect();
+    if sectors.is_some() {
+        for group in groups.by_product.values_mut() {
+            let mut offset = 0;
+            for rows in group.contracts.values_mut() {
+                rows.sort_unstable_by_key(|&row| keys[row].0);
+                for (i, pair) in rows.windows(2).enumerate() {
+                    if !continuous_holding_interval(keys[pair[0]].0, keys[pair[1]].0) {
+                        group.segment_ends.push(offset + i + 1);
+                    }
+                }
+                offset += rows.len();
+                group.segment_ends.push(offset);
+            }
+        }
+    }
     Ok(groups)
 }
 
@@ -962,7 +996,12 @@ fn aligned_returns(
     selected_rows: Option<&[usize]>,
     holding_rows: &[usize],
 ) -> Result<DayReturns> {
-    let label_table = read_day(&minute_path(root, date), &[label], Some(HOLDING_LABEL))?;
+    let names = HORIZONS.map(|h| format!("future_open_return_{h}m"));
+    let mut projection = names.iter().map(String::as_str).collect::<Vec<_>>();
+    if !projection.contains(&label) {
+        projection.push(label);
+    }
+    let label_table = read_day(&minute_path(root, date), &projection, None)?;
     let label_keys = minute_keys(&label_table, date)?;
     let label_index: HashMap<_, _> = label_keys
         .iter()
@@ -970,32 +1009,36 @@ fn aligned_returns(
         .enumerate()
         .map(|(i, key)| (key, i))
         .collect();
-    let values = finite_column(&label_table, label)?;
-    let mut matched = false;
-    let mut returns = vec![None; factor_keys.len()];
-    let mut align = |row: usize| {
-        if let Some(&index) = label_index.get(&factor_keys[row]) {
-            matched = true;
-            returns[row] = values[index];
-        }
-    };
+    let mut indices = vec![None; factor_keys.len()];
+    let mut align = |row: usize| indices[row] = label_index.get(&factor_keys[row]).copied();
     if let Some(rows) = selected_rows {
         rows.iter().copied().for_each(&mut align);
     } else {
         (0..factor_keys.len()).for_each(&mut align);
     }
+    let matched = indices.iter().any(Option::is_some);
     if !matched && !selected_rows.is_some_and(|rows| rows.is_empty()) {
         return Err(err(format!(
             "no matching futures factor and label minute keys on {date}"
         )));
     }
-    let holding = if label_table.columns.contains_key(HOLDING_LABEL) {
-        let minute_returns = finite_column(&label_table, HOLDING_LABEL)?;
-        holding_timelines(factor_keys, holding_rows, &label_keys, minute_returns)
-    } else {
-        HashMap::new()
-    };
+    let mut labels: Labels = Default::default();
+    let mut holding = HashMap::new();
+    let mut returns = Vec::new();
+    for name in projection {
+        let values = finite_column(&label_table, name)?;
+        if name == label {
+            returns = indices.iter().map(|idx| idx.and_then(|i| values[i])).collect();
+        }
+        if let Some(j) = names.iter().position(|key| key == name) {
+            labels[j] = indices.iter().map(|idx| idx.and_then(|i| values[i]).unwrap_or(f64::NAN)).collect();
+        }
+        if name == HOLDING_LABEL {
+            holding = holding_timelines(factor_keys, holding_rows, &label_keys, values);
+        }
+    }
     Ok(DayReturns {
+        labels,
         tails: returns,
         holding,
     })

@@ -16,7 +16,8 @@ use crate::factor::common::financial::add_months;
 use crate::factor::{Factor, FactorUpdatePolicy};
 use crate::operators::{cs_fill_median_by_group, cs_neutralize_regression, cs_zscore};
 
-use self::inputs::{Feature, Inputs, Market};
+use self::inputs::{Feature, Inputs};
+use super::hazq_monthly_inputs::Market;
 use self::model::{fit, quantile, Method, TrainingMonth};
 
 const HISTORY: usize = 24;

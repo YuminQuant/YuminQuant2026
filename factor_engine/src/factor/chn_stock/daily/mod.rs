@@ -457,6 +457,8 @@ pub mod t_fct_25;
 pub mod tail_chasing;
 pub mod taylorret_spillover;
 pub mod td_m;
+pub mod growth_cal_lhn;
+pub mod growth_cal_roll;
 pub mod hazq_nonlinear;
 pub mod te_r2v;
 pub mod te_v2r;

@@ -196,9 +196,11 @@ def _pooled_matrix(xgb, frames, columns, params, *, ref=None):
                     self.row = 0
                     continue
                 stop = min(self.row + 32768, len(frame))
-                values = np.ascontiguousarray(
-                    frame.iloc[self.row:stop][columns].to_numpy(dtype="float32", copy=False)
-                )
+                if isinstance(frame, np.ndarray):
+                    values = frame[self.row:stop]
+                else:
+                    values = frame.iloc[self.row:stop][columns].to_numpy(dtype="float32", copy=False)
+                values = np.ascontiguousarray(values)
                 inputs = cp.asarray(values)
                 target = cp.asarray(labels[self.row:stop], dtype=cp.float32)
                 input_data(data=inputs, label=target)
@@ -233,8 +235,19 @@ def _resolve_device(xgb, requested):
 class XGBoostCrossSectionICModel(AlphaModel):
     prediction_replay_safe = True
     prediction_inputs_readonly = True
+    minute_blocks = True
+
+    def fit_bundle(self, train, valid, context):
+        for bundle in (train, valid):
+            if (bundle.feature_columns != context.feature_columns or
+                    bundle.tensors["features"].shape != (len(bundle.frame), len(context.feature_columns))):
+                raise ValueError("Minute feature blocks do not match the training layout")
+        self._fit(train.frame, valid.frame, context, train.tensors["features"], valid.tensors["features"])
 
     def fit(self, train_data, valid_data, context):
+        self._fit(train_data, valid_data, context)
+
+    def _fit(self, train_data, valid_data, context, train_blocks=None, valid_blocks=None):
         import optuna
         import xgboost as xgb
 
@@ -258,9 +271,16 @@ class XGBoostCrossSectionICModel(AlphaModel):
             if y_valid.std() == 0:
                 raise ValueError("Pooled IC validation requires varying labels")
             objective = _PooledPearsonObjective(label, objective_params, device)
-            d_fit = _pooled_matrix(xgb, [(train_data, label)], context.feature_columns, params)
-            d_valid = _pooled_matrix(xgb, [(valid_data, y_valid)], context.feature_columns,
-                                     params, ref=d_fit)
+            def inputs(frame, targets, blocks):
+                if blocks is None:
+                    return [(frame, targets)]
+                return [(chunk, targets[start:end]) for chunk, start, end in
+                        zip(blocks.chunks, blocks.starts, blocks.ends, strict=True)]
+
+            train_inputs = inputs(train_data, label, train_blocks)
+            valid_inputs = inputs(valid_data, y_valid, valid_blocks)
+            d_fit = _pooled_matrix(xgb, train_inputs, context.feature_columns, params)
+            d_valid = _pooled_matrix(xgb, valid_inputs, context.feature_columns, params, ref=d_fit)
         else:
             target, active = _standardized_targets(train_dates, label, ranked)
             valid_target, valid_active = _standardized_targets(valid_dates, y_valid, ranked)
@@ -314,7 +334,7 @@ class XGBoostCrossSectionICModel(AlphaModel):
             candidate = dict(study.best_params)
             rounds = candidate.pop("n_estimators")
             objective = _PooledPearsonObjective(np.concatenate([label, y_valid]), objective_params, device)
-            d_final = _pooled_matrix(xgb, [(train_data, label), (valid_data, y_valid)],
+            d_final = _pooled_matrix(xgb, train_inputs + valid_inputs,
                                      context.feature_columns, params)
             best_model = xgb.train({**params, **candidate}, d_final, num_boost_round=rounds,
                                    obj=objective, verbose_eval=False)

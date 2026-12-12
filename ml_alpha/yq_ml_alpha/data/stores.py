@@ -54,7 +54,9 @@ def read_minute(root: str | Path, trade_date: int, columns: Iterable[str], *,
         require_hdfs_input(path)
     values = list(columns)
     requested = [*MINUTE_KEY_COLUMNS, *values]
-    frame = data_io.read_projected_frame(path, requested, required=requested)
+    from yq_ml_alpha.output.parquet_reader import transient_parquet_tables
+    with transient_parquet_tables():
+        frame = data_io.read_projected_frame(path, requested, required=requested, pre_buffer=require_hdfs)
     validate_minute_keys(frame, trade_date, path)
     return frame.astype({"trade_date": "int32", **dict.fromkeys(values, "float32")})
 

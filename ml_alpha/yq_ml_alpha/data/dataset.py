@@ -136,6 +136,13 @@ class DatasetBuilder:
             raise ValueError("futures sector IC preprocessing requires the window's fitted directions")
         if dates and include_label and self.minute_frame and self.feature_provider.require_hdfs:
             require_hdfs_input(self.config.label.root)
+            if (self.future_sector_ic is None and label_columns_by_date is None
+                    and self.config.model.params.get("correlation") == "pooled_ic"
+                    and getattr(load_model_class(self.config.model.class_path), "minute_blocks", False)):
+                from yq_ml_alpha.data.minute_blocks import load_minute_blocks
+                frame, blocks = load_minute_blocks(self, dates, split_name)
+                return DatasetBundle(frame, self.feature_provider.feature_columns, self.config.label.id,
+                                     tensors={"features": blocks})
         graph_tensor = isinstance(self.feature_provider, DailySequenceProvider)
         lazy_tensor = isinstance(self.feature_provider, (DerivedChipAgeProvider, DailySequenceProvider))
         if label_columns_by_date is not None and (not graph_tensor or not include_label):

@@ -66,7 +66,7 @@ tags = ["e2e", "DFZQ", "diversify", "price_volume", "gru", "domain_adversarial",
 [[factors]]
 factor_id = "abcm1_daily"
 config = "factors/abcm1_daily.toml"
-tags = ["e2e", "DFZQ", "abcm1", "rawbar", "barra", "adaptive_graph", "mse_loss", "deprecated"]
+tags = ["e2e", "DFZQ", "abcm1", "rawbar", "barra", "adaptive_graph", "mse_loss"]
 
 [[factors]]
 factor_id = "adwm_model3_daily"
@@ -101,7 +101,7 @@ tags = ["e2e", "HYZQ", "cmm", "week", "momentum", "reversal", "ic_loss", "cmm_we
 [[factors]]
 factor_id = "stylenet_daily"
 config = "factors/stylenet_daily.toml"
-tags = ["e2e", "HYZQ", "stylenet", "rawbar", "style_rotation", "mse_loss", "deprecated", "stylenet_daily"]
+tags = ["e2e", "HYZQ", "stylenet", "rawbar", "style_rotation", "mse_loss", "stylenet_daily"]
 
 [[factors]]
 factor_id = "risk_attention_daily"
@@ -146,7 +146,7 @@ tags = ["e2e", "DFZQ", "resnet_gru", "week", "adversarial", "orthogonal", "mse_l
 [[factors]]
 factor_id = "resnet_gru_msnew_adv"
 config = "factors/resnet_gru_msnew_adv.toml"
-tags = ["e2e", "DFZQ", "resnet_gru", "msnew", "adversarial", "orthogonal", "mse_loss", "deprecated", "resnet_gru_msnew_adv"]
+tags = ["e2e", "DFZQ", "resnet_gru", "msnew", "adversarial", "orthogonal", "mse_loss", "resnet_gru_msnew_adv"]
 
 [[factors]]
 factor_id = "rawbar_multi_gru"
@@ -181,12 +181,12 @@ tags = ["e2e", "GLMSZQ", "fundamental", "price_volume", "barra", "ranking", "lig
 [[factors]]
 factor_id = "LSTM_DA"
 config = "factors/LSTM_DA.toml"
-tags = ["e2e", "MSZQ", "rawbar", "lstm", "doubleadapt", "online_learning", "deprecated", "LSTM_DA"]
+tags = ["e2e", "MSZQ", "rawbar", "lstm", "doubleadapt", "online_learning", "LSTM_DA"]
 
 [[factors]]
 factor_id = "struct_learning"
 config = "factors/struct_learning.toml"
-tags = ["e2e", "MSZQ", "rawbar", "visibility_graph", "darnn", "caan", "classification", "deprecated", "struct_learning"]
+tags = ["e2e", "MSZQ", "rawbar", "visibility_graph", "darnn", "caan", "classification", "struct_learning"]
 
 [[factors]]
 factor_id = "visibility_graph_cnn_60d"
@@ -281,7 +281,7 @@ tags = ["e2e", "DFZQ", "analyst", "text", "rptf", "title_only", "daily_rolling",
 [[factors]]
 factor_id = "report_asas_title"
 config = "factors/report_asas_title.toml"
-tags = ["e2e", "DFZQ", "analyst", "text", "asas", "title_only", "daily_rolling", "deprecated", "report_asas_title"]
+tags = ["e2e", "DFZQ", "analyst", "text", "asas", "title_only", "daily_rolling", "report_asas_title"]
 
 [[factors]]
 factor_id = "kd_ensemble"
@@ -296,7 +296,7 @@ tags = ["e2e", "HCZQ", "rawbar", "gru", "ic", "rawbar_gru50_hczq"]
 [[factors]]
 factor_id = "rawbar_gru3_hczq"
 config = "factors/rawbar_gru3_hczq.toml"
-tags = ["e2e", "HCZQ", "rawbar", "gru", "classification", "deprecated", "rawbar_gru3_hczq"]
+tags = ["e2e", "HCZQ", "rawbar", "gru", "classification", "rawbar_gru3_hczq"]
 
 [[factors]]
 factor_id = "rawbar_gru_hybrid_hczq"
@@ -491,19 +491,19 @@ tags = ["e2e", "GSZQ", "price_volume", "minute", "fingerprint", "deprecated", "p
 [[factors]]
 factor_id = "siglip_chip_daily"
 config = "factors/siglip_chip_daily.toml"
-tags = ["e2e", "SWHYZQ", "siglip", "kline_image", "chip", "ridge", "deprecated", "siglip_chip_daily"]
+tags = ["e2e", "SWHYZQ", "siglip", "kline_image", "chip", "ridge", "siglip_chip_daily"]
 
 [[factors]]
 factor_id = "siglip_fusion_gru_daily"
 config = "factors/siglip_fusion_gru_daily.toml"
-tags = ["e2e", "SWHYZQ", "siglip", "kline_image", "feature_fusion", "gru", "deprecated", "siglip_fusion_gru_daily"]
+tags = ["e2e", "SWHYZQ", "siglip", "kline_image", "feature_fusion", "gru", "siglip_fusion_gru_daily"]
 
 [[factors]]
 factor_id = "siglip_fusion_lgbm_daily"
 config = "factors/siglip_fusion_lgbm_daily.toml"
-tags = ["e2e", "SWHYZQ", "siglip", "kline_image", "feature_fusion", "lightgbm", "deprecated", "siglip_fusion_lgbm_daily"]
+tags = ["e2e", "SWHYZQ", "siglip", "kline_image", "feature_fusion", "lightgbm", "siglip_fusion_lgbm_daily"]
 
 [[factors]]
 factor_id = "siglip_kline_daily"
 config = "factors/siglip_kline_daily.toml"
-tags = ["e2e", "SWHYZQ", "siglip", "kline_image", "ridge", "deprecated", "siglip_kline_daily"]
+tags = ["e2e", "SWHYZQ", "siglip", "kline_image", "ridge", "siglip_kline_daily"]

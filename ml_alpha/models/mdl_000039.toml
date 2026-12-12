@@ -1,7 +1,6 @@
 run_id = "mdl_000039"
 alpha_id = "mdl_000039"
 data_root = "data"
-output_root = "data/models/stock_v2"
 data_version = "dfq_tra2_formal_factors_cne6_v1"
 
 [dates]
@@ -59,7 +58,6 @@ write_window_summary = true
 [model]
 name = "dfq_tra2"
 class = "yq_ml_alpha.models.tra_model.TRAAlphaModel"
-artifact_dir = "data/model_workspace/mdl_000043/rolling60m_5d_vwap10d/artifacts"
 
 [model.params]
 sequence_length = 60

@@ -1,7 +1,6 @@
 run_id = "mdl_000024"
 alpha_id = "mdl_000024"
 data_root = "data"
-output_root = "data/models"
 
 [dates]
 train = [20160101, 20260331]
@@ -46,7 +45,6 @@ include_model_generated = true
 sequence_length = 40
 
 [materialize]
-cache_dir = "data/model_workspace/mdl_000024/cache"
 predict_batch_size = 20
 
 [diagnostics]
@@ -59,7 +57,6 @@ write_window_summary = true
 [model]
 name = "heterogeneous_gnn_gru_ranker"
 class = "yq_ml_alpha.models.graph_temporal_model.GraphTemporalAlphaModel"
-artifact_dir = "data/model_workspace/mdl_000024/rolling60m_5d_vwap10d/artifacts"
 
 [model.params]
 relation_root = "data/derived/stock/relations"

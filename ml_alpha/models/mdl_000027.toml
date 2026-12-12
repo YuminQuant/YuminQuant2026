@@ -3,7 +3,6 @@
 run_id = "mdl_000027"
 alpha_id = "mdl_000027"
 data_root = "data"
-output_root = "data/models/stock_v2"
 
 [dates]
 train = [20160101, 20260331]
@@ -45,7 +44,6 @@ columns = "__all__"
 include_model_generated = true
 
 [materialize]
-cache_dir = "data/model_workspace/mdl_000029/cache"
 predict_batch_size = 20
 
 [diagnostics]
@@ -58,7 +56,6 @@ write_window_summary = true
 [model]
 name = "ordinal_nn_sw"
 class = "yq_ml_alpha.models.ordinal_model.OrdinalAlphaModel"
-artifact_dir = "data/model_workspace/mdl_000029/rolling60m_5d_vwap10d/artifacts"
 
 [model.params]
 hidden_size = 64

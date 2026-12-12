@@ -1,7 +1,6 @@
 run_id = "mdl_000042"
 alpha_id = "mdl_000042"
 data_root = "data"
-output_root = "data/models"
 
 [dates]
 train = [20160101, 20260331]
@@ -116,7 +115,6 @@ write_window_summary = true
 [model]
 name = "ridge"
 class = "yq_ml_alpha.models.regularized_linear_model.RidgeAlphaModel"
-artifact_dir = "data/model_workspace/mdl_000042/ridge_e2e_price_volume/artifacts"
 
 [model.params]
 solver = "auto"

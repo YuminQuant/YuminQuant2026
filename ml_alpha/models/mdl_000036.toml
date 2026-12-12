@@ -2,7 +2,6 @@
 run_id = "mdl_000036"
 alpha_id = "mdl_000036"
 data_root = "data"
-output_root = "data/models/stock_v2"
 data_version = "huatai_stock_transformer_local_factors_v1"
 
 [dates]
@@ -64,7 +63,6 @@ write_window_summary = true
 [model]
 name = "stock_transformer"
 class = "yq_ml_alpha.models.stock_transformer_model.StockTransformerAlphaModel"
-artifact_dir = "data/model_workspace/mdl_000038/rolling60m_5d_vwap10d/artifacts"
 
 [model.params]
 sequence_length = 1

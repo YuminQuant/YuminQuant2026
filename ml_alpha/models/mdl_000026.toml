@@ -4,7 +4,6 @@
 run_id = "mdl_000026"
 alpha_id = "mdl_000026"
 data_root = "data"
-output_root = "data/models/stock_v2"
 
 [dates]
 train = [20160101, 20260331]
@@ -46,7 +45,6 @@ columns = "__all__"
 include_model_generated = true
 
 [materialize]
-cache_dir = "data/model_workspace/mdl_000028/cache"
 predict_batch_size = 20
 
 [diagnostics]
@@ -59,7 +57,6 @@ write_window_summary = true
 [model]
 name = "investor_disagreement"
 class = "yq_ml_alpha.models.investor_disagreement_model.InvestorDisagreementAlphaModel"
-artifact_dir = "data/model_workspace/mdl_000028/rolling60m_5d_vwap10d/artifacts"
 
 [model.params]
 n_investors = 50

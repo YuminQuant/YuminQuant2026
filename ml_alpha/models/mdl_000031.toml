@@ -2,7 +2,6 @@
 run_id = "mdl_000031"
 alpha_id = "mdl_000031"
 data_root = "data"
-output_root = "data/models/stock_v2"
 data_version = "huatai_multitask_local_factors_v1"
 
 [dates]
@@ -49,7 +48,6 @@ columns = "__all__"
 include_model_generated = true
 
 [materialize]
-cache_dir = "data/model_workspace/mdl_000033/cache"
 predict_batch_size = 20
 
 [diagnostics]
@@ -62,7 +60,6 @@ write_window_summary = true
 [model]
 name = "multi_task_uw"
 class = "yq_ml_alpha.models.multi_task_model.MultiTaskAlphaModel"
-artifact_dir = "data/model_workspace/mdl_000033/rolling60m_5d_vwap10d/artifacts"
 
 [model.params]
 hidden_size = 256

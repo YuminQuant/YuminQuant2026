@@ -1,7 +1,6 @@
 run_id = "mdl_000041"
 alpha_id = "mdl_000041"
 data_root = "data"
-output_root = "data/models/stock_v2"
 data_version = "hazq_dam_gat_factor_groups_v1"
 
 [dates]
@@ -65,7 +64,6 @@ write_window_summary = true
 [model]
 name = "hazq_dam_gat"
 class = "yq_ml_alpha.models.dam_gat_model.DamGatAlphaModel"
-artifact_dir = "data/model_workspace/mdl_000041/artifacts"
 
 [model.params]
 fusion_width = 4

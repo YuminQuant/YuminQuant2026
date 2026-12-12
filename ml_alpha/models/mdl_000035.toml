@@ -2,7 +2,6 @@
 run_id = "mdl_000035"
 alpha_id = "mdl_000035"
 data_root = "data"
-output_root = "data/models/stock_v2"
 data_version = "htzq61_events_v1"
 
 [dates]
@@ -62,7 +61,6 @@ write_window_summary = true
 [model]
 name = "event_xgboost"
 class = "yq_ml_alpha.models.event_xgb_model.EventXGBoostAlphaModel"
-artifact_dir = "data/model_workspace/mdl_000037/rolling60m_5d_vwap10d/artifacts"
 
 [model.params]
 # Multiclass XGBoost: 600 boosting rounds, three individual trees per round.

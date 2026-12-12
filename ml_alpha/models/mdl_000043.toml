@@ -1,7 +1,6 @@
 run_id = "mdl_000043"
 alpha_id = "mdl_000043"
 data_root = "data"
-output_root = "data/models"
 
 [dates]
 train = [20160101, 20260331]
@@ -399,7 +398,6 @@ predict_batch_size = 20
 [model]
 name = "xgboost_optuna"
 class = "yq_ml_alpha.models.xgb_optuna_model.XGBoostOptunaAlphaModel"
-artifact_dir = "data/model_workspace/mdl_000043/xgb_manual_price_volume/artifacts"
 
 [model.params]
 objective = "reg:squarederror"

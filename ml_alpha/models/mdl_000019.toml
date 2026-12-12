@@ -1,7 +1,6 @@
 run_id = "mdl_000019"
 alpha_id = "mdl_000019"
 data_root = "data"
-output_root = "data/models"
 
 [dates]
 train = [20160101, 20260331]
@@ -43,13 +42,11 @@ columns = "__all__"
 include_model_generated = true
 
 [materialize]
-cache_dir = "data/model_workspace/mdl_000019/cache"
 predict_batch_size = 20
 
 [model]
 name = "lstm"
 class = "yq_ml_alpha.models.sequence_model.LSTMAlphaModel"
-artifact_dir = "data/model_workspace/mdl_000019/rolling60m_5d_vwap10d/artifacts"
 
 [model.params]
 sequence_length = 5

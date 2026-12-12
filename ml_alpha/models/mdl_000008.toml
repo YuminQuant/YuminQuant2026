@@ -3,7 +3,6 @@
 run_id = "mdl_000008"
 alpha_id = "mdl_000008"
 data_root = "data"
-output_root = "data/models"
 
 [dates]
 train = [20160101, 20260331]
@@ -45,7 +44,6 @@ columns = "__all__"
 include_model_generated = true
 
 [materialize]
-cache_dir = "data/model_workspace/mdl_000008/cache"
 predict_batch_size = 20
 
 [diagnostics]
@@ -58,7 +56,6 @@ write_window_summary = true
 [model]
 name = "sgd_modified_huber"
 class = "yq_ml_alpha.models.classical_model.SGDModifiedHuberAlphaModel"
-artifact_dir = "data/model_workspace/mdl_000008/rolling60m_5d_vwap10d/artifacts"
 
 [model.params]
 alpha = 1.0

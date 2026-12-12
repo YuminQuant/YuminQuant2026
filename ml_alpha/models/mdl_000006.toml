@@ -3,7 +3,6 @@
 run_id = "mdl_000006"
 alpha_id = "mdl_000006"
 data_root = "data"
-output_root = "data/models"
 
 [dates]
 train = [20160101, 20260331]
@@ -45,7 +44,6 @@ columns = "__all__"
 include_model_generated = true
 
 [materialize]
-cache_dir = "data/model_workspace/mdl_000006/cache"
 predict_batch_size = 20
 
 [diagnostics]
@@ -58,7 +56,6 @@ write_window_summary = true
 [model]
 name = "logistic"
 class = "yq_ml_alpha.models.classical_model.LogisticRegressionAlphaModel"
-artifact_dir = "data/model_workspace/mdl_000006/rolling60m_5d_vwap10d/artifacts"
 
 [model.params]
 C = 0.001

@@ -2,7 +2,6 @@
 run_id = "mdl_000033"
 alpha_id = "mdl_000033"
 data_root = "data"
-output_root = "data/models/stock_v2"
 data_version = "analyst_coverage_gat_local_factors_v1"
 
 [dates]
@@ -62,7 +61,6 @@ write_window_summary = true
 [model]
 name = "analyst_coverage_gat"
 class = "yq_ml_alpha.models.analyst_coverage_gat_model.AnalystCoverageGATAlphaModel"
-artifact_dir = "data/model_workspace/mdl_000035/rolling60m_5d_vwap10d/artifacts"
 
 [model.params]
 sequence_length = 1

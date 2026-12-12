@@ -1,7 +1,6 @@
 run_id = "mdl_000023"
 alpha_id = "mdl_000023"
 data_root = "data"
-output_root = "data/models"
 
 [dates]
 train = [20160101, 20260331]
@@ -43,7 +42,6 @@ columns = "__all__"
 include_model_generated = true
 
 [materialize]
-cache_dir = "data/model_workspace/mdl_000023/cache"
 predict_batch_size = 20
 
 [diagnostics]
@@ -56,7 +54,6 @@ write_window_summary = true
 [model]
 name = "adaptive_single_gate"
 class = "yq_ml_alpha.models.adaptive_gate_model.AdaptiveGateAlphaModel"
-artifact_dir = "data/model_workspace/mdl_000023/rolling60m_5d_vwap10d/artifacts"
 
 [model.params]
 hidden_size = 64

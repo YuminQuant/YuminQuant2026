@@ -251,6 +251,7 @@ pub mod hf_v_fct;
 pub mod high_low_volatility_composite;
 pub mod high_amp_turnover_accel_mean_dev;
 pub mod high_std_rtn_mean;
+pub mod chip_cost_domain_composite;
 pub mod holding_ret;
 pub mod holding_ret_adj;
 pub mod holding_ret_adj_minus_2pct;

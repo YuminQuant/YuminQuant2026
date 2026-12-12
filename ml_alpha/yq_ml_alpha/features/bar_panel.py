@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 
 from yq_ml_alpha.config import _project_path
+from yq_ml_alpha.data.daily_tensor_sequence import shared_prediction_day
 from yq_ml_alpha.data.stores import is_all_column_request, read_daily, read_keyed_daily
 from yq_ml_alpha.features.base import FeatureProvider
 from yq_ml_alpha.features.market_bars import derived_minute_free_float_turnover
@@ -105,7 +106,16 @@ class BarPanelProvider(FeatureProvider):
     @contextmanager
     def _prefetch_prepared_sessions(self, dates):
         missing = [date for date in dates if date not in self._session_cache]
-        with closing(data_io.ordered_io_map(self._read_prepared_session, missing, root=self.root)) as reads:
+        # Filtering and per-window scaling happen later. Only the prepared
+        # session is immutable across factors and different lookbacks.
+        key = (type(self)._read_prepared_session, self.root, self.source_frequency, self.bar_size,
+               tuple(self.output_features), self.strict, getattr(self, "adj_root", None),
+               getattr(self, "daily_basic_root", None))
+
+        def read(date):
+            return shared_prediction_day((key, date), lambda: self._read_prepared_session(date))
+
+        with closing(data_io.ordered_io_map(read, missing, root=self.root)) as reads:
             for date, session in zip(missing, reads):
                 self._cache_put(date, session)
         yield

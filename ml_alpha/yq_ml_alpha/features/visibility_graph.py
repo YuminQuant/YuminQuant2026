@@ -6,34 +6,17 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from yq_ml_alpha.data.daily_tensor_sequence import DailyTensorSequence
-from yq_ml_alpha.data.stores import read_keyed_daily
 from yq_ml_alpha.features.bar_panel import BarTensorWindow
 from yq_ml_alpha.features.base import FeatureProvider
+from yq_ml_alpha.features.chart_history import CHART_COLUMNS as COLUMNS, AdjustedChartHistory
 from yq_ml_alpha.output import artifact_io
 
 
-COLUMNS = ("open", "high", "low", "close", "vol", "amount")
 GRAPH_KEY = "visibility_graph"
 
 
 def packed_width(length):
     return (length * (length - 1) // 2 + 7) // 8
-
-
-class _AdjustedDailyHistory(DailyTensorSequence):
-    daily_array_dtype = np.dtype("float64")
-    cache_window_alignment = False
-
-    def _load_day(self, date):
-        bars = read_keyed_daily(self.root, date, COLUMNS).set_index("ts_code")
-        adj = read_keyed_daily(self.root.parent / "adj_factor", date, ["adj_factor"])
-        factor = adj.set_index("ts_code")["adj_factor"].reindex(bars.index).to_numpy(dtype=np.float64, na_value=np.nan)
-        values = bars[list(COLUMNS)].to_numpy(dtype=np.float64, na_value=np.nan, copy=True)
-        values[:, :4] *= factor[:, None]
-        keep = (np.isfinite(values).all(axis=1) & (values[:, :4] > 0).all(axis=1)
-                & (values[:, 4:] >= 0).all(axis=1) & (factor > 0))
-        return pd.DataFrame(values[keep], index=bars.index[keep], columns=list(COLUMNS))
 
 
 class RollingVisibility:
@@ -75,29 +58,29 @@ class RollingVisibility:
                 graph[shared_rows, offset:offset + copied] = previous_graph[
                     previous_rows, prior_start:prior_start + copied
                 ]
-                self._append(graph, peaks, bars, left, shared_rows, offset, end, copied,
-                             previous_peaks[previous_rows, left + shift])
+                # Extend only the new days. A single running maximum per stock
+                # replaces the full array of cumulative slopes on this hot path.
+                peak = previous_peaks[previous_rows, left + shift]
+                anchor = bars[shared_rows, left]
+                for lag in range(copied, end - offset):
+                    slope = (bars[shared_rows, left + 1 + lag] - anchor) / self.lags[lag]
+                    graph[shared_rows, offset + lag] = slope > peak
+                    np.maximum(peak, slope, out=peak)
+                peaks[shared_rows, left] = peak
                 rows = fresh_rows
+                if not len(rows):
+                    continue
             else:
                 rows = slice(None)
-            self._append(graph, peaks, bars, left, rows, offset, end, 0, None)
+            # Fresh stocks and left endpoints have no reusable edge history.
+            slopes = bars[rows, left + 1:] - bars[rows, left:left + 1]
+            slopes /= self.lags[:end - offset][None, :, None]
+            prior = np.maximum.accumulate(slopes, axis=1)
+            graph[rows, offset] = True
+            graph[rows, offset + 1:end] = slopes[:, 1:] > prior[:, :-1]
+            peaks[rows, left] = prior[:, -1]
         self.previous = (position, symbols, graph, peaks)
-        return np.packbits(graph.swapaxes(1, 2), axis=2, bitorder="little")
-
-    def _append(self, graph, peaks, bars, left, rows, offset, end, copied, seed):
-        if isinstance(rows, np.ndarray) and not len(rows):
-            return
-        slopes = bars[rows, left + 1 + copied:] - bars[rows, left:left + 1]
-        slopes /= self.lags[copied:end - offset][None, :, None]
-        prior = np.maximum.accumulate(slopes, axis=1)
-        if seed is not None:
-            np.maximum(prior, seed[:, None], out=prior)
-        out = graph[rows, offset + copied:end]
-        out[:, 0] = True if seed is None else slopes[:, 0] > seed
-        out[:, 1:] = slopes[:, 1:] > prior[:, :-1]
-        if isinstance(rows, np.ndarray):
-            graph[rows, offset + copied:end] = out
-        peaks[rows, left] = prior[:, -1]
+        return np.packbits(np.ascontiguousarray(graph.swapaxes(1, 2)), axis=2, bitorder="little")
 
 
 class VisibilityGraphProvider(FeatureProvider):
@@ -112,7 +95,7 @@ class VisibilityGraphProvider(FeatureProvider):
         if (list(config.features.columns) != list(COLUMNS) or self.lookback_sessions < 16
                 or self.min_listed_sessions < 1):
             raise ValueError("visibility graphs require daily OHLC, volume and amount, with valid session counts")
-        self.sequence = _AdjustedDailyHistory(self.root, COLUMNS, (len(COLUMNS),), self.lookback_sessions)
+        self.sequence = AdjustedChartHistory(self.root, self.lookback_sessions)
         self.visibility = RollingVisibility(self.lookback_sessions)
         self.stock_path = config.data_root / "chn_stock_data/info/stock_basic.parquet"
         self.listings = None
@@ -166,7 +149,10 @@ class VisibilityGraphProvider(FeatureProvider):
         if symbols.empty:
             return self.empty_tensor_window(trade_date)
         window = self.sequence.prepare_window(trade_date, symbols)
-        bars = np.stack([self.sequence.daily_values(day)[rows] for day, rows in window], axis=1)
+        bars = np.empty((len(window), len(symbols), len(COLUMNS)), dtype=self.sequence.daily_array_dtype)
+        for step, (day, rows) in enumerate(window):
+            np.take(self.sequence.daily_values(day), rows, axis=0, out=bars[step], mode="clip")
+        bars = bars.swapaxes(0, 1)
         graphs = self.visibility.pack(position, symbols, bars)
         frame = pd.DataFrame({"trade_date": trade_date, "ts_code": symbols})
         tensors, columns = self._window_inputs(graphs, bars)

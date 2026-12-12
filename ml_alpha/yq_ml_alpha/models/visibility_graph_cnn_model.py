@@ -45,20 +45,20 @@ class VisibilityGraphCNN(BarPanelAlphaModel):
                     if isinstance(layer, (nn.Conv2d, nn.Linear)):
                         nn.init.xavier_uniform_(layer.weight)
                         nn.init.zeros_(layer.bias)
-                upper = torch.triu_indices(length, length, offset=1)
-                forward = upper[0] * length + upper[1]
-                reverse = upper[1] * length + upper[0]
-                self.register_buffer("upper_positions", forward, persistent=False)
-                self.register_buffer("lower_positions", reverse, persistent=False)
-                self.register_buffer("shifts", torch.arange(8, dtype=torch.uint8), persistent=False)
+                # Both directions read the same packed bit. The diagonal mask stays zero.
+                left, right = torch.triu_indices(length, length, offset=1)
+                edges = torch.arange(len(left))
+                offsets = torch.zeros((length, length), dtype=torch.long)
+                masks = torch.zeros((length, length), dtype=torch.uint8)
+                offsets[left, right] = offsets[right, left] = edges // 8
+                masks[left, right] = masks[right, left] = (1 << (edges % 8)).to(torch.uint8)
+                self.register_buffer("byte_offsets", offsets.flatten(), persistent=False)
+                self.register_buffer("bit_masks", masks.flatten(), persistent=False)
 
             def adjacency(self, packed):
-                bits = ((packed.unsqueeze(-1) >> self.shifts) & 1).flatten(2)
-                edges = bits[:, :, :self.upper_positions.numel()].to(dtype=self.head.weight.dtype)
-                matrix = edges.new_zeros((len(edges), len(COLUMNS), length * length))
-                matrix.index_copy_(2, self.upper_positions, edges)
-                matrix.index_copy_(2, self.lower_positions, edges)
-                return matrix.reshape(len(edges), len(COLUMNS), length, length)
+                matrix = packed.index_select(2, self.byte_offsets)
+                matrix.bitwise_and_(self.bit_masks).ne_(0)
+                return matrix.view(len(packed), len(COLUMNS), length, length).to(self.head.weight.dtype)
 
             def logits(self, packed):
                 return self.head(self.encoder(self.adjacency(packed)).flatten(1))

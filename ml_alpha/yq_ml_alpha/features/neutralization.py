@@ -13,6 +13,7 @@ import pandas as pd
 from yq_ml_alpha.config import PROJECT_ROOT, _tomllib
 from yq_ml_alpha.data.stores import read_keyed_daily
 from yq_ml_alpha.features.industry_membership import IndustryMembership, read_citic_membership
+from yq_ml_alpha.features.transforms import _zscore_series
 from yq_ml_alpha.output import artifact_io
 
 
@@ -203,6 +204,14 @@ def _apply_prepared_daily(frame, score, sector, columns, *, python_only=False):
             labels = None if membership is None else membership.indices(stocks, int(date))
             result[rows] = regress(values[rows], aligned, labels)
     return pd.Series(result, index=score.index)
+
+
+def neutralized_label_frame(frame: pd.DataFrame, label: str, spec: str) -> pd.DataFrame:
+    """Regress once per split via the native daily API, then scale each date's observed residuals."""
+    residual = apply_rust_neutralization(frame, frame[label], spec)
+    result = frame.copy(deep=False)
+    result[label] = residual.groupby(frame["trade_date"], sort=False).transform(_zscore_series)
+    return result
 
 
 def apply_rust_neutralization(data: pd.DataFrame, score: pd.Series, spec: str) -> pd.Series:

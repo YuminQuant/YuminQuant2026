@@ -8,7 +8,7 @@ import json
 import numpy as np
 import pandas as pd
 
-from yq_ml_alpha.data.daily_tensor_sequence import DailyTensorSequence
+from yq_ml_alpha.data.daily_tensor_sequence import DailyTensorSequence, shared_prediction_day
 from yq_ml_alpha.data.filters import TradeFilters
 from yq_ml_alpha.data.stores import read_daily, read_keyed_daily
 from yq_ml_alpha.data.universe import Universe
@@ -28,13 +28,19 @@ class FundamentalLfqHistory(DailyTensorSequence):
         self.normalization = params.get("normalization", "raw")
         if self.normalization not in {"raw", "zscore", "mad5_zscore"}:
             raise ValueError("invalid fundamental LFQ input normalization")
-        # Numeric zero and missing source values remain distinguishable.
-        inputs = self.fundamental_columns = self.metrics + [f"{column}__missing" for column in self.metrics]
+        self.include_missing_indicators = params.get("include_missing_indicators", True)
+        if not isinstance(self.include_missing_indicators, bool):
+            raise ValueError("include_missing_indicators must be a boolean")
+        inputs = self.fundamental_columns = self.metrics.copy()
+        if self.include_missing_indicators:
+            inputs.extend(f"{column}__missing" for column in self.metrics)
         super().__init__(config.features.root, inputs, (len(inputs),),
                          length=int(config.model.params["sequence_length"]))
         self.filters = TradeFilters(config.filters, config.data_root)
         self.early_filters = TradeFilters(replace(config.filters, exclude_st=False), config.data_root)
         self.universe = Universe(config.universe.id, config.data_root)
+        self.metric_key = (self.root, tuple(self.metrics), config.data_root, config.universe.id,
+                           repr(config.filters), self.normalization)
 
     def window_dates(self, date):
         window = super().window_dates(date)
@@ -46,6 +52,18 @@ class FundamentalLfqHistory(DailyTensorSequence):
         return self.prefetch_sources(sorted({day for date in dates for day in self.window_dates(date)}))
 
     def _load_day(self, date):
+        # The 56 metrics are identical across branches. Only some consumers
+        # append missingness, and style consumers add columns to their own frame.
+        key = ("lfq", self.metric_key, date)
+        index, output, missing = shared_prediction_day(key, lambda: self._metrics_day(date))
+        if self.include_missing_indicators:
+            output = shared_prediction_day(
+                ("lfq_with_flags", self.metric_key, date),
+                lambda: np.ascontiguousarray(np.concatenate((output, missing), axis=1)),
+            )
+        return pd.DataFrame(output, index=index, columns=self.fundamental_columns, copy=False)
+
+    def _metrics_day(self, date):
         frame = read_daily(self.root, date, self.metrics, required=self.metrics)
         if (frame.empty or frame.ts_code.isna().any() or frame.ts_code.duplicated().any()
                 or not frame.trade_date.eq(date).all()):
@@ -53,15 +71,11 @@ class FundamentalLfqHistory(DailyTensorSequence):
         filters = self.filters if date >= 20160101 else self.early_filters
         frame = filters.apply(self.universe.filter(frame, date), date)
         values = frame[self.metrics].to_numpy(dtype=np.float32, copy=False)
-        valid = np.isfinite(values)
-        output = np.empty((len(frame), len(self.fundamental_columns)), dtype=np.float32)
         if self.normalization == "raw":
-            output[:, :len(self.metrics)] = np.where(valid, values, 0)
+            output = np.where(np.isfinite(values), values, 0)
         else:
-            output[:, :len(self.metrics)] = zscore_observed(values, mad5=self.normalization == "mad5_zscore")
-        output[:, len(self.metrics):] = ~valid
-        return pd.DataFrame(output, index=pd.Index(frame.ts_code, name="ts_code"),
-                            columns=self.fundamental_columns, copy=False)
+            output = zscore_observed(values, mad5=self.normalization == "mad5_zscore")
+        return pd.Index(frame.ts_code, name="ts_code"), np.ascontiguousarray(output), ~np.isfinite(values)
 
 
 class FundamentalLfqProvider(DailySequenceProvider):
@@ -83,7 +97,8 @@ class FundamentalLfqProvider(DailySequenceProvider):
                 raise FileNotFoundError(f"missing fundamental LFQ manifest: {path}; run derive-fundamental-lfq")
             if json.loads(artifact_io.read_text(path, encoding="utf-8")) != expected:
                 raise ValueError(f"incompatible fundamental LFQ dataset manifest: {path}")
-            self._manifest = {**expected, "missing_input": "zero_with_indicators"}
+            missing = "zero_with_indicators" if self.sequence.include_missing_indicators else "zero"
+            self._manifest = {**expected, "missing_input": missing}
             if self.sequence.normalization != "raw":
                 self._manifest["model_input_normalization"] = self.sequence.normalization
         return self._manifest

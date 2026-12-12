@@ -1,17 +1,18 @@
-"""DFQ variational Neural ODE alpha on historical formal-factor sequences."""
+"""DFQ variational Neural ODE alpha on daily price and volume histories."""
 from __future__ import annotations
 
 from yq_ml_alpha.data.training_sections import labeled_sections
 from yq_ml_alpha.output import artifact_io
 
 from collections import deque
+from dataclasses import replace
 from pathlib import Path
 from time import perf_counter
 
 import numpy as np
 import pandas as pd
 
-from yq_ml_alpha.features.transforms import _zscore_series
+from yq_ml_alpha.features.neutralization import neutralized_label_frame
 from yq_ml_alpha.models.torch_support import _release_torch_memory
 from yq_ml_alpha.models.torch_support import (
     TorchAlphaModel,
@@ -23,10 +24,10 @@ from yq_ml_alpha.models.torch_support import (
 
 
 def _params(raw):
-    params = dict(sequence_length=30, hidden_size=128, num_layers=2, latent_size=64,
+    params = dict(label_neutralize="barra:SIZE+sector", sequence_length=30, hidden_size=128, num_layers=2, latent_size=64,
                   dynamics_size=128, ode_substeps=1, checkpoint_ode=True,
-                  reconstruction_weight=1.0, kl_weight=0.001, epochs=200,
-                  patience=20, average_epochs=5, batch_size=3000,
+                  reconstruction_weight=1.0, kl_weight=0.001, epochs=100,
+                  patience=10, average_epochs=5, batch_size=5000,
                   lr=0.0001, weight_decay=0.0, min_delta=1e-8, seed=42, device="auto")
     unknown = set(raw).difference(params)
     if unknown:
@@ -99,7 +100,7 @@ def build_neural_ode(nn, input_size, params):
         def _observation_nll(self, state, observed):
             mean = self.observation_mean(state)
             logvar = self.observation_logvar(state).clamp(-8.0, 8.0)
-            # Full Gaussian negative log likelihood; average over factor dimensions.
+            # Full Gaussian negative log likelihood; average over feature dimensions.
             return (0.5 * (np.log(2.0 * np.pi) + logvar
                            + (observed - mean).square() * torch.exp(-logvar))).mean(dim=1)
 
@@ -110,7 +111,7 @@ def build_neural_ode(nn, input_size, params):
 
         def forward(self, x, with_losses=False):
             if x.ndim != 3 or tuple(x.shape[1:]) != (params["sequence_length"], input_size):
-                raise ValueError("NeuralODE expects [stocks, configured sessions, input factors]")
+                raise ValueError("NeuralODE expects [stocks, configured sessions, daily features]")
             _, hidden = self.encoder(x)
             mean = self.posterior_mean(hidden[-1])
             logvar = self.posterior_logvar(hidden[-1]).clamp(-10.0, 10.0)
@@ -138,8 +139,7 @@ def build_neural_ode(nn, input_size, params):
 
 
 def _target(rows, column):
-    raw = pd.to_numeric(rows[column], errors="coerce")
-    return _zscore_series(raw).to_numpy(dtype=np.float32)
+    return rows[column].to_numpy(dtype=np.float32)
 
 
 class NeuralODEAlphaModel(TorchAlphaModel):
@@ -148,44 +148,46 @@ class NeuralODEAlphaModel(TorchAlphaModel):
         self.feature_columns = []
 
     def fit(self, train_data, valid_data, context):
-        raise ValueError("NeuralODE requires features.type=factor_sequence and fit_bundle")
+        raise ValueError("NeuralODE requires features.type=diversify_sequence and fit_bundle")
 
     def predict(self, data, context):
-        raise ValueError("NeuralODE requires predict_bundle with factor histories")
+        raise ValueError("NeuralODE requires predict_bundle with daily price and volume histories")
 
     def _source(self, bundle):
         source = bundle.tensor_source
         if (source is None or list(bundle.feature_columns) != self.feature_columns
                 or source.columns != self.feature_columns or source.length != self.params["sequence_length"]
-                or getattr(source, "history_transform", None) != "zscore_clip3"):
-            raise ValueError("NeuralODE requires matching factor histories with history_transform=zscore_clip3")
+                or getattr(source, "history_transform", None) != "mad5_zscore"):
+            raise ValueError("NeuralODE requires matching daily price and volume histories with history_transform=mad5_zscore")
         return source
 
-    def _scores(self, date, rows, source, device):
-        window = source.prepare_window(int(date), rows.ts_code)
-        return self._score_window(int(date), window, len(rows), source, device)
+    def _sections(self, bundle, label):
+        frame = neutralized_label_frame(bundle.frame, label, self.params["label_neutralize"])
+        return labeled_sections(replace(bundle, frame=frame), label, _target, eps=1e-8)
 
-    def _score_window(self, date, window, count, source, device):
+    def _scores(self, date, rows, source, device):
+        return self._score_window(int(date), source.get(int(date), rows.ts_code), device)
+
+    def _score_window(self, date, window, device):
         torch, _ = _torch_modules()
         size = self.params["batch_size"]
-        result = np.empty(count, dtype=np.float32)
-        for index, values in enumerate(source.window_batches(window, count, size)):
+        result = np.empty(len(window), dtype=np.float32)
+        for start in range(0, len(window), size):
+            values = window[start:start + size]
             x = torch.from_numpy(values).to(device)
-            start = index * size
             result[start:start + len(values)] = self.model(x).cpu().numpy()
             del x
         if not np.isfinite(result).all():
             raise ValueError(f"nonfinite NeuralODE scores on {date}")
         return result
 
-    def _evaluate(self, bundle, sections, device):
+    def _evaluate(self, sections, device):
         torch, _ = _torch_modules()
-        source = self._source(bundle)
         self.model.eval()
         metrics = []
         with torch.no_grad():
             for date, (window, target) in sections.items():
-                score = self._score_window(date, window, len(target), source, device)
+                score = self._score_window(date, window, device)
                 metrics.append(float(np.corrcoef(score, target)[0, 1]) if score.std() > 1e-8 else 0.0)
         if not metrics:
             raise ValueError("NeuralODE validation has no usable labeled cross-sections")
@@ -200,19 +202,15 @@ class NeuralODEAlphaModel(TorchAlphaModel):
         source = self._source(train)
         valid_source = self._source(valid)
         if not self.input_dim or train.frame.empty or valid.frame.empty:
-            raise ValueError("NeuralODE requires factors and separate nonempty train/validation partitions")
+            raise ValueError("NeuralODE requires daily inputs and separate nonempty train/validation partitions")
         if train.label_column != context.label_column or valid.label_column != context.label_column:
             raise ValueError("NeuralODE label columns must match context")
         if train.frame.trade_date.max() >= valid.frame.trade_date.min():
             raise ValueError("NeuralODE train/validation dates must be chronological and disjoint")
-        training = labeled_sections(train, context.label_column, _target, eps=1e-8)
-        validation = labeled_sections(valid, context.label_column, _target, eps=1e-8)
-        groups = [(date, source.prepare_window(date, rows.loc[keep, "ts_code"]), target)
-                  for date, (rows, keep, target) in training.items()]
-        validation_windows = {
-            date: (valid_source.prepare_window(date, rows.loc[keep, "ts_code"]), target)
-            for date, (rows, keep, target) in validation.items()
-        }
+        training = self._sections(train, context.label_column)
+        validation = self._sections(valid, context.label_column)
+        groups = source.labeled_windows(training)
+        validation_windows = valid_source.labeled_windows(validation)
         if not groups:
             raise ValueError("NeuralODE training has no usable labeled cross-sections")
         torch, nn = _torch_modules()
@@ -228,15 +226,13 @@ class NeuralODEAlphaModel(TorchAlphaModel):
         try:
             for epoch in range(1, self.params["epochs"] + 1):
                 self.model.train()
-                selected = range(len(groups))
                 total = np.zeros(3, dtype=np.float64)
-                for index in selected:
-                    date, window, target = groups[index]
+                for date, (window, target) in groups.items():
                     optimizer.zero_grad(set_to_none=True)
                     size = self.params["batch_size"]
-                    for chunk, values in enumerate(source.window_batches(window, len(target), size)):
+                    for start in range(0, len(target), size):
+                        values = window[start:start + size]
                         x = torch.from_numpy(values).to(device)
-                        start = chunk * size
                         y = torch.from_numpy(target[start:start + len(values)]).to(device)
                         score, reconstruction, kl = self.model(x, with_losses=True)
                         # Normalize every term by the full date, not by the stock chunk.
@@ -260,7 +256,7 @@ class NeuralODEAlphaModel(TorchAlphaModel):
                 averaged = {name: sum(state[name] for state in recent) / len(recent) for name in live}
                 self.model.load_state_dict(averaged)
                 try:
-                    metric = self._evaluate(valid, validation_windows, device)
+                    metric = self._evaluate(validation_windows, device)
                 finally:
                     self.model.load_state_dict(live)
                 if not np.isfinite(metric):
@@ -270,20 +266,20 @@ class NeuralODEAlphaModel(TorchAlphaModel):
                     best, best_state, stale, best_epoch = metric, averaged, 0, epoch
                 else:
                     stale += 1
-                mse, reconstruction, kl = (total / len(selected)).tolist()
+                mse, reconstruction, kl = (total / len(groups)).tolist()
                 objective = mse + self.params["reconstruction_weight"] * reconstruction + self.params["kl_weight"] * kl
                 self.loss_history.append(dict(
                     window_id=context.artifact_dir.name, epoch=epoch, train_loss=objective,
                     train_mse=mse, train_reconstruction_nll=reconstruction, train_kl=kl,
                     valid_ic=metric, best_ic=best, is_best=improved, stale_epochs=stale,
-                    train_date_count=len(selected), averaged_epochs=len(recent),
+                    train_date_count=len(groups), averaged_epochs=len(recent),
                     elapsed_seconds=perf_counter() - started,
                 ))
                 if context.diagnostics.get("print_epoch", False):
                     print(f"neural_ode window={context.artifact_dir.name} epoch={epoch} "
                           f"loss={objective:.6g} mse={mse:.6g} reconstruction={reconstruction:.6g} "
                           f"kl={kl:.6g} valid_ic={metric:.6g} "
-                          f"dates={len(selected)} average={len(recent)} stale={stale}", flush=True)
+                          f"dates={len(groups)} average={len(recent)} stale={stale}", flush=True)
                 if stale >= self.params["patience"]:
                     break
             self.model.load_state_dict(best_state)
@@ -297,11 +293,11 @@ class NeuralODEAlphaModel(TorchAlphaModel):
             best_epoch=best_epoch, best_valid_ic=best, epochs_run=len(self.loss_history),
             train_rows=len(train.frame), valid_rows=len(valid.frame), train_usable_dates=len(groups),
             loss="return_mse_plus_weighted_gaussian_nll_and_standard_normal_kl",
-            input_transform="daily_zscore_clip3_fill0", label_transform="daily_return_zscore",
+            input_transform="daily_mad5_zscore_fill0", label_transform="daily_neutral_return_zscore",
             prediction="posterior_mean_initial_state_terminal_reconstruction_mlp_no_labels",
             solver="fixed_rk4_normalized_history_grid_discrete_autograd",
             posterior_logvar_bounds=[-10.0, 10.0], observation_logvar_bounds=[-8.0, 8.0],
-            reconstruction_reduction="mean_time_and_factors_then_mean_stocks",
+            reconstruction_reduction="mean_time_and_features_then_mean_stocks",
             kl_reduction="sum_latent_then_mean_stocks",
             checkpoint="best_validation_trailing_epoch_parameter_mean",
         )

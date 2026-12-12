@@ -9,6 +9,7 @@ from typing import NamedTuple
 import numpy as np
 import pandas as pd
 
+from yq_ml_alpha.data.daily_tensor_sequence import shared_prediction_day
 from yq_ml_alpha.data.stores import daily_path, read_daily
 from yq_ml_alpha.features.base import FeatureProvider
 from yq_ml_alpha.features.bar_panel import BarTensorWindow, _feature_columns
@@ -92,10 +93,7 @@ class ResNetPanelProvider(FeatureProvider):
                      f"aligned_rows={len(symbols)} dataset={self.dataset}")
         if symbols.empty:
             return self.empty_tensor_window(trade_date, tensor_key=tensor_key)
-        values = np.empty((len(symbols), self.total_steps, len(self.output_features)), dtype="float64")
-        width = self.steps_per_session
-        for step, session in enumerate(sessions):
-            values[:, step * width:(step + 1) * width] = session.values[session.rows[ids]]
+        values = self._assemble_sessions(history, sessions, ids)
         assembled = perf_counter()
         if self.dataset == "week":
             values, symbols = self._prepare_week_window(values, symbols)
@@ -109,6 +107,13 @@ class ResNetPanelProvider(FeatureProvider):
                      f"normalize_s={perf_counter() - assembled:.3f} rows={len(frame)}")
         return BarTensorWindow(frame, {tensor_key: values},
                                {tensor_key: self.feature_columns}, skipped_nonfinite=int((~finite).sum()))
+
+    def _assemble_sessions(self, history, sessions, ids):
+        values = np.empty((len(ids), self.total_steps, len(self.output_features)), dtype="float64")
+        width = self.steps_per_session
+        for step, session in enumerate(sessions):
+            values[:, step * width:(step + 1) * width] = session.values[session.rows[ids]]
+        return values
 
     def _align_symbols(self, sessions, history, exclude_bj, st_symbols_by_date):
         # IDs created after an older session cannot be present in that session.
@@ -138,7 +143,9 @@ class ResNetPanelProvider(FeatureProvider):
         return values, symbols
 
     def _read_session(self, date):
-        return self._week_session(date) if self.dataset == "week" else self._minute_session(date)
+        key = (type(self), self.root, self.daily_root, self.dataset, tuple(self.output_features), date)
+        load = self._week_session if self.dataset == "week" else self._minute_session
+        return shared_prediction_day(key, lambda: load(date))
 
     def _remember_session(self, date, session):
         self._sessions[date] = session

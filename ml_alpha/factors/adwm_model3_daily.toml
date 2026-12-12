@@ -1,6 +1,6 @@
 factor_id = "adwm_model3_daily"
 data_root = "data"
-data_version = "adwm_model3_daily_v1"
+data_version = "adwm_model3_daily_v2"
 
 [output]
 kind = "factor"
@@ -63,6 +63,7 @@ history_start_date = 20110104
 barra_model = "CNE6"
 barra_columns = ["DIVIDEND_YIELD", "GROWTH", "LIQUIDITY", "MOMENTUM", "QUALITY", "SENTIMENT", "SIZE", "VALUE", "VOLATILITY"]
 normalization = "mad5_zscore"
+include_missing_indicators = false
 
 [materialize]
 predict_batch_size = 20
@@ -80,7 +81,7 @@ class = "yq_ml_alpha.models.adwm_model.ADWMAlphaModel"
 artifact_dir = "data/model_workspace/adwm_model3_daily/artifacts"
 
 [model.params]
-input_size = 121
+input_size = 65
 sequence_length = 120
 hidden_size = 64
 gru_layers = 1

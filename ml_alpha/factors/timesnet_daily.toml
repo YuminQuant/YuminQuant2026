@@ -1,13 +1,18 @@
-# DFQ-TimesNet, local formal-factor inputs.
-run_id = "mdl_000028"
-alpha_id = "mdl_000028"
+factor_id = "timesnet_daily"
 data_root = "data"
-output_root = "data/models/stock_v2"
-data_version = "timesnet_local_factors_v1"
+data_version = "diversify_daily_price_volume_v1"
+
+[output]
+kind = "factor"
+id = "timesnet_daily"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
 
 [dates]
-train = [20160101, 20260331]
-predict = [20210101, 20260424]
+train = [20110101, 20251231]
+predict = [20160101, 20261208]
 
 [sample]
 train_frequency = "5"
@@ -15,14 +20,14 @@ predict_frequency = "daily"
 
 [train_scheme]
 type = "rolling"
-refit_frequency = "quarterly_end"
+refit_frequency = "yearly_end"
 train_lookback = "60m"
 validation_lookback = "3m"
 min_train_days = 500
 
 [label]
-id = "future_vwap_return_10d"
-lookahead_days = 11
+id = "future_vwap_return_20d"
+lookahead_days = 21
 
 [universe]
 id = "mkt_all"
@@ -33,18 +38,22 @@ exclude_st = true
 exclude_bj = true
 
 [preprocess]
-# History normalization is owned by the sequence provider; labels by the model.
 cross_section_transform = "none"
 feature_fill_value = 0.0
 
 [features]
-type = "factor_sequence"
-root = "data/factors/stock/daily"
-columns = "__all__"
+type = "diversify_sequence"
+root = "data/chn_stock_data/daily/pv"
+columns = [
+    "adjusted_open", "adjusted_high", "adjusted_low", "adjusted_close", "adjusted_pre_close",
+    "adjusted_vwap", "volume", "amount", "turnover_rate_f", "log_return", "log_open_return",
+    "log_high_return", "log_low_return", "log_vwap_return", "log_open_to_close", "relative_range",
+    "relative_true_range", "daily_amihud", "squared_return",
+]
 
 [features.params]
-include_model_generated = true
 sequence_length = 60
+history_start_date = 20101012
 history_transform = "zscore_clip3"
 
 [materialize]
@@ -60,7 +69,7 @@ write_window_summary = true
 [model]
 name = "dfq_timesnet"
 class = "yq_ml_alpha.models.timesnet_model.TimesNetAlphaModel"
-artifact_dir = "data/model_workspace/mdl_000030/rolling60m_5d_vwap10d/artifacts"
+artifact_dir = "data/model_workspace/timesnet_daily/artifacts"
 
 [model.params]
 sequence_length = 60
@@ -78,4 +87,4 @@ lr = 0.00009
 weight_decay = 0.0
 min_delta = 0.00000001
 seed = 42
-device = "cuda"
+device = "auto"

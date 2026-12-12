@@ -15,6 +15,7 @@ from yq_ml_alpha.data.daily_tensor_sequence import DailyTensorSequence
 from yq_ml_alpha.data.stores import read_keyed_daily
 from yq_ml_alpha.features.bar_panel import BarTensorWindow, _feature_columns
 from yq_ml_alpha.features.base import FeatureProvider
+from yq_ml_alpha.features.chart_history import AdjustedChartHistory
 from yq_ml_alpha.features.kline_coordinates import (
     CHART_DAYS,
     COORDINATES,
@@ -24,8 +25,7 @@ from yq_ml_alpha.features.transforms import zscore_observed
 from yq_ml_alpha.output import artifact_io
 
 
-RAW = ("open", "high", "low", "close", "vol", "amount")
-MARKET = ("open", "high", "low", "close", "vwap", "volume", "amount")
+WEEKLY_BARS = ("open", "high", "low", "close", "vol")
 DAILY_FEATURES = (
     "open_relative",
     "high_relative",
@@ -122,47 +122,6 @@ FEATURES = (
 )
 
 
-def _divide(value, base):
-    return np.divide(
-        value,
-        base,
-        out=np.full(np.broadcast_shapes(np.shape(value), np.shape(base)), np.nan),
-        where=base > 0,
-    )
-
-
-class _MarketHistory(DailyTensorSequence):
-    daily_array_dtype = np.dtype("float64")
-
-    def _load_day(self, date):
-        prices = read_keyed_daily(self.root, date, RAW).set_index("ts_code")
-        factors = read_keyed_daily(
-            self.root.parent / "adj_factor", date, ["adj_factor"]
-        ).set_index("ts_code")
-        adj = factors.adj_factor.reindex(prices.index).to_numpy(
-            dtype=np.float64, na_value=np.nan
-        )
-        raw = prices[list(RAW)].to_numpy(dtype=np.float64, na_value=np.nan)
-        ohlc = raw[:, :4] * adj[:, None]
-        volume, amount = raw[:, 4:].T
-        vwap = _divide(amount * 10, volume) * adj
-        valid = (
-            np.isfinite(adj)
-            & (adj > 0)
-            & np.isfinite(ohlc).all(axis=1)
-            & (ohlc > 0).all(axis=1)
-            & np.isfinite(volume)
-            & np.isfinite(amount)
-            & (volume >= 0)
-            & (amount >= 0)
-        )
-        return pd.DataFrame(
-            np.column_stack((ohlc, vwap, volume, amount))[valid],
-            index=prices.index[valid],
-            columns=MARKET,
-        )
-
-
 class _DerivedHistory(DailyTensorSequence):
     def _load_day(self, date):
         frame = read_keyed_daily(
@@ -219,13 +178,13 @@ class MultimodalMarketProvider(FeatureProvider):
                 "multimodal chart input requires valid MACD periods and warmup"
             )
         self.lookback_sessions = self.day_sessions
-        self.market = _MarketHistory(self.root, MARKET, (len(MARKET),), CHART_DAYS)
+        self.market = AdjustedChartHistory(self.root, CHART_DAYS)
         self.derived = _DerivedHistory(
             config.data_root / params["derived_features_root"],
             DAY_FEATURES, (len(DAY_FEATURES),), CHART_DAYS,
         )
         self.week = DailyTensorSequence(
-            self.root, MARKET, (len(MARKET),), self.week_sessions
+            self.root, WEEKLY_BARS, (len(WEEKLY_BARS),), self.week_sessions
         )
         self.week.daily_array_dtype = np.dtype("float64")
         self.stock_path = config.data_root / "chn_stock_data/info/stock_basic.parquet"
@@ -272,18 +231,15 @@ class MultimodalMarketProvider(FeatureProvider):
         if date in self.week.cache:
             return
         pieces = [self.market.day(day) for day in self.weeks[date]]
-        bars = pd.concat([part.loc[part.volume > 0] for part in pieces])
+        bars = pd.concat([part.loc[part.vol > 0] for part in pieces])
         grouped = bars.groupby(level=0, sort=True).agg(
             open=("open", "first"),
             high=("high", "max"),
             low=("low", "min"),
             close=("close", "last"),
-            volume=("volume", "sum"),
-            amount=("amount", "sum"),
+            vol=("vol", "sum"),
         )
-        # Weekly chart reads adjusted OHLC and original volume only.
-        grouped["vwap"] = np.nan
-        self.week._remember(date, grouped[list(MARKET)].astype(np.float64))
+        self.week._remember(date, grouped)
 
     def _weekly_chart(self, weeks):
         date = weeks[-1]
@@ -292,7 +248,7 @@ class MultimodalMarketProvider(FeatureProvider):
                 self._week_bar(day)
             stocks = self.week.day(date).index
             keep, coords = chart_coordinates(
-                self.week.align_days(weeks, stocks), self.macd
+                self.week.align_days(weeks, stocks), self.macd, volume_column=4
             )
             self.week_charts[date] = (stocks[keep], coords)
         return self.week_charts[date]
@@ -350,7 +306,7 @@ class MultimodalMarketProvider(FeatureProvider):
         stocks = stocks.intersection(weekly_names, sort=False)
         chart_days = days[-self.day_sessions :]
         keep, day_coords = chart_coordinates(
-            self.market.align_days(chart_days, stocks), self.macd
+            self.market.align_days(chart_days, stocks), self.macd, volume_column=4
         )
         stocks = stocks[keep]
         if stocks.empty:

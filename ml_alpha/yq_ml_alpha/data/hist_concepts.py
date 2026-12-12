@@ -8,9 +8,17 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from yq_ml_alpha.data.daily_tensor_sequence import shared_prediction_day
 from yq_ml_alpha.data.graph_inputs import SectionGraphCache, binary_incidence
 from yq_ml_alpha.data.stores import daily_path
 from yq_ml_alpha.output.parquet_reader import transient_parquet_tables
+
+
+def _disclosure_start(date):
+    year, month_day = divmod(int(date), 10000)
+    if month_day < 501:
+        return (year - 1) * 10000 + 901
+    return year * 10000 + (501 if month_day < 901 else 901)
 
 
 class HistConcepts:
@@ -18,7 +26,9 @@ class HistConcepts:
         self.root = Path(root)
         self.basic_root = Path(basic_root) if basic_root is not None else None
         self.manifest = None
-        self._memberships = SectionGraphCache()
+        self._years = set()
+        self._first_dates = {}
+        self._snapshots = {}
         self._binary = SectionGraphCache()
         self._weighted = SectionGraphCache()
         self._raw_caps = {}
@@ -36,8 +46,35 @@ class HistConcepts:
             self.manifest = metadata
         return self.manifest
 
-    def _read_membership(self, date, symbols):
+    def _index_year(self, year):
+        if year in self._years:
+            return
+        directory = self.root / str(year)
+
+        def read_dates():
+            if not data_io.is_dir(directory):
+                return ()
+            return tuple(int(path.stem) for path in data_io.glob(directory, "*.parquet")
+                         if len(path.stem) == 8 and path.stem.isdigit())
+
+        for date in shared_prediction_day(("hist_dates", directory), read_dates):
+            period = _disclosure_start(date)
+            self._first_dates[period] = min(date, self._first_dates.get(period, date))
+        self._years.add(year)
+
+    def snapshot_date(self, date):
+        """Use the earliest available file in this period, including legacy daily partitions."""
         self.identity()
+        period = _disclosure_start(date)
+        self._index_year(period // 10000)
+        if period not in self._first_dates and period // 10000 != date // 10000:
+            self._index_year(date // 10000)
+        first = self._first_dates.get(period)
+        if first is None or first > date:
+            raise FileNotFoundError(f"no HIST snapshot between {period} and {date}; run derive-hist-concepts")
+        return first
+
+    def _read_snapshot(self, date):
         columns = ["trade_date", "ts_code", "concept_id", "end_date", "available_date"]
         with transient_parquet_tables():
             frame = data_io.read_parquet(daily_path(self.root, date), columns=columns)
@@ -46,13 +83,22 @@ class HistConcepts:
                 or not frame.available_date.le(date).all()
                 or not frame.end_date.lt(frame.available_date).all()):
             raise ValueError(f"invalid/as-of-violating HIST concepts on {date}")
-        positions = {symbol: i for i, symbol in enumerate(symbols)}
-        if len(positions) != len(symbols):
+        groups, _ = pd.factorize(frame.concept_id, sort=True)
+        return pd.Index(frame.ts_code), groups
+
+    def _membership(self, date, symbols):
+        first = self.snapshot_date(date)
+        if first not in self._snapshots:
+            self._snapshots[first] = shared_prediction_day(
+                ("hist_concepts", self.root, first), lambda: self._read_snapshot(first))
+        stocks, groups = self._snapshots[first]
+        nodes = pd.Index(symbols)
+        if not nodes.is_unique:
             raise ValueError("duplicate HIST stock nodes")
-        frame = frame.loc[frame.ts_code.isin(positions)]
-        group_index, groups = pd.factorize(frame.concept_id, sort=True)
-        stock_index = frame.ts_code.map(positions).to_numpy(dtype=np.int64)
-        return stock_index, group_index, len(groups)
+        rows = nodes.get_indexer(stocks)
+        active = rows >= 0
+        present, local = np.unique(groups[active], return_inverse=True)
+        return rows[active].astype(np.int64, copy=False), local.astype(np.int64, copy=False), len(present)
 
     def load_binary(self, date, symbols):
         """As-of 0/1 incidence, without a market-cap dependency."""
@@ -61,8 +107,12 @@ class HistConcepts:
     def _prepare_binary(self, date, symbols):
         import torch
 
-        stocks, concepts, count = self._memberships.get(date, symbols, self._read_membership)
+        stocks, concepts, count = self._membership(date, symbols)
         return binary_incidence(torch.from_numpy(stocks), torch.from_numpy(concepts), count, len(symbols), torch.float32)
+
+    def remember_market_caps(self, date, caps):
+        """HIST can project market caps along with turnover from the same basic file."""
+        self._raw_caps[date] = pd.to_numeric(caps, errors="coerce")
 
     def _read_market_caps(self, date):
         if self.basic_root is None:
@@ -92,7 +142,7 @@ class HistConcepts:
     def _prepare_weighted(self, date, symbols):
         import torch
 
-        stock_index, group_index, count = self._memberships.get(date, symbols, self._read_membership)
+        stock_index, group_index, count = self._membership(date, symbols)
         stocks, concepts = torch.from_numpy(stock_index), torch.from_numpy(group_index)
         market_cap = torch.from_numpy(self._market_caps(date, symbols))
         weights = market_cap[stocks]

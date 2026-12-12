@@ -1,11 +1,9 @@
 //! DFQ-HIST main-business industry concepts with report-prescribed availability.
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::sync::Arc;
 use std::time::Instant;
 
-use arrow_array::{Int32Array, RecordBatch};
-
+use crate::artifact_io::StoragePathExt;
 use crate::calendar::TradingCalendar;
 use crate::config::EngineConfig;
 use crate::data::parquet_io::{table_record_batch, PreparedProjection};
@@ -144,14 +142,57 @@ fn snapshot(date: i32, state: &BTreeMap<String, Disclosure>) -> Result<Table> {
     ]))
 }
 
+fn disclosure_start(date: i32) -> i32 {
+    let year = date / 10000;
+    match date % 10000 {
+        0..=430 => (year - 1) * 10000 + 901,
+        501..=831 => year * 10000 + 501,
+        _ => year * 10000 + 901,
+    }
+}
+
+// Daily increments may start in the middle of a period. Never carry an older
+// disclosure across a boundary, or use a later file to cover a historical gap.
+fn has_prior_snapshot(root: &Path, date: i32) -> Result<bool> {
+    let start = disclosure_start(date);
+    for year in start / 10000..=date / 10000 {
+        let directory = root.join(year.to_string());
+        if !directory.storage_exists() {
+            continue;
+        }
+        for entry in crate::artifact_io::read_dir(directory)? {
+            let path = entry?.path();
+            if path.extension().is_some_and(|suffix| suffix == "parquet")
+                && path.file_stem().and_then(|s| s.to_str())
+                    .and_then(|s| s.parse::<i32>().ok())
+                    .is_some_and(|d| (start..date).contains(&d))
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 pub fn derive_hist_concepts(config: &EngineConfig, request: &HistConceptRequest) -> Result<()> {
     if request.start_date > request.end_date || request.date_batch_size == 0 {
         return Err(err("invalid HIST concept date range or date-batch-size"));
     }
     let calendar = TradingCalendar::load(&config.data_root, &config.stock_calendar_exchange)?;
-    let dates = calendar.open_dates_between(request.start_date, request.end_date);
+    let mut dates = calendar.open_dates_between(request.start_date, request.end_date);
     if dates.is_empty() {
         return Err(err("no trading dates for HIST concepts"));
+    }
+    let root = config.data_root.join("derived/stock/hist_concepts");
+    let manifest = root.join("manifest.json");
+    let expected = manifest_text();
+    let has_manifest = check_derived_manifest(&manifest, &expected)?;
+    dates.dedup_by_key(|date| disclosure_start(*date));
+    if has_manifest && has_prior_snapshot(&root, dates[0])? {
+        dates.remove(0);
+        if dates.is_empty() {
+            return Ok(());
+        }
     }
     let source = config.data_root.join("chn_stock_data/mainbz");
     let files = yearly_files(&source)?;
@@ -175,17 +216,12 @@ pub fn derive_hist_concepts(config: &EngineConfig, request: &HistConceptRequest)
             dates[0]
         )));
     }
-    let root = config.data_root.join("derived/stock/hist_concepts");
-    let manifest = root.join("manifest.json");
-    let expected = manifest_text();
-    let has_manifest = check_derived_manifest(&manifest, &expected)?;
     configure_threads(crate::resources::compute_threads(request.threads)?);
     let progress = ProgressBar::new("derive-hist-concepts", dates.len(), true);
     let started = Instant::now();
     let columns = ["ts_code", "end_date", "bz_type", "bz_item"].map(str::to_owned);
     let mut state = BTreeMap::new();
     let mut date_cursor = 0;
-    let mut template = None;
     visit_tables(
         &paths,
         |index, input| PreparedProjection::new(input, &paths[index], &columns, &BTreeSet::new()),
@@ -208,20 +244,16 @@ pub fn derive_hist_concepts(config: &EngineConfig, request: &HistConceptRequest)
                     while events.peek().is_some_and(|event| event.available <= date) {
                         let event = events.next().unwrap();
                         state.insert(event.stock.clone(), event);
-                        template = None;
                     }
-                    if template.is_none() {
-                        let table = snapshot(date, &state)?;
-                        if table.len == 0 {
-                            return Err(err(format!("no visible HIST concepts on {date}; restore earlier mainbz history")));
-                        }
-                        template = Some(table_record_batch(&table)?);
+                    let table = snapshot(date, &state)?;
+                    if table.len == 0 {
+                        return Err(err(format!("no visible HIST concepts on {date}; restore earlier mainbz history")));
                     }
-                    // Cloning a batch shares the immutable concept columns.
-                    outputs.push((date, template.as_ref().unwrap().clone()));
+                    outputs.push((date, table_record_batch(&table)?));
                 }
                 let outcomes = write_files(&root, outputs, |(date, batch)| {
-                    write_snapshot(&root, date, batch)
+                    write_derived_daily_batch(&root, date, &batch)?;
+                    Ok((date, batch.num_rows()))
                 })?;
                 for (date, rows) in outcomes {
                     progress.tick(format!(
@@ -232,7 +264,6 @@ pub fn derive_hist_concepts(config: &EngineConfig, request: &HistConceptRequest)
             }
             for event in events {
                 state.insert(event.stock.clone(), event);
-                template = None;
             }
             date_cursor = year_end;
             Ok(())
@@ -243,14 +274,4 @@ pub fn derive_hist_concepts(config: &EngineConfig, request: &HistConceptRequest)
     }
     progress.finish();
     Ok(())
-}
-
-fn write_snapshot(root: &Path, date: i32, template: RecordBatch) -> Result<(i32, usize)> {
-    let rows = template.num_rows();
-    let date_pos = template.schema().index_of("trade_date")?;
-    let mut columns = template.columns().to_vec();
-    columns[date_pos] = Arc::new(Int32Array::from_value(date, rows));
-    let batch = RecordBatch::try_new(template.schema(), columns)?;
-    write_derived_daily_batch(root, date, &batch)?;
-    Ok((date, rows))
 }

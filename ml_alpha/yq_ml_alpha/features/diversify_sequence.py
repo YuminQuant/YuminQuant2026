@@ -1,16 +1,16 @@
-"""Daily price and volume features for DFQ-Diversify."""
-from contextlib import nullcontext
+"""Shared daily OHLCV, activity, returns, range and liquidity histories."""
+from dataclasses import replace
 
 import numpy as np
 import pandas as pd
 
-from yq_ml_alpha.data.daily_tensor_sequence import DailyTensorSequence
+from yq_ml_alpha.data.daily_tensor_sequence import DailyTensorSequence, shared_prediction_day
 from yq_ml_alpha.data.filters import TradeFilters
+from yq_ml_alpha.data.hist_concepts import HistConcepts
 from yq_ml_alpha.data.stores import read_keyed_daily
 from yq_ml_alpha.data.universe import Universe
 from yq_ml_alpha.features.daily_sequence import DailySequenceProvider
 from yq_ml_alpha.features.transforms import zscore_observed
-from yq_ml_alpha.output import artifact_io
 from yq_ml_alpha.output.parquet_reader import transient_parquet_tables
 
 
@@ -58,6 +58,7 @@ def _daily_values(frame):
 
 class DiversifyHistory(DailyTensorSequence):
     def __init__(self, config):
+        self.config = config
         params = config.features.params
         if config.features.columns != DAILY_COLUMNS:
             raise ValueError("Diversify requires the configured daily price and volume fields")
@@ -65,36 +66,69 @@ class DiversifyHistory(DailyTensorSequence):
                          length=int(params["sequence_length"]))
         self.daily_root = self.root.parent
         self.filters = TradeFilters(config.filters, config.data_root)
+        self.early_filters = TradeFilters(replace(config.filters, exclude_st=False), config.data_root)
         self.universe = Universe(config.universe.id, config.data_root)
+        self.day_key = (self.root, config.data_root, config.universe.id, repr(config.filters))
         self.history_start = int(params["history_start_date"])
         self.fill_value = config.preprocess.feature_fill_value
+        self.history_transform = params.get("history_transform", "mad5_zscore")
+        if self.history_transform not in {"mad5_zscore", "zscore_clip3"}:
+            raise ValueError(f"unknown daily input transform: {self.history_transform}")
 
     def window_dates(self, date):
         window = super().window_dates(date)
         return window if window and window[0] >= self.history_start else []
 
-    def prefetch_targets(self, dates):
-        if artifact_io.backend(self.root) is None or list(dates) != sorted(dates):
-            return nullcontext()
-        return self.prefetch_sources(sorted({day for date in dates for day in self.window_dates(date)}))
+    def forward_view(self, length):
+        """A training-only alignment ending at t+length, using the same normalized daily arrays."""
+        view = DiversifyHistory(self.config)
+        view.length = length
+        view.set_calendar_dates(self.dates)
+        view.share_days(self)
+        return view
+
+    def labeled_windows(self, sections):
+        """Materialize the narrow 19-channel tensors once, excluding stocks without labels."""
+        return {date: (self.get(date, rows.loc[keep, "ts_code"]), target)
+                for date, (rows, keep, target) in sections.items()}
 
     def _load_day(self, date):
+        key = ("daily_price_volume_normalized", self.day_key, date, self.history_transform, self.fill_value)
+        return shared_prediction_day(key, lambda: self._normalize_day(date))
+
+    def _normalize_day(self, date):
+        key = ("daily_price_volume_raw", self.day_key, date)
+        index, values = shared_prediction_day(key, lambda: self._read_day(date))
+        normalized = zscore_observed(values, mad5=self.history_transform == "mad5_zscore", fill_value=self.fill_value)
+        if self.history_transform == "zscore_clip3":
+            np.clip(normalized, -3, 3, out=normalized)
+        return pd.DataFrame(np.ascontiguousarray(normalized), columns=self.columns, index=index, copy=False)
+
+    def _read_basic(self, date):
+        return read_keyed_daily(self.daily_root / "basic", date, ["turnover_rate_f"]).set_index("ts_code")
+
+    def _read_day(self, date):
         with transient_parquet_tables():
             market = read_keyed_daily(self.root, date, [*_PRICE_FIELDS, "vol", "amount"])
-            basic = read_keyed_daily(self.daily_root / "basic", date, ["turnover_rate_f"])
+            basic = self._read_basic(date)
             adjusted = read_keyed_daily(self.daily_root / "adj_factor", date, ["adj_factor"])
-            market = self.filters.apply(self.universe.filter(market, date), date).set_index("ts_code")
-        market["turnover_rate_f"] = basic.set_index("ts_code")["turnover_rate_f"].reindex(market.index)
+            filters = self.early_filters if date < 20160101 else self.filters
+            market = filters.apply(self.universe.filter(market, date), date).set_index("ts_code")
+        market["turnover_rate_f"] = basic["turnover_rate_f"].reindex(market.index)
         market["adj_factor"] = adjusted.set_index("ts_code")["adj_factor"].reindex(market.index)
-        values = _daily_values(market)
-        normalized = zscore_observed(values, mad5=True, fill_value=self.fill_value)
-        return pd.DataFrame(normalized, columns=self.columns, index=market.index, copy=False)
+        return market.index, _daily_values(market)
 
 
 class DiversifySequenceProvider(DailySequenceProvider):
     def __init__(self, config, *, history=None):
         super().__init__(history if history is not None else DiversifyHistory(config))
+        self.binary_concepts = config.features.params.get("binary_concepts", False)
+        if self.binary_concepts:
+            self.sequence.concepts = HistConcepts(config.data_root / "derived" / "stock" / "hist_concepts")
 
     def dataset_identity(self):
-        return {"diversify_inputs": "daily_adjusted_price_volume_v1", "daily_columns": DAILY_COLUMNS,
-                "normalization": "date_mad5_zscore_observed_then_fill"}
+        identity = {"diversify_inputs": "daily_adjusted_price_volume_v1", "daily_columns": DAILY_COLUMNS,
+                    "normalization": f"date_{self.sequence.history_transform}_observed_then_fill"}
+        if self.binary_concepts:
+            identity.update(concepts=self.sequence.concepts.identity(), incidence="binary")
+        return identity

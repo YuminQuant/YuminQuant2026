@@ -44,6 +44,21 @@ config = "factors/hist_daily.toml"
 tags = ["e2e", "DFZQ", "hist", "price_volume", "concept_graph", "gru", "dfq_hist"]
 
 [[factors]]
+factor_id = "timesnet_daily"
+config = "factors/timesnet_daily.toml"
+tags = ["e2e", "DFZQ", "price_volume", "timesnet", "inception", "fixed_periods"]
+
+[[factors]]
+factor_id = "factor_gcl_daily"
+config = "factors/factor_gcl_daily.toml"
+tags = ["e2e", "DFZQ", "price_volume", "factor_gcl", "concept_graph", "hypergraph", "gru", "contrastive_learning"]
+
+[[factors]]
+factor_id = "neural_ode_daily"
+config = "factors/neural_ode_daily.toml"
+tags = ["e2e", "DFZQ", "price_volume", "neural_ode", "vae", "gru", "neutralized"]
+
+[[factors]]
 factor_id = "diversify_daily"
 config = "factors/diversify_daily.toml"
 tags = ["e2e", "DFZQ", "diversify", "price_volume", "gru", "domain_adversarial", "diversify_daily"]
@@ -81,7 +96,7 @@ tags = ["e2e", "DFZQ", "astgnn", "adaptive_graph", "msnew", "orthogonal", "mse_l
 [[factors]]
 factor_id = "cmm_week"
 config = "factors/cmm_week.toml"
-tags = ["e2e", "HYZQ", "cmm", "week", "momentum", "reversal", "mse_loss", "ic_loss", "cmm_week"]
+tags = ["e2e", "HYZQ", "cmm", "week", "momentum", "reversal", "ic_loss", "cmm_week"]
 
 [[factors]]
 factor_id = "stylenet_daily"
@@ -146,7 +161,7 @@ tags = ["e2e", "DFZQ", "rawbar", "agru", "ic_loss", "rawbar_agru"]
 [[factors]]
 factor_id = "kline_cnn_20d"
 config = "factors/kline_cnn_20d.toml"
-tags = ["e2e", "GFZQ", "rawbar", "kline_image", "cnn", "classification", "neutralized", "deprecated", "kline_cnn_20d"]
+tags = ["e2e", "GFZQ", "rawbar", "kline_image", "cnn", "classification", "neutralized", "kline_cnn_20d"]
 
 [[factors]]
 factor_id = "multimodal_multiscale_cnn_gru"
@@ -166,7 +181,7 @@ tags = ["e2e", "MSZQ", "rawbar", "visibility_graph", "darnn", "caan", "classific
 [[factors]]
 factor_id = "visibility_graph_cnn_60d"
 config = "factors/visibility_graph_cnn_60d.toml"
-tags = ["e2e", "GFZQ", "rawbar", "visibility_graph", "cnn", "classification", "visibility_graph_cnn_60d", "deprecated"]
+tags = ["e2e", "GFZQ", "rawbar", "visibility_graph", "cnn", "classification", "visibility_graph_cnn_60d"]
 
 [[factors]]
 factor_id = "market_difficulty_agru"

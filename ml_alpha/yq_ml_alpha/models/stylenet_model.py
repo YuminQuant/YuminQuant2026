@@ -136,9 +136,8 @@ class StyleNetAlphaModel(BarPanelAlphaModel):
                 realized = self.model.realized_returns(labeled, target)
                 forecast = self.model.forecast_returns(hidden)
                 stock_mse = (alpha + exposures @ realized - target).square().mean()
-                # The second objective supervises the predictor. The portfolio
-                # head learns through the stock reconstruction objective.
-                style_mse = (forecast - realized.detach()).square().mean()
+                # Both terms in the paper's style loss depend on the learned parameters.
+                style_mse = (forecast - realized).square().mean()
                 if training:
                     (stock_mse + self.params["style_loss_weight"] * style_mse).backward()
                     optimizer.step()

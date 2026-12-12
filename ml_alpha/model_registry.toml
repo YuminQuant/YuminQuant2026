@@ -136,21 +136,6 @@ config = "models/mdl_000027.toml"
 tags = ["HTZQ", "nn", "ordinal_regression", "sample_weighted", "factor_combination"]
 
 [[models]]
-model_id = "mdl_000028"
-config = "models/mdl_000028.toml"
-tags = ["DFZQ", "timesnet", "inception", "fixed_periods", "factor_combination"]
-
-[[models]]
-model_id = "mdl_000029"
-config = "models/mdl_000029.toml"
-tags = ["DFZQ", "factor_gcl", "hypergraph", "gru", "contrastive_learning", "factor_combination"]
-
-[[models]]
-model_id = "mdl_000030"
-config = "models/mdl_000030.toml"
-tags = ["DFZQ", "neural_ode", "vae", "gru", "factor_combination"]
-
-[[models]]
 model_id = "mdl_000031"
 config = "models/mdl_000031.toml"
 tags = ["HTZQ", "mlp", "multi_task", "uncertainty_weight", "factor_combination"]

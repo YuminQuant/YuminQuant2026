@@ -1,5 +1,6 @@
 factor_id = "cmm_week"
 data_root = "data"
+data_version = "cmm_week_bars_v2"
 
 [output]
 kind = "factor"
@@ -70,13 +71,12 @@ artifact_dir = "data/model_workspace/cmm_week/artifacts"
 
 [model.params]
 loss = "negative_pearson_ic"
-label_neutralize = "barra:SIZE,MOMENTUM+sector"
-sequence_length = 150
+label_neutralize = "barra:SIZE+sector"
+# 30 consecutive five-session candles, with a separate daily return channel.
+sequence_length = 30
 input_size = 7
 return_lookback = 20
 half_life = 10.0
-conv_channels = 32
-kernel_size = 3
 hidden_size = 64
 num_layers = 2
 dropout = 0.1

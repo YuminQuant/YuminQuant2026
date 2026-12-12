@@ -24,8 +24,8 @@ from yq_ml_alpha.models.torch_support import (
 
 def _params(raw):
     params = dict(sequence_length=60, hidden_size=128, feedforward_size=128,
-                  num_blocks=1, periods=[5, 60], num_kernels=3, epochs=200,
-                  patience=20, average_epochs=5, batch_size=3000,
+                  num_blocks=1, periods=[5, 60], num_kernels=3, epochs=100,
+                  patience=10, average_epochs=5, batch_size=5000,
                   lr=0.00009, weight_decay=0.0, min_delta=1e-8, seed=42, device="auto")
     unknown = set(raw).difference(params)
     if unknown:
@@ -108,7 +108,7 @@ def build_timesnet(nn, input_size, params):
 
         def forward(self, x):
             if x.ndim != 3 or tuple(x.shape[1:]) != (params["sequence_length"], input_size):
-                raise ValueError("TimesNet expects [stocks, configured sessions, input factors]")
+                raise ValueError("TimesNet expects [stocks, configured sessions, daily features]")
             encoded = self.token(x.transpose(1, 2)).transpose(1, 2)
             return self.head(self.blocks(encoded)[:, -1]).squeeze(-1)
 
@@ -126,44 +126,42 @@ class TimesNetAlphaModel(TorchAlphaModel):
         self.feature_columns = []
 
     def fit(self, train_data, valid_data, context):
-        raise ValueError("TimesNet requires features.type=factor_sequence and fit_bundle")
+        raise ValueError("TimesNet requires features.type=diversify_sequence and fit_bundle")
 
     def predict(self, data, context):
-        raise ValueError("TimesNet requires predict_bundle with factor histories")
+        raise ValueError("TimesNet requires predict_bundle with daily price and volume histories")
 
     def _source(self, bundle):
         source = bundle.tensor_source
         if (source is None or list(bundle.feature_columns) != self.feature_columns
                 or source.columns != self.feature_columns or source.length != self.params["sequence_length"]
                 or getattr(source, "history_transform", None) != "zscore_clip3"):
-            raise ValueError("TimesNet requires matching factor histories with history_transform=zscore_clip3")
+            raise ValueError("TimesNet requires matching daily price and volume histories with history_transform=zscore_clip3")
         return source
 
     def _scores(self, date, rows, source, device):
-        window = source.prepare_window(int(date), rows.ts_code)
-        return self._score_window(int(date), window, len(rows), source, device)
+        return self._score_window(int(date), source.get(int(date), rows.ts_code), device)
 
-    def _score_window(self, date, window, count, source, device):
+    def _score_window(self, date, window, device):
         torch, _ = _torch_modules()
         size = self.params["batch_size"]
-        result = np.empty(count, dtype=np.float32)
-        for index, values in enumerate(source.window_batches(window, count, size)):
+        result = np.empty(len(window), dtype=np.float32)
+        for start in range(0, len(window), size):
+            values = window[start:start + size]
             x = torch.from_numpy(values).to(device)
-            start = index * size
             result[start:start + len(values)] = self.model(x).cpu().numpy()
             del x
         if not np.isfinite(result).all():
             raise ValueError(f"nonfinite TimesNet scores on {date}")
         return result
 
-    def _evaluate(self, bundle, sections, device):
+    def _evaluate(self, sections, device):
         torch, _ = _torch_modules()
-        source = self._source(bundle)
         self.model.eval()
         metrics = []
         with torch.no_grad():
             for date, (window, target) in sections.items():
-                score = self._score_window(date, window, len(target), source, device)
+                score = self._score_window(date, window, device)
                 metrics.append(float(np.corrcoef(score, target)[0, 1]) if score.std() > 1e-8 else 0.0)
         if not metrics:
             raise ValueError("TimesNet validation has no usable labeled cross-sections")
@@ -178,19 +176,15 @@ class TimesNetAlphaModel(TorchAlphaModel):
         source = self._source(train)
         valid_source = self._source(valid)
         if not self.input_dim or train.frame.empty or valid.frame.empty:
-            raise ValueError("TimesNet requires factors and separate nonempty train/validation partitions")
+            raise ValueError("TimesNet requires daily inputs and separate nonempty train/validation partitions")
         if train.label_column != context.label_column or valid.label_column != context.label_column:
             raise ValueError("TimesNet label columns must match context")
         if train.frame.trade_date.max() >= valid.frame.trade_date.min():
             raise ValueError("TimesNet train/validation dates must be chronological and disjoint")
         training = labeled_sections(train, context.label_column, _target, eps=1e-8)
         validation = labeled_sections(valid, context.label_column, _target, eps=1e-8)
-        groups = [(date, source.prepare_window(date, rows.loc[keep, "ts_code"]), target)
-                  for date, (rows, keep, target) in training.items()]
-        validation_windows = {
-            date: (valid_source.prepare_window(date, rows.loc[keep, "ts_code"]), target)
-            for date, (rows, keep, target) in validation.items()
-        }
+        groups = source.labeled_windows(training)
+        validation_windows = valid_source.labeled_windows(validation)
         if not groups:
             raise ValueError("TimesNet training has no usable labeled cross-sections")
         torch, nn = _torch_modules()
@@ -206,15 +200,13 @@ class TimesNetAlphaModel(TorchAlphaModel):
         try:
             for epoch in range(1, self.params["epochs"] + 1):
                 self.model.train()
-                selected = range(len(groups))
                 total = 0.0
-                for index in selected:
-                    date, window, target = groups[index]
+                for date, (window, target) in groups.items():
                     optimizer.zero_grad(set_to_none=True)
                     size = self.params["batch_size"]
-                    for chunk, values in enumerate(source.window_batches(window, len(target), size)):
+                    for start in range(0, len(target), size):
+                        values = window[start:start + size]
                         x = torch.from_numpy(values).to(device)
-                        start = chunk * size
                         y = torch.from_numpy(target[start:start + len(values)]).to(device)
                         # Sum/N gives the complete-date MSE gradient, including a short final chunk.
                         loss = (self.model(x) - y).square().sum() / len(target)
@@ -233,7 +225,7 @@ class TimesNetAlphaModel(TorchAlphaModel):
                 averaged = {name: sum(state[name] for state in recent) / len(recent) for name in live}
                 self.model.load_state_dict(averaged)
                 try:
-                    metric = self._evaluate(valid, validation_windows, device)
+                    metric = self._evaluate(validation_windows, device)
                 finally:
                     self.model.load_state_dict(live)
                 if not np.isfinite(metric):
@@ -244,15 +236,15 @@ class TimesNetAlphaModel(TorchAlphaModel):
                 else:
                     stale += 1
                 self.loss_history.append(dict(
-                    window_id=context.artifact_dir.name, epoch=epoch, train_loss=total / len(selected),
+                    window_id=context.artifact_dir.name, epoch=epoch, train_loss=total / len(groups),
                     valid_ic=metric, best_ic=best, is_best=improved, stale_epochs=stale,
-                    train_date_count=len(selected), averaged_epochs=len(recent),
+                    train_date_count=len(groups), averaged_epochs=len(recent),
                     elapsed_seconds=perf_counter() - started,
                 ))
                 if context.diagnostics.get("print_epoch", False):
                     print(f"timesnet window={context.artifact_dir.name} epoch={epoch} "
-                          f"mse={total / len(selected):.6g} valid_ic={metric:.6g} "
-                          f"dates={len(selected)} average={len(recent)} stale={stale}", flush=True)
+                          f"mse={total / len(groups):.6g} valid_ic={metric:.6g} "
+                          f"dates={len(groups)} average={len(recent)} stale={stale}", flush=True)
                 if stale >= self.params["patience"]:
                     break
             self.model.load_state_dict(best_state)

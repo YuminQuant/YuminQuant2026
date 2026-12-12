@@ -11,8 +11,6 @@ from time import perf_counter
 import numpy as np
 import pandas as pd
 
-from yq_ml_alpha.config import _project_path
-from yq_ml_alpha.data.hist_concepts import HistConcepts
 from yq_ml_alpha.features.transforms import _zscore_series
 from yq_ml_alpha.models.torch_support import _release_torch_memory
 from yq_ml_alpha.models.contrastive import residual_contrastive_loss
@@ -28,12 +26,11 @@ from yq_ml_alpha.models.torch_support import (
 
 
 def _params(raw):
-    params = dict(sequence_length=30, future_look=10, hidden_size=128, num_layers=2,
-                  num_factor=48, epochs=200, patience=20, average_epochs=5,
-                  batch_size=3000, contrastive_chunk_size=512, lr=0.00009, weight_decay=0.0,
+    params = dict(sequence_length=30, future_look=20, hidden_size=128, num_layers=2,
+                  num_factor=48, epochs=100, patience=10, average_epochs=5,
+                  batch_size=5000, contrastive_chunk_size=512, lr=0.00009, weight_decay=0.0,
                   gamma=1.0, tau=0.25, min_delta=1e-8, negative_slope=0.01,
-                  seed=42, device="auto", gradient_checkpointing=True,
-                  concept_root="data/derived/stock/hist_concepts")
+                  seed=42, device="auto", gradient_checkpointing=True)
     unknown = set(raw).difference(params)
     if unknown:
         raise ValueError(f"unknown FactorGCL parameters: {sorted(unknown)}")
@@ -119,7 +116,7 @@ class FactorGCLAlphaModel(TorchAlphaModel):
         self.feature_columns = []
 
     def fit(self, train_data, valid_data, context):
-        raise ValueError("FactorGCL requires concept_factor_sequence bundles")
+        raise ValueError("FactorGCL requires daily price/volume histories and binary concept graphs")
 
     def predict(self, data, context):
         raise ValueError("FactorGCL requires complete-date predict_bundle")
@@ -128,26 +125,46 @@ class FactorGCLAlphaModel(TorchAlphaModel):
         source = bundle.tensor_source
         if (source is None or list(bundle.feature_columns) != self.feature_columns
                 or source.columns != self.feature_columns or source.length != self.params["sequence_length"]
-                or getattr(source, "history_transform", None) != "zscore_clip3"):
-            raise ValueError("FactorGCL requires matching zscore_clip3 factor histories")
+                or getattr(source, "history_transform", None) != "zscore_clip3"
+                or getattr(source, "concepts", None) is None):
+            raise ValueError("FactorGCL requires zscore_clip3 daily histories and binary concept graphs")
         return source
 
-    def _encode(self, date, symbols, source, device, future=False):
+    def _encode(self, window, device, future=False):
         torch, _ = _torch_modules()
-        chunks = []
-        window = source.prepare_window(date, symbols)
-        for values in source.window_batches(window, len(symbols), self.params["batch_size"]):
-            host = torch.from_numpy(values)
-            chunks.append(self.model.encode(host, device, future=future))
-        return torch.cat(chunks)
+        chunks = [self.model.encode(batch, device, future=future)
+                  for batch in window.split(self.params["batch_size"])]
+        return chunks[0] if len(chunks) == 1 else torch.cat(chunks)
 
-    def _historical(self, date, rows, source, device):
+    def _history(self, date, rows, source):
+        torch, _ = _torch_modules()
         symbols = rows.ts_code.tolist()
-        if len(set(symbols)) != len(symbols) or sorted(symbols) != source.symbols(date):
+        expected = source.symbols(date)
+        if symbols != expected and sorted(symbols) != expected:
             raise ValueError("FactorGCL must retain complete historical date nodes, including unlabeled stocks")
-        incidence = self.concepts.load_binary(date, symbols)
-        score, alpha, beta = self.model.historical(self._encode(date, symbols, source, device), incidence.to(device))
-        return score, alpha, beta, incidence
+        return torch.from_numpy(source.get(date, symbols)), source.concepts.load_binary(date, symbols)
+
+    def _historical(self, history, device):
+        window, incidence = history
+        return self.model.historical(self._encode(window, device), incidence.to(device))
+
+    def _prepare_training(self, sections, source, ends, future_source):
+        """Only the training split receives future features. Both branches share daily source arrays."""
+        torch, _ = _torch_modules()
+        prepared = {}
+        with future_source.prefetch_targets([ends[date] for date in sections]):
+            for date, (rows, keep, target) in sections.items():
+                history = self._history(date, rows, source)
+                end = ends[date]
+                available = future_source.symbols(end)
+                positions = np.flatnonzero(rows.ts_code.isin(available).to_numpy())
+                indices = torch.from_numpy(positions)
+                future = None
+                if len(indices) >= 2:
+                    codes = rows.ts_code.iloc[positions]
+                    future = (torch.from_numpy(future_source.get(end, codes)), history[1].subset(indices))
+                prepared[date] = history, keep, target, indices, future
+        return prepared
 
     def _future_ends(self, train, valid, source):
         if train.information_cutoff is None or train.supervision_lookahead_days < self.params["future_look"]:
@@ -164,14 +181,13 @@ class FactorGCLAlphaModel(TorchAlphaModel):
             ends[int(date)] = end
         return ends
 
-    def _evaluate(self, bundle, sections, device):
+    def _evaluate(self, sections, device):
         torch, _ = _torch_modules()
-        source = self._source(bundle)
         self.model.eval()
         metrics = []
         with torch.no_grad():
-            for date, (rows, keep, y) in sections.items():
-                score = self._historical(int(date), rows, source, device)[0].cpu().numpy()[keep]
+            for date, (history, keep, y) in sections.items():
+                score = self._historical(history, device)[0].cpu().numpy()[keep]
                 if not np.isfinite(score).all():
                     raise ValueError(f"nonfinite FactorGCL validation score on {date}")
                 metrics.append(float(np.corrcoef(score, y)[0, 1]) if score.std() > 1e-8 else 0.0)
@@ -186,20 +202,23 @@ class FactorGCLAlphaModel(TorchAlphaModel):
         self.feature_columns = list(context.feature_columns)
         self.input_dim = len(self.feature_columns)
         source = self._source(train)
-        self._source(valid)
+        valid_source = self._source(valid)
         if not self.input_dim or train.frame.empty or valid.frame.empty:
-            raise ValueError("FactorGCL requires factors and nonempty chronological train/validation partitions")
+            raise ValueError("FactorGCL requires daily inputs and nonempty chronological train/validation partitions")
         if train.frame.trade_date.max() >= valid.frame.trade_date.min():
             raise ValueError("FactorGCL train/validation dates must be chronological and disjoint")
         if train.label_column != context.label_column or valid.label_column != context.label_column:
             raise ValueError("FactorGCL label columns must match context")
         ends = self._future_ends(train, valid, source)
-        self.concepts = HistConcepts(_project_path(self.params["concept_root"]))
-        self.concepts.identity()
-        training = labeled_sections(train, context.label_column, _target, eps=1e-8)
-        validation = labeled_sections(valid, context.label_column, _target, eps=1e-8)
+        sections = labeled_sections(train, context.label_column, _target, eps=1e-8)
+        valid_sections = labeled_sections(valid, context.label_column, _target, eps=1e-8)
+        validation = {date: (self._history(date, rows, valid_source), keep, target)
+                      for date, (rows, keep, target) in valid_sections.items()}
         future_source = source.forward_view(self.params["future_look"])
-        future_pairs = {}
+        try:
+            training = self._prepare_training(sections, source, ends, future_source)
+        finally:
+            future_source.close()
         torch, nn = _torch_modules()
         _set_seed(torch, self.params["seed"])
         device = _device(torch, self.params["device"])
@@ -214,33 +233,26 @@ class FactorGCLAlphaModel(TorchAlphaModel):
                 self.model.train()
                 totals = np.zeros(4)
                 used, paired, missing, unpaired_dates = 0, 0, 0, 0
-                for date, (rows, keep, y) in training.items():
+                for date, (history, keep, y, positions, future) in training.items():
                     optimizer.zero_grad(set_to_none=True)
-                    score, past_alpha, beta, incidence = self._historical(date, rows, source, device)
+                    score, past_alpha, beta = self._historical(history, device)
                     mask = torch.as_tensor(keep, device=device)
                     mse = (score[mask] - torch.as_tensor(y, device=device)).square().mean()
                     projected = self.model.projection(past_alpha)
                     kwargs = dict(temperature=self.params["tau"], chunk_size=self.params["contrastive_chunk_size"],
                                   checkpointing=self.params["gradient_checkpointing"])
                     cross = residual_contrastive_loss(projected, projected, **kwargs)
-                    end = ends[date]
-                    if date not in future_pairs:
-                        available = set(future_source.symbols(end))
-                        pair_rows = [i for i, symbol in enumerate(rows.ts_code) if symbol in available]
-                        codes = rows.ts_code.iloc[pair_rows].tolist()
-                        positions = torch.as_tensor(pair_rows, dtype=torch.long)
-                        future_pairs[date] = positions, codes, incidence.subset(positions)
-                    positions, codes, future_incidence = future_pairs[date]
-                    missing += len(rows) - len(codes)
+                    missing += len(keep) - len(positions)
                     temporal = projected.sum() * 0
-                    if len(codes) >= 2:
+                    if future is not None:
+                        future_window, future_incidence = future
                         positions = positions.to(device)
-                        future_encoded = self._encode(end, codes, future_source, device, future=True)
+                        future_encoded = self._encode(future_window, device, future=True)
                         # Restrict historical beta rows; never re-estimate beta using future features.
                         future_alpha = self.model.future_alpha(future_encoded, future_incidence.to(device), beta[positions])
                         temporal = residual_contrastive_loss(projected[positions], self.model.projection(future_alpha),
                                                              squared=True, **kwargs)
-                        paired += len(codes)
+                        paired += len(positions)
                         del future_encoded, future_alpha
                     else:
                         unpaired_dates += 1
@@ -262,7 +274,7 @@ class FactorGCLAlphaModel(TorchAlphaModel):
                 averaged = {name: sum(state[name] for state in recent) / len(recent) for name in live}
                 self.model.load_state_dict(averaged)
                 try:
-                    metric = self._evaluate(valid, validation, device)
+                    metric = self._evaluate(validation, device)
                 finally:
                     self.model.load_state_dict(live)
                 if not np.isfinite(metric):
@@ -288,7 +300,6 @@ class FactorGCLAlphaModel(TorchAlphaModel):
                     break
             self.model.load_state_dict(best_state)
         finally:
-            future_source.close()
             self.model.cpu().eval()
             del optimizer
             _release_torch_memory(torch)
@@ -317,7 +328,8 @@ class FactorGCLAlphaModel(TorchAlphaModel):
         try:
             with torch.no_grad():
                 for date, rows in frame.groupby("trade_date", sort=True):
-                    score = self._historical(int(date), rows, source, device)[0].cpu().numpy()
+                    history = self._history(int(date), rows, source)
+                    score = self._historical(history, device)[0].cpu().numpy()
                     if not np.isfinite(score).all():
                         raise ValueError(f"nonfinite FactorGCL predictions on {date}")
                     result[rows.index.to_numpy()] = score
@@ -349,6 +361,5 @@ class FactorGCLAlphaModel(TorchAlphaModel):
         model.model = build_factor_gcl(nn, model.input_dim, model.params)
         model.model.load_state_dict(saved["state_dict"])
         model.model.eval()
-        model.concepts = HistConcepts(_project_path(model.params["concept_root"]))
         model.loss_history, model.model_info = saved["loss_history"], saved["model_info"]
         return model

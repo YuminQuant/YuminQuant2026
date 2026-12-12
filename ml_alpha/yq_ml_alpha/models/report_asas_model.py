@@ -29,7 +29,8 @@ def _network(torch, nn, params, vocabulary_size):
             ])
             channels, kernel = params["conv_channels"], params["kernel_size"]
             self.conv = nn.Conv1d(width, channels, kernel, padding=kernel // 2)
-            self.output = nn.Sequential(nn.Dropout(params["dropout"]), nn.Linear(2 * channels, 1))
+            self.output = nn.Sequential(nn.Dropout(params["dropout"]), nn.Linear(2 * channels, 1),
+                                        nn.Tanh() if params["output_activation"] == "tanh" else nn.Identity())
             self.register_buffer("positions", torch.arange(length), persistent=False)
 
         def forward(self, tokens):
@@ -78,6 +79,8 @@ class ReportASASTitleAlphaModel(ReportTitleAlphaModel):
             raise ValueError("ASAS requires fixed parameters")
         torch, nn = _torch_modules()
         self.params = params = dict(context.model_params)
+        if params.setdefault("output_activation", "tanh") != "tanh":
+            raise ValueError("ASAS training requires a tanh sentiment head")
         length, width, heads, kernel = (params[key] for key in
                                         ("max_title_chars", "embedding_width", "attention_heads", "kernel_size"))
         if min(length, width, heads, kernel, params["batch_size"], params["epochs"]) <= 0 or width % heads or kernel % 2 == 0:
@@ -171,6 +174,8 @@ class ReportASASTitleAlphaModel(ReportTitleAlphaModel):
         saved = artifact_io.torch_load(Path(path), map_location="cpu")
         model = cls()
         model.params, model.vocabulary = saved["params"], saved["vocabulary"]
+        # Legacy checkpoints used an unbounded linear sentiment score.
+        model.params.setdefault("output_activation", "linear")
         model.model = _network(torch, nn, model.params, len(model.vocabulary) + 2)
         model.model.load_state_dict(saved["state_dict"])
         return model

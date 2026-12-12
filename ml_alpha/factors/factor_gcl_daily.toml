@@ -1,13 +1,18 @@
-# DFQ-FactorGCL: local factors, binary main-business I concepts and training-only TRCL.
-run_id = "mdl_000029"
-alpha_id = "mdl_000029"
+factor_id = "factor_gcl_daily"
 data_root = "data"
-output_root = "data/models/stock_v2"
-data_version = "factorgcl_local_factors_v1"
+data_version = "diversify_daily_price_volume_v1"
+
+[output]
+kind = "factor"
+id = "factor_gcl_daily"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
 
 [dates]
-train = [20160101, 20260331]
-predict = [20210101, 20260424]
+train = [20110101, 20251231]
+predict = [20160101, 20261208]
 
 [sample]
 train_frequency = "5"
@@ -15,14 +20,14 @@ predict_frequency = "daily"
 
 [train_scheme]
 type = "rolling"
-refit_frequency = "quarterly_end"
+refit_frequency = "yearly_end"
 train_lookback = "60m"
 validation_lookback = "3m"
 min_train_days = 500
 
 [label]
-id = "future_vwap_return_10d"
-lookahead_days = 11
+id = "future_vwap_return_20d"
+lookahead_days = 21
 
 [universe]
 id = "mkt_all"
@@ -37,16 +42,21 @@ cross_section_transform = "none"
 feature_fill_value = 0.0
 
 [features]
-type = "concept_factor_sequence"
-root = "data/factors/stock/daily"
-columns = "__all__"
+type = "diversify_sequence"
+root = "data/chn_stock_data/daily/pv"
+columns = [
+    "adjusted_open", "adjusted_high", "adjusted_low", "adjusted_close", "adjusted_pre_close",
+    "adjusted_vwap", "volume", "amount", "turnover_rate_f", "log_return", "log_open_return",
+    "log_high_return", "log_low_return", "log_vwap_return", "log_open_to_close", "relative_range",
+    "relative_true_range", "daily_amihud", "squared_return",
+]
 
 [features.params]
-include_model_generated = true
 sequence_length = 30
+history_start_date = 20101012
 history_transform = "zscore_clip3"
-# Auxiliary future features are supervision; shared windows enforce max(11, 10).
-supervision_lookahead_days = 10
+binary_concepts = true
+supervision_lookahead_days = 20
 
 [materialize]
 predict_batch_size = 20
@@ -61,20 +71,19 @@ write_window_summary = true
 [model]
 name = "dfq_factor_gcl"
 class = "yq_ml_alpha.models.factor_gcl_model.FactorGCLAlphaModel"
-artifact_dir = "data/model_workspace/mdl_000031/rolling60m_5d_vwap10d/artifacts"
+artifact_dir = "data/model_workspace/factor_gcl_daily/artifacts"
 
 [model.params]
-concept_root = "data/derived/stock/hist_concepts"
 sequence_length = 30
-future_look = 10
+future_look = 20
 hidden_size = 128
 num_layers = 2
 num_factor = 48
 gamma = 1.0
 tau = 0.25
 negative_slope = 0.01
-epochs = 200
-patience = 20
+epochs = 100
+patience = 10
 average_epochs = 5
 # GRU stock chunks; hypergraphs and contrastive negative pools remain whole-date.
 batch_size = 5000
@@ -84,4 +93,4 @@ lr = 0.00009
 weight_decay = 0.0
 min_delta = 0.00000001
 seed = 42
-device = "cuda"
+device = "auto"

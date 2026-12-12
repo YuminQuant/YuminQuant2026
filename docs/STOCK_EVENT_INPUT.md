@@ -1,7 +1,6 @@
-# 股票事件数据输入协议 / Stock Event Input Contract
+# Stock Event Input Contract
 
-默认原始入口为 `data/chn_stock_data/stock_events/`，仅接入规范化Parquet，不绑定某一家
-供应商接口。后续Wind、其他数据源或自建适配器负责把源事件转换成以下格式。
+The engine reads normalized Parquet files. Vendor adapters must convert their events to this layout:
 
 ```text
 data/chn_stock_data/stock_events/
@@ -9,61 +8,62 @@ data/chn_stock_data/stock_events/
   <available_year>.parquet
 ```
 
-年度表列：
+Partition rows by the year of `available_date`.
 
-| 字段 | 类型 | 含义 |
+| Column | Type | Meaning |
 |---|---|---|
-| `event_id` | UTF-8 | 稳定事件标识；重复导出不得增加次数 |
-| `ts_code` | UTF-8 | 项目股票代码，例如000001.SZ |
-| `available_date` | Int32 YYYYMMDD | 首次可用于收盘后计算的交易日，不是活动发生日 |
-| `event_type` | UTF-8 | 下表28个固定英文key之一 |
-| `source` | UTF-8 | 来源及其接口／表标识 |
+| `event_id` | UTF-8 | Stable event identifier across exports |
+| `ts_code` | UTF-8 | Stock code, e.g. `000001.SZ` |
+| `available_date` | Int32 YYYYMMDD | First session eligible for after-close computation, not the activity date |
+| `event_type` | UTF-8 | One of the 28 keys below |
+| `source` | UTF-8 | Provider and endpoint or table identifier |
 
-适配器应按可见公告日期映射交易日；非交易日公告映射下一交易日，有明确收盘后时间戳的
-公告同样延至下一交易日。不推断供应商历史入库时间。未来信息不得通过回填活动日期提前。
-同一真实事件的重传、预测年度重复行或重复参与人不能变成多个事件。
-去重键为`(source,event_id)`，同键的日期、股票、类别冲突会报错；
-跨股票或跨机构类别的记录应生成不同event_id，不能直接复用活动编号。
-同一真实事件来自不同供应商时，适配器须先统一选源／去重，不能仅因source不同重复计数。
-调研按“活动＋股票＋机构类别”形成事件，同类别多个机构参与同一活动计一次；
-同一活动涉及不同机构类别，可在各类别各计一次。不同真实事件即使同日同股也分别计数。
+## Availability and identity
 
-`manifest.json`必须声明 `version="stock_events_source_v1"`、有序`event_types`、
-`coverage_start`、`coverage_end`、`complete=true`、
-`availability="explicit_first_available_trading_day"`、`universe="all_a_shares"`，
-以及非空`source_revision`。日期为YYYYMMDD整数。完整性声明必须覆盖全A股、全部28类，
-而不是“这次恰好拿到哪些记录”；不能用过滤后的事件样本宣布完整。
-在完整区间内，某类别可以没有任何事件记录，不要求28类都实际发生。
-请求涉及的每个年度文件都必须存在，无事件年度也应提供保留上述schema的空表。
-示例manifest字段中的`event_types`为下表全部英文key，按表顺序排列。
+Use the public disclosure date. Move announcements on nontrading days or with explicit after-close timestamps to the next session. Do not infer historical vendor ingestion times or backdate records to the underlying activity.
 
-| # | `event_type` | 事件 |
+Deduplicate by `(source, event_id)`. Conflicting dates, stocks or categories for the same key are errors. Adapters must resolve duplicate sources before export. Retransmissions, multiple forecast years and repeated participants do not create additional events.
+
+For surveys, assign one event per activity, stock and institution category. Multiple institutions of the same category count once. Use distinct IDs across stocks or categories. Count separate activities independently even on the same stock and date.
+
+## Manifest
+
+`manifest.json` must contain:
+
+- `version="stock_events_source_v1"` and a nonempty `source_revision`.
+- `event_types` with all 28 keys in the order below.
+- `coverage_start` and `coverage_end` as YYYYMMDD integers.
+- `complete=true`, `availability="explicit_first_available_trading_day"` and `universe="all_a_shares"`.
+
+Coverage must include the entire A-share universe and every category, not just a filtered sample. Categories may have no events. Supply a file for every requested year, including a typed empty table for years without events.
+
+| # | `event_type` | Event |
 |---|---|---|
-| 1 | `earnings_profit` | 业绩预盈 |
-| 2 | `equity_incentive` | 股权激励 |
-| 3 | `major_contract` | 签订重大合同 |
-| 4 | `fiscal_subsidy` | 财政补贴 |
-| 5 | `shareholder_increase` | 股东增持股票 |
-| 6 | `litigation_win` | 诉讼胜诉 |
-| 7 | `negative_rumor_clarification` | 澄清利空传闻 |
-| 8 | `dishonest_execution_removed` | 移出失信执行 |
-| 9 | `issuer_rating_upgrade` | 主体评级上调 |
-| 10 | `earnings_loss_warning` | 业绩预警亏损 |
-| 11 | `enforcement_subject` | 被执行人 |
-| 12 | `shareholder_reduction_plan` | 股东拟减持股票 |
-| 13 | `equity_freeze` | 股权冻结 |
-| 14 | `regulatory_rectification` | 监管机构整改 |
-| 15 | `litigation_defendant` | 诉讼被告方 |
-| 16 | `dishonest_execution` | 失信执行 |
-| 17 | `issuer_rating_downgrade` | 主体评级下调 |
-| 18 | `exchange_inquiry` | 交易所问询函 |
-| 19 | `abnormal_auditor_change` | 会计师事务所异常变更 |
-| 20 | `seasoned_offering_termination` | 增发方案终止 |
-| 21 | `survey_securities_asset_management` | 证券公司资管调研 |
-| 22 | `survey_securities_proprietary` | 证券公司自营调研 |
-| 23 | `survey_fund` | 基金公司调研 |
-| 24 | `survey_insurance` | 保险公司调研 |
-| 25 | `survey_investment` | 投资公司调研 |
-| 26 | `survey_foreign` | 外资机构调研 |
-| 27 | `survey_securities` | 证券公司调研 |
-| 28 | `survey_other` | 其他调研 |
+| 1 | `earnings_profit` | Profit forecast |
+| 2 | `equity_incentive` | Equity incentive plan |
+| 3 | `major_contract` | Major contract signed |
+| 4 | `fiscal_subsidy` | Government subsidy |
+| 5 | `shareholder_increase` | Shareholder increases stake |
+| 6 | `litigation_win` | Lawsuit won |
+| 7 | `negative_rumor_clarification` | Negative rumor clarified |
+| 8 | `dishonest_execution_removed` | Removal from the dishonest judgment debtor list |
+| 9 | `issuer_rating_upgrade` | Issuer rating upgrade |
+| 10 | `earnings_loss_warning` | Loss warning |
+| 11 | `enforcement_subject` | Subject of enforcement proceedings |
+| 12 | `shareholder_reduction_plan` | Planned shareholder stake reduction |
+| 13 | `equity_freeze` | Equity freeze |
+| 14 | `regulatory_rectification` | Regulatory rectification order |
+| 15 | `litigation_defendant` | Defendant in litigation |
+| 16 | `dishonest_execution` | Listing as a dishonest judgment debtor |
+| 17 | `issuer_rating_downgrade` | Issuer rating downgrade |
+| 18 | `exchange_inquiry` | Exchange inquiry letter |
+| 19 | `abnormal_auditor_change` | Unusual change of auditor |
+| 20 | `seasoned_offering_termination` | Termination of follow-on offering |
+| 21 | `survey_securities_asset_management` | Survey by securities asset managers |
+| 22 | `survey_securities_proprietary` | Survey by proprietary trading desks |
+| 23 | `survey_fund` | Survey by fund managers |
+| 24 | `survey_insurance` | Survey by insurers |
+| 25 | `survey_investment` | Survey by investment companies |
+| 26 | `survey_foreign` | Survey by foreign institutions |
+| 27 | `survey_securities` | Survey by securities firms |
+| 28 | `survey_other` | Other survey |

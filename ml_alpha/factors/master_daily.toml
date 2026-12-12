@@ -1,0 +1,105 @@
+factor_id = "master_daily"
+data_root = "data"
+data_version = "mszq_master_implicit_risk_doubleadapt_v1"
+
+[output]
+kind = "factor"
+id = "master_daily"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
+
+[dates]
+train = [20110101, 20251231]
+predict = [20160101, 20260424]
+
+[sample]
+train_frequency = "5"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "yearly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_vwap_return_10d"
+lookahead_days = 11
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "none"
+feature_fill_value = 0.0
+
+[features]
+type = "master_daily"
+root = "data/chn_stock_data/daily/pv"
+columns = "__all__"
+
+[features.params]
+sequence_length = 40
+history_start = 20090101
+barra_start = 20110104
+turnover_column = "turnover_rate_f"
+barra_columns = ["DIVIDEND_YIELD", "GROWTH", "LIQUIDITY", "MOMENTUM", "QUALITY", "SENTIMENT", "SIZE", "VALUE", "VOLATILITY"]
+market_indices = ["000300.SH", "000905.SH", "000852.SH"]
+market_windows = [5, 10, 20, 30, 60]
+peer_count = 10
+ideal_reversal_days = 21
+
+[materialize]
+predict_batch_size = 20
+
+[diagnostics]
+enabled = true
+print_epoch = true
+write_loss_history = true
+write_model_info = true
+write_window_summary = true
+
+[model]
+name = "master_daily"
+class = "yq_ml_alpha.models.master_daily_model.MasterDailyModel"
+artifact_dir = "data/model_workspace/master_daily/artifacts"
+
+[model.params]
+hidden_size = 64
+attention_heads = 16
+feedforward_size = 128
+dropout = 0.1
+gate_temperature = 5.0
+gamma = 5.0
+risk_window = 20
+risk_horizons = [1, 5, 10]
+risk_windows = [5, 10, 20, 40]
+risk_top_share = 0.10
+risk_hidden_size = 32
+risk_count = 10
+risk_epochs = 5
+risk_lr = 0.001
+risk_vif_weight = 0.01
+risk_ridge = 0.001
+adapter_heads = 8
+adapter_temperature = 10.0
+label_regularization = 0.5
+task_sessions = 20
+sample_stride = 5
+batch_size = 5000
+epochs = 100
+patience = 10
+inner_lr = 0.001
+hvp_radius = 0.01
+outer_lr = 0.00008
+online_lr = 0.00008
+seed = 42
+device = "auto"

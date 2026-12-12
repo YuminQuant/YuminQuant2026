@@ -1,0 +1,110 @@
+factor_id = "prime_daily"
+data_root = "data"
+data_version = "prime_daily_lfq_cne6_v1"
+
+[output]
+kind = "factor"
+id = "prime_daily"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
+
+[dates]
+train = [20110101, 20251231]
+predict = [20160101, 20260424]
+
+[sample]
+train_frequency = "5"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "yearly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_vwap_return_10d"
+lookahead_days = 11
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "none"
+feature_fill_value = 0.0
+
+[features]
+type = "prime_daily"
+root = "data/chn_stock_data/daily/pv"
+columns = ["open", "high", "low", "close", "vwap", "volume", "amount"]
+
+[features.params]
+turnover_column = "turnover_rate_f"
+barra_model = "CNE6"
+lfq_path = "derived/stock/astgnn_lfq"
+large_index = "000300.SH"
+small_index = "000905.SH"
+minimum_history_sessions = 60
+# market = 3 domestic inputs. macro adds 7 point-in-time series, then retrain.
+environment = "market"
+environment_sessions = 120
+# Relative to data_root. One row per available_date (YYYYMMDD), sparse updates.
+# available_date is the first trading close at which the release was public.
+# cn_rate_10y_chg, cn_rate_5y_chg, cn_term_spread, us_dgs10,
+# us_term_spread, us_cpi_yoy, vix. No backfilled revisions.
+macro_file = "macro/prime_daily.parquet"
+
+[materialize]
+predict_batch_size = 20
+
+[diagnostics]
+enabled = true
+print_epoch = true
+write_loss_history = true
+write_model_info = true
+write_window_summary = true
+
+[model]
+name = "prime_daily"
+class = "yq_ml_alpha.models.prime_model.PrimeModel"
+
+[model.params]
+hidden_size = 64
+latent_size = 32
+head_size = 16
+batch_size = 5000
+epochs = 100
+patience = 10
+seed = 42
+device = "auto"
+lr = 0.001
+weight_decay = 0.0001
+warmup_epochs = 5
+gradient_clip = 3.0
+friction_lambda = 1.0
+direction_weight = 0.01
+variance_weight = 0.1
+negative_weight = 0.1
+heat_weight = 0.1
+variance_floor = 0.1
+heat_limit = 0.3
+# Hold out the last 3 months of the energy stage for early stopping.
+energy_months = 36
+energy_validation_months = 3
+tail_fraction = 0.10
+hard_fraction = 0.20
+hard_weight = 3.0
+risk_threshold = 0.20
+guardian_trees = 300
+guardian_leaves = 15
+guardian_lr = 0.03
+guardian_threads = 2
+guardian_patience = 20

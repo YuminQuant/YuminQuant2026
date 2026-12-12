@@ -231,6 +231,11 @@ config = "models/mdl_000049.toml"
 tags = ["factor_combination", "ic", "optuna", "gpu"]
 
 [[models]]
+model_id = "mdl_000050"
+config = "models/mdl_000050.toml"
+tags = ["GLMSZQ", "climate7", "smart_beta", "ridge", "factor_combination"]
+
+[[models]]
 model_id = "mdl_100000"
 config = "models/mdl_100000.toml"
 tags = ["future", "minute_1m", "rolling", "factor_combination", "optuna", "gpu"]

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from dataclasses import dataclass
+import math
 from pathlib import Path
 
 import numpy as np
@@ -62,12 +64,22 @@ def _network(torch, nn, params):
             super().__init__()
             self.forecaster = Forecaster()
             self.adapter = DataAdapter()
+            self.log_step = nn.Parameter(torch.tensor(math.log(params["inner_lr"])))
 
     return DoubleAdapt()
 
 
+@dataclass
+class _IssuedTask:
+    initial: dict
+    fast: dict
+    adapter: dict
+    log_step: object
+    rng: object
+
+
 class _Learner:
-    """One-step first-order adaptation and delayed updates against issued states."""
+    """Differentiate through the inner step, including delayed online feedback."""
 
     def __init__(self, network, torch, params, *, online):
         from torch.func import functional_call
@@ -76,8 +88,8 @@ class _Learner:
         self.call = functional_call
         self.device = _device(torch, params["device"])
         network.to(self.device).train(not online)
-        # cuDNN needs its training kernels for gradient steps. Online dropout
-        # remains disabled because it is a separate module.
+        # The query uses cuDNN's training kernels. Dropout is separate and
+        # stays disabled online, including during delayed feedback.
         for layer in network.forecaster.layers:
             layer.train()
         self.online = online
@@ -91,34 +103,70 @@ class _Learner:
         target = self.torch.nan_to_num(target, nan=0.0, posinf=0.0, neginf=0.0)
         return target * (gates @ scale) + gates @ bias
 
+    def _support_losses(self, initial, adapter, host, labels):
+        x, y = host.to(self.device), labels.to(self.device)
+        adapted, gates, scale, bias = self.call(self.network.adapter, adapter, (x,))
+        target = self._adapted_label(y, gates, scale, bias)
+        target = target.masked_fill(~self.torch.isfinite(y), self.torch.nan)
+        # The cuDNN LSTM backward does not support the second derivative.
+        with self.torch.backends.cudnn.flags(enabled=False):
+            prediction = self.call(self.network.forecaster, initial, (adapted,))
+        return self._loss(prediction, target), self._loss(target, y)
+
     def issue(self, support):
         torch = self.torch
-        forecast = dict(self.network.forecaster.named_parameters())
-        adapter = dict(self.network.adapter.named_parameters())
-        gradients = [torch.zeros_like(value) for value in forecast.values()]
+
+        def snapshot(value):
+            return value.detach().clone().requires_grad_() if self.online else value
+
+        initial = {k: snapshot(v) for k, v in self.network.forecaster.named_parameters()}
+        adapter = {k: snapshot(v) for k, v in self.network.adapter.named_parameters()}
+        log_step = snapshot(self.network.log_step)
+        gradients = [torch.zeros_like(value) for value in initial.values()]
+        rng = None
         chunks, count = support
         if count:
+            if not self.online and self.params["dropout"]:
+                rng = (torch.cuda.get_rng_state(self.device) if self.device.type == "cuda"
+                       else torch.get_rng_state())
             for host, labels in chunks:
-                x, y = host.to(self.device), labels.to(self.device)
-                with torch.no_grad():
-                    adapted, gates, scale, bias = self.network.adapter(x)
-                    target = self._adapted_label(y, gates, scale, bias).masked_fill(~torch.isfinite(y), torch.nan)
-                loss = self._loss(self.call(self.network.forecaster, forecast, (adapted,)), target)
-                pieces = torch.autograd.grad(loss / count, tuple(forecast.values()))
+                loss, _ = self._support_losses(initial, adapter, host, labels)
+                pieces = torch.autograd.grad(loss / count, tuple(initial.values()))
                 for total, piece in zip(gradients, pieces):
                     total.add_(piece)
-        fast = {key: (value.detach() - self.params["inner_lr"] * grad).requires_grad_()
-                for (key, value), grad in zip(forecast.items(), gradients)}
-        # Later feedback must differentiate the parameters that issued the scores.
-        if self.online:
-            adapter = {key: value.detach().clone().requires_grad_() for key, value in adapter.items()}
-        return fast, adapter
+        step = log_step.detach().exp()
+        fast = {key: (value.detach() - step * grad).requires_grad_()
+                for (key, value), grad in zip(initial.items(), gradients)}
+        return _IssuedTask(initial, fast, adapter, log_step, rng)
 
     def _predict(self, state, x):
-        fast, adapter = state
-        values, gates, scale, bias = self.call(self.network.adapter, adapter, (x,))
-        transformed = self.call(self.network.forecaster, fast, (values,))
+        values, gates, scale, bias = self.call(self.network.adapter, state.adapter, (x,))
+        transformed = self.call(self.network.forecaster, state.fast, (values,))
         return transformed * (gates @ scale.reciprocal()) - gates @ (bias / scale)
+
+    def _backward_support(self, state, support):
+        # VJP of theta' = theta - step * grad(L_support). Replay one chunk
+        # at a time, so a pending query never retains an LSTM activation graph.
+        torch = self.torch
+        chunks, count = support
+        for key, value in state.initial.items():
+            # Autograd accumulates in place. Keep the query vector fixed for every chunk.
+            value.grad = state.fast[key].grad.clone()
+        if not count:
+            return
+        cuda = self.device.type == "cuda"
+        with torch.random.fork_rng(devices=[self.device] if cuda else [], enabled=state.rng is not None):
+            if state.rng is not None:
+                if cuda:
+                    torch.cuda.set_rng_state(state.rng, self.device)
+                else:
+                    torch.set_rng_state(state.rng)
+            for host, labels in chunks:
+                loss, regularizer = self._support_losses(state.initial, state.adapter, host, labels)
+                derivatives = torch.autograd.grad(loss, tuple(state.initial.values()), create_graph=True)
+                directional = sum((g * v.grad).sum() for g, v in zip(derivatives, state.fast.values()))
+                objective = self.params["label_regularization"] * regularizer - state.log_step.exp() * directional
+                (objective / count).backward()
 
     def update(self, state, support, query):
         torch = self.torch
@@ -126,26 +174,18 @@ class _Learner:
         if not count:
             return None
         self.optimizer.zero_grad(set_to_none=True)
-        fast, adapter = state
         mean_query_loss = torch.zeros((), device=self.device)
         for host, labels in chunks:
             loss = self._loss(self._predict(state, host.to(self.device)), labels.to(self.device)) / count
             loss.backward()
             mean_query_loss += loss.detach()
-        chunks, count = support
-        if count:
-            for host, labels in chunks:
-                x, y = host.to(self.device), labels.to(self.device)
-                _, gates, scale, bias = self.call(self.network.adapter, adapter, (x,))
-                regularizer = self._loss(self._adapted_label(y, gates, scale, bias), y)
-                (regularizer * (self.params["label_regularization"] / count)).backward()
-        # First-order approximation transfers query gradients from task weights
-        # to the learned initialization, without retaining a support graph.
-        for key, parameter in self.network.forecaster.named_parameters():
-            parameter.grad = fast[key].grad
+        self._backward_support(state, support)
         if self.online:
+            for key, parameter in self.network.forecaster.named_parameters():
+                parameter.grad = state.initial[key].grad
             for key, parameter in self.network.adapter.named_parameters():
-                parameter.grad = adapter[key].grad
+                parameter.grad = state.adapter[key].grad
+            self.network.log_step.grad = state.log_step.grad
         self.optimizer.step()
         return float(mean_query_loss)
 
@@ -237,6 +277,7 @@ class LSTMDoubleAdaptAlphaModel(TorchAlphaModel):
             else:
                 stale += 1
             self.loss_history.append(dict(window_id=context.artifact_dir.name, epoch=epoch,
+                                          inner_lr=float(self.model.log_step.detach().exp()),
                                           train_query_mse=float(train_loss), valid_rank_ic=rank_ic,
                                           is_best=improved, stale_epochs=stale))
             if diagnostics["enabled"] and diagnostics["print_epoch"]:

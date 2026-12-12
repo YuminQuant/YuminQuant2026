@@ -1,0 +1,85 @@
+run_id = "mdl_000050"
+alpha_id = "mdl_000050"
+data_root = "data"
+data_version = "climate7_lfq_stock_allocation_v1"
+
+[dates]
+train = [20160101, 20260930]
+predict = [20210101, 20261208]
+
+[sample]
+train_frequency = "monthly_end"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "quarterly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_vwap_return_20d"
+lookahead_days = 21
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = true
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "none"
+feature_fill_value = 0.0
+
+[features]
+type = "climate7"
+root = "data/derived/stock/astgnn_lfq"
+columns = ["value", "dividend", "growth", "quality", "analyst", "low_volatility", "low_turnover", "reversal", "momentum"]
+
+[features.params]
+history_start = 20110104
+min_listed_sessions = 120
+# Local coverage excludes SSE 50 and financing balances. Use three size tiers
+# and the small-minus-large component of the risk appetite axis.
+indices = ["000300.SH", "000905.SH", "000852.SH"]
+offensive = ["801080.SI", "801750.SI", "801760.SI", "801770.SI", "801730.SI", "801890.SI", "801740.SI", "801880.SI"]
+defensive = ["801110.SI", "801120.SI", "801150.SI", "801160.SI", "801180.SI", "801200.SI", "801780.SI", "801790.SI"]
+state_clip = 3.0
+lookback_weeks = 260
+min_weeks = 156
+jump_iterations = 20
+jump_features = 4
+switch_penalty = 5.0
+half_life_weeks = 2.0
+persistence_weeks = 4
+top_fraction = 0.10
+
+[materialize]
+predict_batch_size = 20
+
+[diagnostics]
+enabled = true
+write_loss_history = true
+write_model_info = true
+
+[model]
+name = "climate7"
+class = "yq_ml_alpha.models.climate7_model.Climate7Model"
+
+[model.params]
+top_fraction = 0.10
+top_weight = 8.0
+base_penalty = 10.0
+defensive_penalty = 5.0
+aggressive_penalty = 2.5
+defensive_temperature = 1.00
+aggressive_temperature = 0.85
+score_clip = 3.0
+market_adjustment = 0.25
+factor_adjustment = 0.30
+aggressive_response = 1.5
+expert_warmup = 12
+expert_half_life_months = 60.0

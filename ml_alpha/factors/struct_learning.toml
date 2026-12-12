@@ -1,5 +1,6 @@
 factor_id = "struct_learning"
 data_root = "data"
+data_version = "struct_learning_role_skipgram_v2"
 
 [output]
 kind = "factor"
@@ -66,8 +67,14 @@ artifact_dir = "data/model_workspace/struct_learning/artifacts"
 
 [model.params]
 sequence_length = 20
-input_size = 30
+input_size = 24
 node_width = 32
+walks_per_node = 80
+walk_length = 10
+context_window = 3
+horizontal_probability = 0.5
+skipgram_epochs = 100
+skipgram_lr = 0.03
 hidden_size = 32
 attention_width = 16
 batch_size = 512

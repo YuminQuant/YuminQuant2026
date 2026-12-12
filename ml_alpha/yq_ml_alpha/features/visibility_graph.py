@@ -162,7 +162,13 @@ class VisibilityGraphProvider(FeatureProvider):
         self.visibility.clear()
 
 
-NODE_FEATURES = ("degree_fraction", "two_hop_fraction", "clustering", "bar_zscore", "ci_zscore")
+NODE_FEATURES = ("adjacency_bits", "structure_role", "bar_zscore", "ci_zscore")
+
+
+def role_dimensions(length):
+    # Degree stays exact. Counts and mean degrees use base-two bins.
+    bins = length.bit_length()
+    return length, bins, bins, bins
 
 
 def _time_zscore(values):
@@ -172,7 +178,7 @@ def _time_zscore(values):
 
 
 class VisibilityNodeProvider(VisibilityGraphProvider):
-    """Prepare graph roles and two-hop collective influence once per window."""
+    """Cache inductive role IDs and two-hop CI alongside the 20-bit adjacency rows."""
 
     packed_tensor_keys = frozenset()
     requires_full_cross_section = True
@@ -180,8 +186,11 @@ class VisibilityNodeProvider(VisibilityGraphProvider):
     def __init__(self, config):
         super().__init__(config)
         length = self.lookback_sessions
+        if length != 20:
+            raise ValueError("struct_learning expects 20-node graphs")
         self.left, self.right = np.triu_indices(length, k=1)
         self.diagonal = np.eye(length, dtype=bool)
+        self.bits = 1 << np.arange(length, dtype=np.int32)
         self.feature_columns = [
             f"{column}__{feature}__{step}"
             for column in COLUMNS for step in range(length) for feature in NODE_FEATURES
@@ -205,11 +214,15 @@ class VisibilityNodeProvider(VisibilityGraphProvider):
         degree = adjacency.sum(axis=-1, dtype=np.int32)
         two_step = adjacency @ adjacency
         shell = (two_step > 0) & (adjacency == 0) & ~self.diagonal
-        excess = np.maximum(degree - 1, 0)
-        ci = excess * (shell @ excess[..., None]).squeeze(-1)
-        closed_paths = (two_step * adjacency).sum(axis=-1, dtype=np.int32)
-        degree_pairs = degree * (degree - 1)
-        clustering = closed_paths / np.maximum(degree_pairs, 1)
-        values = np.stack((degree / (length - 1), shell.sum(axis=-1) / (length - 1),
-                           clustering, _time_zscore(bars.swapaxes(1, 2)), _time_zscore(ci)), axis=-1)
+        size = shell.sum(axis=-1, dtype=np.int32)
+        degree_sum = (shell @ degree[..., None]).squeeze(-1)
+        ci = (degree - 1) * (degree_sum - size)
+        mean_one = two_step.sum(axis=-1) / degree
+        mean_two = degree_sum / np.maximum(size, 1)
+        bins = tuple(np.log2(1 + v).astype(np.int32) for v in (mean_one, size, mean_two))
+        role = np.ravel_multi_index((degree, *bins), role_dimensions(length))
+        # A float32 stores every 20-bit integer exactly. Only the offline
+        # embedding fit needs the adjacency, never a supervised epoch.
+        values = np.stack((adjacency @ self.bits, role, _time_zscore(bars.swapaxes(1, 2)),
+                           _time_zscore(ci)), axis=-1)
         return {"bar": values.astype(np.float32)}, {"bar": self.feature_columns}

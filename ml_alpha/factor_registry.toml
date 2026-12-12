@@ -169,6 +169,16 @@ config = "factors/multimodal_multiscale_cnn_gru.toml"
 tags = ["e2e", "GFZQ", "price_volume", "multimodal", "cnn", "gru", "multitask", "multimodal_multiscale_cnn_gru"]
 
 [[factors]]
+factor_id = "master_daily"
+config = "factors/master_daily.toml"
+tags = ["e2e", "MSZQ", "price_volume", "market_regime", "transformer", "doubleadapt", "master_daily"]
+
+[[factors]]
+factor_id = "prime_daily"
+config = "factors/prime_daily.toml"
+tags = ["e2e", "GLMSZQ", "fundamental", "price_volume", "barra", "ranking", "lightgbm", "prime_daily"]
+
+[[factors]]
 factor_id = "LSTM_DA"
 config = "factors/LSTM_DA.toml"
 tags = ["e2e", "MSZQ", "rawbar", "lstm", "doubleadapt", "online_learning", "deprecated", "LSTM_DA"]

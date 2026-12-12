@@ -1,5 +1,6 @@
 factor_id = "LSTM_DA"
 data_root = "data"
+data_version = "lstm_doubleadapt_learned_step_v2"
 
 [output]
 kind = "factor"
@@ -70,13 +71,14 @@ hidden_size = 64
 dropout = 0.1
 adapter_heads = 8
 label_key_width = 16
-adapter_temperature = 10.0
+adapter_temperature = 1.0
 label_regularization = 0.5
 task_sessions = 20
 sample_stride = 5
 batch_size = 5000
 epochs = 100
 patience = 10
+# Initial value of the meta-learned support step.
 inner_lr = 0.001
 outer_lr = 0.001
 online_lr = 0.0005

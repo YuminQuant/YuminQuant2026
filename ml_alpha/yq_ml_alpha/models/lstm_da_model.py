@@ -1,4 +1,4 @@
-"""DoubleAdapt with a daily-bar LSTM forecaster."""
+"""DoubleAdapt with a daily-bar LSTM and date-wise differentiable RankIC."""
 from __future__ import annotations
 
 from copy import deepcopy
@@ -69,6 +69,29 @@ def _network(torch, nn, params):
     return DoubleAdapt()
 
 
+def _soft_rank(values, temperature):
+    # Put scores and adapted returns on a common scale before pairwise comparisons.
+    centered = values - values.mean()
+    z = centered * (centered.square().mean() + 1e-12).rsqrt()
+    # The diagonal contributes 0.5. Return fractional midranks, including ties.
+    return (((z[:, None] - z[None, :]) / temperature).sigmoid().sum(1) + 0.5) / len(z)
+
+
+def _negative_rank_ic(prediction, target_rank, temperature):
+    def unit(x):
+        centered = x - x.mean()
+        return centered * (centered.square().sum() + 1e-12).rsqrt()
+
+    return -unit(_soft_rank(prediction, temperature)).dot(unit(target_rank))
+
+
+@dataclass
+class _Target:
+    rows: object
+    returns: object
+    ranks: object
+
+
 @dataclass
 class _IssuedTask:
     initial: dict
@@ -85,6 +108,9 @@ class _Learner:
         from torch.func import functional_call
 
         self.network, self.torch, self.params = network, torch, params
+        self.temperature = params["rank_temperature"]
+        if not math.isfinite(self.temperature) or self.temperature <= 0:
+            raise ValueError("rank_temperature must be finite and positive")
         self.call = functional_call
         self.device = _device(torch, params["device"])
         network.to(self.device).train(not online)
@@ -95,23 +121,23 @@ class _Learner:
         self.online = online
         self.optimizer = torch.optim.Adam(network.parameters(), lr=params["online_lr" if online else "outer_lr"])
 
-    def _loss(self, prediction, target):
-        valid = self.torch.isfinite(target)
-        return (self.torch.where(valid, prediction, 0) - self.torch.where(valid, target, 0)).square().sum()
-
-    def _adapted_label(self, target, gates, scale, bias):
-        target = self.torch.nan_to_num(target, nan=0.0, posinf=0.0, neginf=0.0)
-        return target * (gates @ scale) + gates @ bias
-
-    def _support_losses(self, initial, adapter, host, labels):
-        x, y = host.to(self.device), labels.to(self.device)
-        adapted, gates, scale, bias = self.call(self.network.adapter, adapter, (x,))
-        target = self._adapted_label(y, gates, scale, bias)
-        target = target.masked_fill(~self.torch.isfinite(y), self.torch.nan)
+    def _support_losses(self, initial, adapter, chunks, labels):
+        torch = self.torch
+        rows, y = labels.rows.to(self.device), labels.returns.to(self.device)
+        predictions, scales, shifts = [], [], []
         # The cuDNN LSTM backward does not support the second derivative.
-        with self.torch.backends.cudnn.flags(enabled=False):
-            prediction = self.call(self.network.forecaster, initial, (adapted,))
-        return self._loss(prediction, target), self._loss(target, y)
+        with torch.backends.cudnn.flags(enabled=False):
+            for host in chunks:
+                x = host.to(self.device)
+                adapted, gates, scale, bias = self.call(self.network.adapter, adapter, (x,))
+                predictions.append(self.call(self.network.forecaster, initial, (adapted,)))
+                scales.append(gates @ scale)
+                shifts.append(gates @ bias)
+        prediction = torch.cat(predictions)[rows]
+        target = y * torch.cat(scales)[rows] + torch.cat(shifts)[rows]
+        # Hard ranks here would cut off the meta-gradient to the label adapter.
+        ranks = _soft_rank(target, self.temperature)
+        return _negative_rank_ic(prediction, ranks, self.temperature), (target - y).square().mean()
 
     def issue(self, support):
         torch = self.torch
@@ -124,14 +150,13 @@ class _Learner:
         log_step = snapshot(self.network.log_step)
         gradients = [torch.zeros_like(value) for value in initial.values()]
         rng = None
-        chunks, count = support
-        if count:
+        if support:
             if not self.online and self.params["dropout"]:
                 rng = (torch.cuda.get_rng_state(self.device) if self.device.type == "cuda"
                        else torch.get_rng_state())
-            for host, labels in chunks:
-                loss, _ = self._support_losses(initial, adapter, host, labels)
-                pieces = torch.autograd.grad(loss / count, tuple(initial.values()))
+            for chunks, labels in support:
+                loss, _ = self._support_losses(initial, adapter, chunks, labels)
+                pieces = torch.autograd.grad(loss / len(support), tuple(initial.values()))
                 for total, piece in zip(gradients, pieces):
                     total.add_(piece)
         step = log_step.detach().exp()
@@ -145,14 +170,13 @@ class _Learner:
         return transformed * (gates @ scale.reciprocal()) - gates @ (bias / scale)
 
     def _backward_support(self, state, support):
-        # VJP of theta' = theta - step * grad(L_support). Replay one chunk
+        # VJP of theta' = theta - step * grad(L_support). Replay one date
         # at a time, so a pending query never retains an LSTM activation graph.
         torch = self.torch
-        chunks, count = support
         for key, value in state.initial.items():
             # Autograd accumulates in place. Keep the query vector fixed for every chunk.
             value.grad = state.fast[key].grad.clone()
-        if not count:
+        if not support:
             return
         cuda = self.device.type == "cuda"
         with torch.random.fork_rng(devices=[self.device] if cuda else [], enabled=state.rng is not None):
@@ -161,22 +185,23 @@ class _Learner:
                     torch.cuda.set_rng_state(state.rng, self.device)
                 else:
                     torch.set_rng_state(state.rng)
-            for host, labels in chunks:
-                loss, regularizer = self._support_losses(state.initial, state.adapter, host, labels)
+            for chunks, labels in support:
+                loss, regularizer = self._support_losses(state.initial, state.adapter, chunks, labels)
                 derivatives = torch.autograd.grad(loss, tuple(state.initial.values()), create_graph=True)
                 directional = sum((g * v.grad).sum() for g, v in zip(derivatives, state.fast.values()))
                 objective = self.params["label_regularization"] * regularizer - state.log_step.exp() * directional
-                (objective / count).backward()
+                (objective / len(support)).backward()
 
     def update(self, state, support, query):
         torch = self.torch
-        chunks, count = query
-        if not count:
+        if not query:
             return None
         self.optimizer.zero_grad(set_to_none=True)
         mean_query_loss = torch.zeros((), device=self.device)
-        for host, labels in chunks:
-            loss = self._loss(self._predict(state, host.to(self.device)), labels.to(self.device)) / count
+        for chunks, labels in query:
+            scores = torch.cat([self._predict(state, host.to(self.device)) for host in chunks])
+            prediction = scores[labels.rows.to(self.device)]
+            loss = _negative_rank_ic(prediction, labels.ranks.to(self.device), self.temperature) / len(query)
             loss.backward()
             mean_query_loss += loss.detach()
         self._backward_support(state, support)
@@ -217,12 +242,24 @@ class LSTMDoubleAdaptAlphaModel(TorchAlphaModel):
         torch, _ = _torch_modules()
         return _Learner(self.model, torch, self.params, online=True)
 
+    @staticmethod
+    def prepare_target(values):
+        from scipy.stats import rankdata
+
+        torch, _ = _torch_modules()
+        rows = np.flatnonzero(np.isfinite(values))
+        y = values[rows]
+        if len(y) < 2 or np.ptp(y) == 0:
+            return None
+        ranks = (rankdata(y, method="average") / len(y)).astype(np.float32)
+        return _Target(torch.from_numpy(rows), torch.from_numpy(y), torch.from_numpy(ranks))
+
     def fit_bundle(self, train, valid, context):
         from scipy.stats import rankdata
 
         torch, nn = _torch_modules()
         params = self.params = dict(context.model_params)
-        sections = OnlineBarSections(params["batch_size"], context.label_column)
+        sections = OnlineBarSections(params["batch_size"], context.label_column, self.prepare_target)
         sections.add(train)
         sections.add(valid)
         train_dates, valid_dates = (sorted(map(int, split.frame.trade_date.unique())) for split in (train, valid))
@@ -240,18 +277,16 @@ class LSTMDoubleAdaptAlphaModel(TorchAlphaModel):
                                          sampled_dates=sampled_train)
             if schedule.support_bounds(block.origin, length)[0] >= schedule.positions[train_dates[0]]
         ]
-        episodes = [(support, query) for support, query in episodes if support[1] and query[1]]
+        episodes = [(support, query) for support, query in episodes if support and query]
         if not episodes:
             raise ValueError("DoubleAdapt has no complete offline adaptation tasks")
         validation = list(schedule.blocks(valid_dates[0], valid_dates[-1], sessions=length,
                                            sampled_dates=sampled_train | sampled_valid))
         validation_targets = {}
         for date in valid_dates:
-            labels, _ = sections.targets[date]
-            target = torch.cat(labels).numpy()
-            keep = np.isfinite(target)
-            if keep.sum() >= 2 and np.ptp(target[keep]) > 0:
-                validation_targets[date] = keep, rankdata(target[keep])
+            labels = sections.targets[date]
+            if labels is not None:
+                validation_targets[date] = labels.rows.numpy(), labels.ranks.numpy()
         _set_seed(torch, params["seed"])
         self.model = _network(torch, nn, params)
         learner = _Learner(self.model, torch, params, online=False)
@@ -278,10 +313,10 @@ class LSTMDoubleAdaptAlphaModel(TorchAlphaModel):
                 stale += 1
             self.loss_history.append(dict(window_id=context.artifact_dir.name, epoch=epoch,
                                           inner_lr=float(self.model.log_step.detach().exp()),
-                                          train_query_mse=float(train_loss), valid_rank_ic=rank_ic,
+                                          train_query_neg_rank_ic=float(train_loss), valid_rank_ic=rank_ic,
                                           is_best=improved, stale_epochs=stale))
             if diagnostics["enabled"] and diagnostics["print_epoch"]:
-                print(f"lstm-da epoch={epoch} train_query_mse={train_loss:.6g} "
+                print(f"lstm-da epoch={epoch} train_query_neg_rank_ic={train_loss:.6g} "
                       f"valid_rank_ic={rank_ic:.6g} patience={stale}/{params['patience']}", flush=True)
             if params["patience"] > 0 and stale >= params["patience"]:
                 break

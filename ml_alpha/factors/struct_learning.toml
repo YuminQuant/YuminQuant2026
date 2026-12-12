@@ -26,8 +26,8 @@ validation_lookback = "3m"
 min_train_days = 500
 
 [label]
-id = "future_vwap_return_1d"
-lookahead_days = 2
+id = "future_vwap_return_10d"
+lookahead_days = 11
 
 [universe]
 id = "mkt_all"

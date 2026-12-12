@@ -17,8 +17,8 @@ from yq_ml_alpha.pipelines.runtime import _label_horizon, build_windows
 class OnlineBarSections:
     """Hold prepared CPU chunks and align each date's return vector once."""
 
-    def __init__(self, batch_size, label):
-        self.batch_size, self.label = batch_size, label
+    def __init__(self, batch_size, label, prepare_target):
+        self.batch_size, self.label, self.prepare_target = batch_size, label, prepare_target
         self.sections, self.frames, self.targets = {}, {}, {}
 
     def add(self, bundle):
@@ -34,9 +34,7 @@ class OnlineBarSections:
                 self._add_target(date, frame[self.label].to_numpy(dtype=np.float32, na_value=np.nan, copy=True))
 
     def _add_target(self, date, values):
-        torch, _ = _torch_modules()
-        count = int(np.isfinite(values).sum())
-        self.targets[date] = (torch.from_numpy(values).split(self.batch_size), count)
+        self.targets[date] = self.prepare_target(values)
 
     def labeled(self, dates, cutoff, schedule, dataset=None):
         schedule.require_settled(dates, cutoff)
@@ -50,13 +48,8 @@ class OnlineBarSections:
                 index = self.frames[date].ts_code
                 aligned = table.set_index("ts_code")[self.label].reindex(index)
                 self._add_target(date, aligned.to_numpy(dtype=np.float32, na_value=np.nan, copy=True))
-        chunks, count = [], 0
-        for date in dates:
-            if date in self.targets:
-                labels, observed = self.targets[date]
-                chunks.extend(zip(self.sections[date], labels))
-                count += observed
-        return chunks, count
+        # Stock chunks are an execution detail. Keep date boundaries for cross-sectional losses.
+        return [(self.sections[d], self.targets[d]) for d in dates if self.targets.get(d) is not None]
 
 
 def replay_online(blocks, schedule, sections, learner, targets, *, dataset=None):
@@ -103,7 +96,7 @@ def prepare_online_bar_prediction(model_class, config, calendar, dates):
                 inputs.update(block.support)
                 for prior in block.feedback:
                     inputs.update(prior.query)
-            sections = OnlineBarSections(params["batch_size"], config.label.id)
+            sections = OnlineBarSections(params["batch_size"], config.label.id, model.prepare_target)
             bundle = dataset.load_bar_panel(sorted(inputs), False, calendar)
             try:
                 sections.add(bundle)

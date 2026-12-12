@@ -1,6 +1,6 @@
 factor_id = "LSTM_DA"
 data_root = "data"
-data_version = "lstm_doubleadapt_learned_step_v2"
+data_version = "lstm_doubleadapt_rank_ic_v3"
 
 [output]
 kind = "factor"
@@ -72,6 +72,7 @@ dropout = 0.1
 adapter_heads = 8
 label_key_width = 16
 adapter_temperature = 1.0
+rank_temperature = 0.1
 label_regularization = 0.5
 task_sessions = 20
 sample_stride = 5

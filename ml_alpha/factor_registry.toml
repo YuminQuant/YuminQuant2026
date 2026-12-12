@@ -161,7 +161,7 @@ tags = ["e2e", "DFZQ", "rawbar", "agru", "ic_loss", "rawbar_agru"]
 [[factors]]
 factor_id = "kline_cnn_20d"
 config = "factors/kline_cnn_20d.toml"
-tags = ["e2e", "GFZQ", "rawbar", "kline_image", "cnn", "classification", "neutralized", "kline_cnn_20d"]
+tags = ["e2e", "GFZQ", "rawbar", "kline_image", "cnn", "classification", "neutralized", "kline_cnn_20d", "deprecated"]
 
 [[factors]]
 factor_id = "multimodal_multiscale_cnn_gru"

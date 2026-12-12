@@ -14,8 +14,6 @@ from yq_analysis.report_source import initialize_hdfs, source_path
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--factor", required=True, help="Family ID, e.g. yq_001")
-    parser.add_argument("--start-date", type=int)
-    parser.add_argument("--end-date", type=int)
     parser.add_argument("--backtest-root", type=Path)
     parser.add_argument("--group", default="all", help="all, sector:<abbr> or product with exchange suffix")
     parser.add_argument("--output", type=Path, required=True)
@@ -29,7 +27,7 @@ def main():
     if not path:
         parser.error(f"No summaries for {args.factor} under {root}")
     sectors = load_future_sectors(ROOT / "factor_engine/docs/FUTURE_SECTORS.md")
-    results = read_family(path, args.group, start_date=args.start_date, end_date=args.end_date)
+    results = read_family(path, args.group)
     plot_family(args.factor, results, sectors, args.output,
                 group=args.group, dpi=args.dpi)
 

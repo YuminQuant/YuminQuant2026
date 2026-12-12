@@ -21,10 +21,8 @@ use crate::backtest::request::DEFAULT_BACKTEST_THREADS;
 use crate::calendar::TradingCalendar;
 use crate::config::EngineConfig;
 use crate::core::{AssetClass, Frequency};
-use crate::data::parquet_io::{
-    read_parquet_with_null_types, table_record_batch, ParquetStreamWriter,
-};
-use crate::data::{ColumnData, Table};
+use crate::data::parquet_io::{read_parquet_with_null_types, ParquetStreamWriter};
+use crate::data::Table;
 use crate::error::{err, Result};
 use crate::factor::common::intraday_raw::quantile_linear;
 use crate::factor::future::minute_input::{
@@ -136,20 +134,20 @@ impl ThresholdHistory {
 }
 
 #[derive(Default)]
-struct Mean {
+pub(super) struct Mean {
     sum: f64,
     count: usize,
 }
 
 impl Mean {
-    fn push(&mut self, value: Option<f64>) {
+    pub(super) fn push(&mut self, value: Option<f64>) {
         if let Some(value) = value {
             self.sum += value;
             self.count += 1;
         }
     }
 
-    fn value(&self) -> Option<f64> {
+    pub(super) fn value(&self) -> Option<f64> {
         (self.count > 0).then(|| self.sum / self.count as f64)
     }
 }
@@ -318,8 +316,6 @@ fn cosine_similarity(x: &[f64], y: &[f64]) -> Option<f64> {
 }
 
 struct Observation {
-    daily: diagnostics::Daily,
-    proxy_sign: Option<f64>,
     date: i32,
     code: String,
     metrics: Metrics,
@@ -352,14 +348,114 @@ impl ProductRows {
     }
 }
 
-struct FactorDistribution {
-    code: String,
-    stats: FactorStatsDaily,
+#[derive(Default)]
+struct Distribution {
+    observations: Mean,
+    coverage: Mean,
+    inf_rate: Mean,
+    mean: Mean,
+    std: Mean,
+    min: Mean,
+    p25: Mean,
+    median: Mean,
+    p75: Mean,
+    max: Mean,
+    constant: Mean,
+    flat_iqr: Mean,
+}
+
+impl Distribution {
+    fn add(&mut self, day: FactorStatsDaily) {
+        self.observations.push(Some(day.observations as f64));
+        self.coverage.push(Some(day.coverage));
+        self.inf_rate.push(Some(day.inf_rate));
+        self.mean.push(day.mean);
+        self.std.push(day.std);
+        self.min.push(day.min);
+        self.p25.push(day.p25);
+        self.median.push(day.median);
+        self.p75.push(day.p75);
+        self.max.push(day.max);
+        self.constant.push(day.std.map(|s| f64::from(s == 0.)));
+        self.flat_iqr
+            .push(day.p25.zip(day.p75).map(|(a, b)| f64::from(a == b)));
+    }
+}
+
+#[derive(Default)]
+struct Performance {
+    ic: Mean,
+    cosic: Mean,
+    long: Mean,
+    short: Mean,
+    triggers: Mean,
+    contracts: Mean,
+    trade_num: Mean,
+    minutes: Mean,
+    returns: Mean,
+    wins: Mean,
+    losses: Mean,
+    m2: f64,
+    peak: f64,
+    drawdown: f64,
+}
+
+impl Performance {
+    fn add(&mut self, day: Metrics) {
+        self.ic.push(day.ic.value());
+        self.cosic.push(day.cosine_similarity.value());
+        self.long.push(day.upper.value());
+        self.short.push(day.lower.value());
+        self.triggers.push(day.trigger_count.map(|n| n as f64));
+        self.contracts
+            .push(day.eligible_contract_count.map(|n| n as f64));
+        if let (Some(n), Some(k)) = (day.trigger_count, day.eligible_contract_count) {
+            if k > 0 {
+                self.trade_num.push(Some(n as f64 / k as f64));
+            }
+        }
+        self.minutes.push(day.holding_duration.average());
+        if let Some(bp) = day.holding_rtn.value() {
+            let previous = self.returns.value().unwrap_or(0.);
+            self.returns.push(Some(bp));
+            if bp > 0. {
+                self.wins.push(Some(bp));
+            }
+            if bp < 0. {
+                self.losses.push(Some(-bp));
+            }
+            self.m2 += (bp - previous) * (bp - self.returns.value().unwrap());
+            let nav = 1. + self.returns.sum / 10000.;
+            self.peak = self.peak.max(1.).max(nav);
+            self.drawdown = self.drawdown.min(nav / self.peak - 1.);
+        }
+    }
+
+    fn sharpe(&self) -> Option<f64> {
+        if self.returns.count < 2 {
+            return None;
+        }
+        let std = (self.m2 / (self.returns.count - 1) as f64).sqrt();
+        self.returns
+            .value()
+            .filter(|_| std > f64::EPSILON * 10000.)
+            .map(|v| v / std * 240f64.sqrt())
+    }
+}
+
+#[derive(Default)]
+struct Scope {
+    first: i32,
+    last: i32,
+    days: u64,
+    diagnostics: diagnostics::Period,
+    performance: Performance,
+    distribution: Distribution,
 }
 
 struct FactorSummary {
     rows: Vec<Observation>,
-    distributions: Vec<FactorDistribution>,
+    scopes: BTreeMap<String, Scope>,
     history: Option<ThresholdHistory>,
     quantile: u8,
 }
@@ -368,7 +464,7 @@ impl FactorSummary {
     fn new(mode: QuantileMode, quantile: u8) -> Self {
         Self {
             rows: Vec::new(),
-            distributions: Vec::new(),
+            scopes: BTreeMap::new(),
             history: matches!(mode, QuantileMode::Trailing5).then(ThresholdHistory::default),
             quantile,
         }
@@ -397,34 +493,24 @@ impl FactorSummary {
         for (code, rows) in pooled {
             let values = rows.iter().map(|&row| raw[row]).collect::<Vec<_>>();
             let coverage = coverage_stats(&values);
-            self.distributions.push(FactorDistribution {
-                code,
-                stats: daily_factor_stats(
-                    factor.to_owned(),
-                    date,
-                    &values,
-                    coverage.coverage,
-                    coverage.inf_rate,
-                ),
-            });
+            let scope = self.scopes.entry(code).or_default();
+            if scope.days == 0 {
+                scope.first = date;
+            }
+            scope.last = date;
+            scope.days += 1;
+            scope.distribution.add(daily_factor_stats(
+                factor.to_owned(),
+                date,
+                &values,
+                coverage.coverage,
+                coverage.inf_rate,
+            ));
         }
     }
 
     fn orient_returns(&mut self, sectors: &HashMap<String, &'static str>) {
         let is_product = |code: &str| code != "all" && !code.starts_with("sector:");
-        let mut proxy_ic = BTreeMap::<String, Mean>::new();
-        for row in &self.rows {
-            let ic = row.daily.proxy_ic;
-            proxy_ic
-                .entry(row.code.clone())
-                .or_default()
-                .push(ic.is_finite().then_some(ic));
-        }
-        for row in &mut self.rows {
-            row.proxy_sign = proxy_ic[&row.code]
-                .value()
-                .map(|ic| if ic < 0.0 { -1.0 } else { 1.0 });
-        }
         let mut product_ic = BTreeMap::<String, Mean>::new();
         for row in self.rows.iter().filter(|row| is_product(&row.code)) {
             product_ic
@@ -456,6 +542,13 @@ impl FactorSummary {
                 .remove(&(row.date, row.code.clone()))
                 .unwrap_or_default();
         }
+        for row in std::mem::take(&mut self.rows) {
+            self.scopes
+                .get_mut(&row.code)
+                .unwrap()
+                .performance
+                .add(row.metrics);
+        }
     }
 
     fn add_day(
@@ -480,7 +573,12 @@ impl FactorSummary {
                 .map(|&i| factor[i].unwrap_or(f64::NAN))
                 .collect();
             let lags = diagnostics::lag_moments(&x, &group.segment_ends);
-            let daily = diagnostics::daily(rows, factor, &returns.labels, &lags);
+            self.scopes.get_mut(code).unwrap().diagnostics.add_day(
+                rows,
+                factor,
+                &returns.labels,
+                &lags,
+            );
             diagnostics::pool(&mut all_lags, &lags);
             if let Some(sector) = group.sector {
                 diagnostics::pool(sector_lags.entry(sector).or_insert([[0.; 6]; LAGS]), &lags);
@@ -515,37 +613,41 @@ impl FactorSummary {
             let holding_rtn = local.holding_rtn.value();
             all.add_holding(holding_rtn, local.holding_duration);
             if let Some(sector) = group.sector {
-                sector_holdings
-                    .entry(sector)
-                    .or_default()
-                    .add_holding(holding_rtn, local.holding_duration);
+                let pooled = sector_holdings.entry(sector).or_default();
+                pooled.average_tails(&local);
+                pooled.add_holding(holding_rtn, local.holding_duration);
             }
             self.rows.push(Observation {
                 date,
                 code: code.clone(),
                 metrics: local,
-                daily,
-                proxy_sign: None,
             });
         }
         if let Some(returns) = returns {
+            self.scopes.get_mut("all").unwrap().diagnostics.add_day(
+                &groups.all,
+                factor,
+                &returns.labels,
+                &all_lags,
+            );
             all.add_pair_metrics(&groups.all, factor, &returns.tails);
             self.rows.push(Observation {
                 date,
                 code: "all".to_string(),
                 metrics: all,
-                daily: diagnostics::daily(&groups.all, factor, &returns.labels, &all_lags),
-                proxy_sign: None,
             });
             for (sector, rows) in &groups.by_sector {
                 let mut metrics = sector_holdings.remove(sector).unwrap_or_default();
+                self.scopes
+                    .get_mut(&format!("sector:{sector}"))
+                    .unwrap()
+                    .diagnostics
+                    .add_day(rows, factor, &returns.labels, &sector_lags[sector]);
                 metrics.add_pair_metrics(rows, factor, &returns.tails);
                 self.rows.push(Observation {
                     date,
                     code: format!("sector:{sector}"),
                     metrics,
-                    daily: diagnostics::daily(rows, factor, &returns.labels, &sector_lags[sector]),
-                    proxy_sign: None,
                 });
             }
         }
@@ -1000,42 +1102,13 @@ impl FamilyWrite<'_> {
             self.stream.as_mut().unwrap().write_batch(&batch)
         };
         for ((_, column), summary) in self.members.iter().zip(self.rows) {
-            match self.output {
-                Output::Stats => append(distribution_batch(&summary.distributions)?)?,
-                Output::Summary => {
-                    // Separate row groups allow the report to skip unrequested ACF arrays.
-                    let mut scopes = [Vec::new(), Vec::new(), Vec::new()];
-                    for row in &summary.rows {
-                        let group = match row.code.as_str() {
-                            "all" => 0,
-                            code if code.starts_with("sector:") => 1,
-                            _ => 2,
-                        };
-                        scopes[group].push(row);
-                    }
-                    for (index, rows) in scopes.into_iter().enumerate() {
-                        if !rows.is_empty() || (index == 0 && summary.rows.is_empty()) {
-                            append(observations_batch(column, &rows)?)?;
-                        }
-                    }
-                }
-            }
+            append(period_batch(column, &summary.scopes, self.output)?)?;
         }
         if !self.continues {
             self.stream.take().unwrap().finish()?;
         }
         Ok((self.path, self.stream))
     }
-}
-
-fn distribution_batch(rows: &[FactorDistribution]) -> Result<RecordBatch> {
-    let stats = rows.iter().map(|row| &row.stats).collect::<Vec<_>>();
-    let mut table = crate::backtest::storage::factor_stats_table(&stats)?;
-    table.columns.insert(
-        "ts_code".to_owned(),
-        ColumnData::Utf8(rows.iter().map(|row| Some(row.code.clone())).collect()),
-    );
-    table_record_batch(&table)
 }
 
 fn summary_properties(label: &str, request: &FutureMinuteBacktestRequest) -> WriterProperties {
@@ -1375,109 +1448,149 @@ fn finite_column(table: &Table, name: &str) -> Result<Vec<Option<f64>>> {
         .collect())
 }
 
-fn observations_batch(factor: &str, rows: &[&Observation]) -> Result<RecordBatch> {
+fn period_batch(
+    factor: &str,
+    scopes: &BTreeMap<String, Scope>,
+    output: Output,
+) -> Result<RecordBatch> {
     let mut columns: Vec<(&str, ArrayRef)> = vec![
         (
             "factor_id",
-            Arc::new(StringArray::from_iter_values(rows.iter().map(|_| factor))),
-        ),
-        (
-            "trade_date",
-            Arc::new(Int32Array::from_iter_values(
-                rows.iter().map(|row| row.date),
-            )),
+            Arc::new(StringArray::from_iter_values(scopes.keys().map(|_| factor))),
         ),
         (
             "ts_code",
-            Arc::new(StringArray::from_iter_values(
-                rows.iter().map(|row| row.code.as_str()),
+            Arc::new(StringArray::from_iter_values(scopes.keys())),
+        ),
+        (
+            "start_date",
+            Arc::new(Int32Array::from_iter_values(
+                scopes.values().map(|s| s.first),
             )),
         ),
         (
-            "ic",
-            Arc::new(Float64Array::from_iter(
-                rows.iter().map(|row| row.metrics.ic.value()),
+            "end_date",
+            Arc::new(Int32Array::from_iter_values(
+                scopes.values().map(|s| s.last),
             )),
         ),
         (
-            "cosic",
-            Arc::new(Float64Array::from_iter(
-                rows.iter().map(|row| row.metrics.cosine_similarity.value()),
-            )),
-        ),
-        (
-            "long_rtn",
-            Arc::new(Float64Array::from_iter(
-                rows.iter().map(|row| row.metrics.upper.value()),
-            )),
-        ),
-        (
-            "short_rtn",
-            Arc::new(Float64Array::from_iter(
-                rows.iter().map(|row| row.metrics.lower.value()),
-            )),
-        ),
-        (
-            "trigger_count",
-            Arc::new(UInt64Array::from_iter(
-                rows.iter().map(|row| row.metrics.trigger_count),
-            )),
-        ),
-        (
-            "eligible_contract_count",
-            Arc::new(UInt64Array::from_iter(
-                rows.iter().map(|row| row.metrics.eligible_contract_count),
-            )),
-        ),
-        (
-            "holding_rtn",
-            Arc::new(Float64Array::from_iter(
-                rows.iter().map(|row| row.metrics.holding_rtn.value()),
-            )),
-        ),
-        (
-            "holding_minutes",
-            Arc::new(Float64Array::from_iter(
-                rows.iter()
-                    .map(|row| row.metrics.holding_duration.average()),
+            "days",
+            Arc::new(UInt64Array::from_iter_values(
+                scopes.values().map(|s| s.days),
             )),
         ),
     ];
-    let finite = |v: f64| v.is_finite().then_some(v);
-    let floats = |get: &dyn Fn(&Observation) -> f64| -> ArrayRef {
-        Arc::new(Float64Array::from_iter(
-            rows.iter().map(|row| finite(get(row))),
-        ))
+    let floats = |get: &dyn Fn(&Scope) -> Option<f64>| -> ArrayRef {
+        Arc::new(Float64Array::from_iter(scopes.values().map(get)))
     };
     let ic_names = HORIZONS.map(|h| format!("ic_{h}m"));
     let cos_names = HORIZONS.map(|h| format!("cosic_{h}m"));
-    for i in 0..HORIZONS.len() {
-        columns.push((&ic_names[i], floats(&|r| r.daily.ic[i])));
-        columns.push((&cos_names[i], floats(&|r| r.daily.cosic[i])));
+    match output {
+        Output::Stats => {
+            columns.push((
+                "observations",
+                floats(&|s| s.distribution.observations.value()),
+            ));
+            columns.push(("coverage", floats(&|s| s.distribution.coverage.value())));
+            columns.push(("inf_rate", floats(&|s| s.distribution.inf_rate.value())));
+            columns.push(("mean", floats(&|s| s.distribution.mean.value())));
+            columns.push(("std", floats(&|s| s.distribution.std.value())));
+            columns.push(("min", floats(&|s| s.distribution.min.value())));
+            columns.push(("p25", floats(&|s| s.distribution.p25.value())));
+            columns.push(("median", floats(&|s| s.distribution.median.value())));
+            columns.push(("p75", floats(&|s| s.distribution.p75.value())));
+            columns.push(("max", floats(&|s| s.distribution.max.value())));
+            columns.push(("constant", floats(&|s| s.distribution.constant.value())));
+            columns.push(("flat_iqr", floats(&|s| s.distribution.flat_iqr.value())));
+        }
+        Output::Summary => {
+            columns.push(("ic", floats(&|s| s.performance.ic.value())));
+            columns.push(("cosic", floats(&|s| s.performance.cosic.value())));
+            columns.push(("long_rtn", floats(&|s| s.performance.long.value())));
+            columns.push(("short_rtn", floats(&|s| s.performance.short.value())));
+            columns.push(("trigger_count", floats(&|s| s.performance.triggers.value())));
+            columns.push((
+                "eligible_contract_count",
+                floats(&|s| s.performance.contracts.value()),
+            ));
+            columns.push(("trade_num", floats(&|s| s.performance.trade_num.value())));
+            columns.push(("holding_rtn", floats(&|s| s.performance.returns.value())));
+            columns.push((
+                "holding_minutes",
+                floats(&|s| s.performance.minutes.value()),
+            ));
+            columns.push((
+                "ic_days",
+                Arc::new(UInt64Array::from_iter_values(
+                    scopes.values().map(|s| s.performance.ic.count as u64),
+                )),
+            ));
+            columns.push((
+                "win_rate",
+                floats(&|s| {
+                    let p = &s.performance;
+                    p.returns
+                        .value()
+                        .map(|_| p.wins.count as f64 / p.returns.count as f64)
+                }),
+            ));
+            columns.push((
+                "payoff_ratio",
+                floats(&|s| Some(s.performance.wins.value()? / s.performance.losses.value()?)),
+            ));
+            columns.push((
+                "return_days",
+                Arc::new(UInt64Array::from_iter_values(
+                    scopes.values().map(|s| s.performance.returns.count as u64),
+                )),
+            ));
+            columns.push(("sharpe", floats(&|s| s.performance.sharpe())));
+            columns.push((
+                "max_drawdown",
+                floats(&|s| {
+                    s.performance
+                        .returns
+                        .value()
+                        .map(|_| s.performance.drawdown)
+                }),
+            ));
+            for i in 0..HORIZONS.len() {
+                columns.push((&ic_names[i], floats(&|s| s.diagnostics.ic[i].value())));
+                columns.push((&cos_names[i], floats(&|s| s.diagnostics.cosic[i].value())));
+            }
+            columns.push(("proxy_ic_5m", floats(&|s| s.diagnostics.proxy_ic.value())));
+            columns.push(("ic_std_raw", floats(&|s| s.diagnostics.ic_std.value())));
+            columns.push((
+                "cosic_rms_raw",
+                floats(&|s| s.diagnostics.cosic_rms.value()),
+            ));
+            columns.push((
+                "ic_std",
+                floats(&|s| Some(s.diagnostics.ic_std.value()? * s.diagnostics.direction()?)),
+            ));
+            columns.push((
+                "cosic_rms",
+                floats(&|s| Some(s.diagnostics.cosic_rms.value()? * s.diagnostics.direction()?)),
+            ));
+            columns.push((
+                "half_life",
+                Arc::new(UInt16Array::from_iter(
+                    scopes.values().map(|s| s.diagnostics.half_life()),
+                )),
+            ));
+            let acf =
+                ListArray::from_iter_primitive::<Float32Type, _, _>(scopes.values().map(|s| {
+                    Some(
+                        s.diagnostics
+                            .acf
+                            .iter()
+                            .map(|v| v.value().map(|x| x as f32)),
+                    )
+                }));
+            columns.push(("acf", Arc::new(acf)));
+        }
     }
-    columns.push(("proxy_ic_5m", floats(&|r| r.daily.proxy_ic)));
-    columns.push(("ic_std_raw", floats(&|r| r.daily.ic_std)));
-    columns.push(("cosic_rms_raw", floats(&|r| r.daily.cosic_rms)));
-    columns.push((
-        "ic_std",
-        floats(&|r| r.daily.ic_std * r.proxy_sign.unwrap_or(f64::NAN)),
-    ));
-    columns.push((
-        "cosic_rms",
-        floats(&|r| r.daily.cosic_rms * r.proxy_sign.unwrap_or(f64::NAN)),
-    ));
-    columns.push((
-        "half_life",
-        Arc::new(UInt16Array::from_iter(
-            rows.iter().map(|r| r.daily.half_life),
-        )),
-    ));
-    let acf = ListArray::from_iter_primitive::<Float32Type, _, _>(
-        rows.iter()
-            .map(|r| Some(r.daily.acf.iter().map(|&v| v.is_finite().then_some(v)))),
-    );
-    columns.push(("acf", Arc::new(acf)));
-    // Nullability must not change between windows with different coverage.
     Ok(RecordBatch::try_from_iter_with_nullable(
         columns.into_iter().map(|(name, data)| (name, data, true)),
     )?)

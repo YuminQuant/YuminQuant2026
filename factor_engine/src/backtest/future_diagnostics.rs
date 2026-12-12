@@ -1,4 +1,6 @@
 //! Daily pooled statistics for futures family plots. NaN denotes a missing bar.
+use super::future_minute::Mean;
+
 pub const HORIZONS: [usize; 6] = [1, 5, 10, 15, 30, 60];
 pub const LAGS: usize = 120;
 
@@ -131,50 +133,79 @@ pub fn pool(total: &mut Moments, local: &Moments) {
     }
 }
 
-/// One trading day, one output column, one All/sector/product scope.
-pub struct Daily {
-    pub ic: [f64; 6],
-    pub cosic: [f64; 6],
-    pub acf: [f32; LAGS],
-    pub half_life: Option<u16>,
-    pub proxy_ic: f64,
-    pub ic_std: f64,
-    pub cosic_rms: f64,
+/// Per-factor, per-scope accumulators. Each metric has its own valid-day count.
+pub struct Period {
+    pub ic: [Mean; 6],
+    pub cosic: [Mean; 6],
+    pub acf: [Mean; LAGS],
+    pub proxy_ic: Mean,
+    pub ic_std: Mean,
+    pub cosic_rms: Mean,
 }
 
-pub fn daily(rows: &[usize], factor: &[Option<f64>], labels: &Labels, moments: &Moments) -> Daily {
-    let acf = autocorrelation(moments).map(|v| v as f32);
-    let half_life = acf.iter().position(|&v| v <= 0.5).map(|i| (i + 1) as u16);
-    let mut x = Vec::with_capacity(rows.len());
-    let mut y = Vec::with_capacity(rows.len());
-    let mut common = Vec::with_capacity(rows.len());
-    for &i in rows {
-        if let Some(v) = factor[i] {
-            x.push(v);
-            y.push(labels[1][i]);
-            if labels.iter().all(|col| col[i].is_finite()) {
-                common.push(i);
-            }
+impl Default for Period {
+    fn default() -> Self {
+        Self {
+            ic: Default::default(),
+            cosic: Default::default(),
+            acf: std::array::from_fn(|_| Mean::default()),
+            proxy_ic: Mean::default(),
+            ic_std: Mean::default(),
+            cosic_rms: Mean::default(),
         }
     }
-    // Five-minute proxies use all native pairs, even when another horizon is null.
-    let [proxy_ic, cosine, sd, rms] = paired(&x, &y);
-    x.clear();
-    x.extend(common.iter().map(|&i| factor[i].unwrap()));
-    let mut ic = [f64::NAN; 6];
-    let mut cosic = [f64::NAN; 6];
-    for (j, col) in labels.iter().enumerate() {
-        y.clear();
-        y.extend(common.iter().map(|&i| col[i]));
-        [ic[j], cosic[j], _, _] = paired(&x, &y);
+}
+
+impl Period {
+    pub fn direction(&self) -> Option<f64> {
+        self.proxy_ic
+            .value()
+            .map(|v| if v < 0.0 { -1.0 } else { 1.0 })
     }
-    Daily {
-        ic,
-        cosic,
-        acf,
-        half_life,
-        proxy_ic,
-        ic_std: proxy_ic * sd,
-        cosic_rms: cosine * rms,
+
+    pub fn half_life(&self) -> Option<u16> {
+        self.acf
+            .iter()
+            .position(|m| m.value().is_some_and(|v| v <= 0.5))
+            .map(|i| (i + 1) as u16)
+    }
+
+    pub fn add_day(
+        &mut self,
+        rows: &[usize],
+        factor: &[Option<f64>],
+        labels: &Labels,
+        moments: &Moments,
+    ) {
+        let finite = |v: f64| v.is_finite().then_some(v);
+        for (mean, v) in self.acf.iter_mut().zip(autocorrelation(moments)) {
+            mean.push(finite(v));
+        }
+        let mut x = Vec::with_capacity(rows.len());
+        let mut y = Vec::with_capacity(rows.len());
+        let mut common = Vec::with_capacity(rows.len());
+        for &i in rows {
+            if let Some(v) = factor[i] {
+                x.push(v);
+                y.push(labels[1][i]);
+                if labels.iter().all(|col| col[i].is_finite()) {
+                    common.push(i);
+                }
+            }
+        }
+        // Five-minute proxies use all native pairs, even when another horizon is null.
+        let [proxy_ic, cosine, sd, rms] = paired(&x, &y);
+        x.clear();
+        x.extend(common.iter().map(|&i| factor[i].unwrap()));
+        self.proxy_ic.push(finite(proxy_ic));
+        self.ic_std.push(finite(proxy_ic * sd));
+        self.cosic_rms.push(finite(cosine * rms));
+        for (j, col) in labels.iter().enumerate() {
+            y.clear();
+            y.extend(common.iter().map(|&i| col[i]));
+            let [ic, cosic, ..] = paired(&x, &y);
+            self.ic[j].push(finite(ic));
+            self.cosic[j].push(finite(cosic));
+        }
     }
 }

@@ -89,29 +89,29 @@ python -B analysis_tools/scripts/report_future_factors.py
 
 The script reads `data/backtest/future/minute_1m/yq_*/summary.parquet` and updates `data/reports/future_factor_review.html`. Rerun it after downloading or replacing summaries. It reuses existing results and regenerates missing or older plots under `analysis_tools/plots/future/`. Use `--rebuild` to recalculate every report entry and regenerate every plot.
 
-The overview ranks factors by absolute IC by default and displays All IC and CosIC. Mean daily minute coverage comes from the All rows in `factor_stats.parquet`, averaged equally across trading days. Filter by backtest configuration and category, or inspect sector and product returns and daily return correlations within a configuration. The report displays the single English tag from factor metadata. Refresh legacy multi-tag metadata with the current engine or use `--metadata` to select a newer file.
+The overview ranks factors by absolute IC by default and displays All IC and CosIC. Mean daily minute coverage comes from the All rows in `factor_stats.parquet`, averaged equally across trading days. Filter by backtest configuration and category, or inspect sector and product mean returns. The report displays the single English tag from factor metadata. Refresh legacy multi-tag metadata with the current engine or use `--metadata` to select a newer file.
 
 Returns use the IC-adjusted daily series. Annualized return is mean daily return times 240, Sharpe uses 240 annual periods, and drawdown uses a value series starting at 1 plus cumulative daily returns. Valid zero-return days count toward return coverage. Minute-value coverage comes from the factor statistics, independently of return coverage.
 
 Selecting a factor opens its family PNG via a relative link. The window selector controls individual sector, product and distribution tables. The sector and product appendix reads `factor_engine/docs/FUTURE_SECTORS.md` for abbreviations, bilingual names, codes and exchanges. Rerun the report to pick up mapping updates.
 
-When the summary includes `holding_rtn`, the overview, return correlations and cumulative curves use the engine's product-IC-adjusted 1-minute holding returns directly. IC, CosIC and tail returns still use the 5-minute label. Each horizon is identified in the plot.
+The overview and bar charts use `holding_rtn`, the mean daily return after product-level IC orientation. IC, CosIC and tail returns still use the 5-minute label. Each horizon is identified in the plot.
 
-The Distribution and Coverage view shows the existing `factor_stats.parquet` metrics in tables ordered by All, sector and product. Means, standard deviations and daily quantiles are averaged equally across days. Extrema use the full interval. The mean daily median is the average of daily medians. Constant and degenerate-quartile days measure distribution shape. Changes to this file invalidate the report cache. The 1-minute holding series is reported as one total.
+The Distribution and Coverage view shows the existing `factor_stats.parquet` metrics in tables ordered by All, sector and product. Means, standard deviations and daily quantiles are averaged equally across days. Minima, maxima and sample counts are also daily means. The mean daily median is the average of daily medians. Constant and degenerate-quartile days measure distribution shape. Changes to this file invalidate the report cache. Only period aggregates are stored.
 
 Plotting defaults to four spawned worker processes. Use `--workers N` to match available resources. The spawn method avoids sharing Arrow and Matplotlib runtime state across a fork.
 
 ### Futures factor-family plots
 
-The Rust minute backtest writes one pair of Parquet files per family. Both tables use `factor_id`, `trade_date` and `ts_code` as the row key. For example, `yq_001/summary.parquet` contains `yq_001_5`, `yq_001_10` and the other requested windows. The fixed family `yq_059` uses the same schema with one ID. Use a physical ID when loading a single window. The HTML report discovers the available members from the summary and invalidates the family cache when either file changes. Older per-window files require a new Rust run.
+The Rust minute backtest writes one pair of Parquet files per family. Both tables use `factor_id` and `ts_code` as the row key. Each row includes the first date, last date and number of represented sessions. For example, `yq_001/summary.parquet` contains `yq_001_5`, `yq_001_10` and the other requested windows. The fixed family `yq_059` uses the same schema with one ID. Use a physical ID when loading a single window. The HTML report discovers the available members from the summary and invalidates the family cache when either file changes. Older per-window files require a new Rust run.
 
-The [plotting command](scripts/plot_future_factor_cluster.py) reads only the family summary. Use `--group all` (default), `--group sector:PrecMet` or `--group AG.SHF`. Optional `--start-date` and `--end-date` restrict the plot to an inclusive interval. For HDFS inputs, use the authenticated deployment environment with `--hdfs-config`.
+The [plotting command](scripts/plot_future_factor_cluster.py) reads only the family summary. Use `--group all` (default), `--group sector:PrecMet` or `--group AG.SHF`. To plot a different period, rerun the Rust backtest for that interval. For HDFS inputs, use the authenticated deployment environment with `--hdfs-config`.
 
 ```bash
-python -B analysis_tools/scripts/plot_future_factor_cluster.py --factor yq_001 --start-date 20260101 --end-date 20261208 --output analysis_tools/plots/future/yq_001.png
+python -B analysis_tools/scripts/plot_future_factor_cluster.py --factor yq_001 --output analysis_tools/plots/future/yq_001.png
 ```
 
-The first row averages daily 1/5/10/15/30/60-minute IC and CosIC on common valid samples. Overview IC uses all valid primary-label pairs, so the five-minute values can differ. The middle row shows the mean autocorrelation curve and cumulative holding returns. Period half-life is the first lag at which the mean curve reaches 0.5 or below. It can differ from the mean of daily half-lives. The final row averages the raw sector proxies and applies the sign of mean native five-minute IC over the selected interval. Holding returns retain the original run's product directions even on a shorter plot.
+The first row averages daily 1/5/10/15/30/60-minute IC and CosIC on common valid samples. Overview IC uses all valid primary-label pairs, so the five-minute values can differ. The middle row shows the mean autocorrelation curve and mean daily holding returns by window. Period half-life is the first lag at which the mean curve reaches 0.5 or below. It can differ from the mean of daily half-lives. The final row shows the sector proxies oriented by mean native five-minute IC over the backtest interval.
 
 ### Generate Stock and Futures Reports Directly from HDFS
 

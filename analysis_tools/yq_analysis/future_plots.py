@@ -59,19 +59,6 @@ def _with_zero_start(values: pd.Series) -> pd.Series:
     return pd.concat([anchor, values.loc[first:]])
 
 
-def _plot_cumulative_sectors(ax, cumulative: pd.DataFrame, unit: str) -> None:
-    import matplotlib.pyplot as plt
-
-    colors = plt.rcParams["axes.prop_cycle"].by_key()["color"]
-    for i, (sector, values) in enumerate(cumulative.items()):
-        values = _with_zero_start(values)
-        ax.plot(values.index, values, color=colors[i % len(colors)],
-                linestyle="-" if i < len(colors) else "--", linewidth=1.5, label=sector)
-    _finish_axis(ax, "Cumulative sector returns", f"Cumulative return ({unit})")
-    ax.set_xlabel("Trade date")
-    plt.setp(ax.get_xticklabels(), rotation=45, ha="right")
-
-
 def plot_future_return_summary(
     report: Mapping, *, title: str = "", unit: str = "bp", save: str | Path | None = None,
     dpi: int | str | None = None,
@@ -86,27 +73,19 @@ def plot_future_return_summary(
     fig.suptitle(title, fontsize=17, fontweight="bold")
     ic_ax = fig.add_subplot(grid[0, 0])
     mean_ax = fig.add_subplot(grid[0, 1])
-    cumulative_ax = fig.add_subplot(grid[1, :])
+    sector_ax = fig.add_subplot(grid[1, :])
     product_ax = fig.add_subplot(grid[2, :])
     _plot_sector_ic(ic_ax, report["sector_ic"]["ic"])
-    _plot_sector_means(mean_ax, report["sector"].assign(net=report["sector"][["long", "short"]].sum(axis=1,min_count=2)), unit)
-    if report.get("holding_returns"):
-        mean_ax.set_title("IC-directed 5-minute tail returns",loc="left",fontweight="bold")
-    _plot_cumulative_sectors(cumulative_ax, report["cumulative_sector"], unit)
-    if report.get("holding_returns"):
-        means = report["daily_product"].groupby("ts_code").mean().reindex(products.index)
-        product_ax.bar(x, means, color=np.where(means.ge(0),"tab:red","tab:green"))
-        cumulative_ax.set_title("Cumulative 1-minute holding returns",loc="left",fontweight="bold")
-    else:
-        _stack_returns(product_ax, x, report["directed"])
-    _finish_axis(product_ax, "IC-directed returns by product", f"Mean return ({unit})")
-    if report.get("holding_returns"):
-        product_ax.set_title("IC-directed 1-minute holding returns by product",loc="left",fontweight="bold")
+    legs = report["sector"][["long", "short"]]
+    _plot_sector_means(mean_ax, legs.assign(net=legs.sum(axis=1, min_count=2)), unit)
+    mean_ax.set_title("IC-directed 5-minute tail returns", loc="left", fontweight="bold")
+    for ax, means, scope in [(sector_ax, report["sector"]["net"], "sector"),
+                             (product_ax, products["net"], "product")]:
+        ax.bar(means.index, means, color=np.where(means.ge(0), "tab:red", "tab:green"))
+        _finish_axis(ax, f"Mean daily holding returns by {scope}", f"Mean return ({unit})")
+        ax.tick_params(axis="x", rotation=45)
     _product_ticks(product_ax, x, products.index)
-    bar_handles, bar_labels = mean_ax.get_legend_handles_labels()
-    line_handles, line_labels = cumulative_ax.get_legend_handles_labels()
-    fig.legend(bar_handles + line_handles, bar_labels + line_labels,
-               loc="outside lower center", ncols=8, frameon=False, fontsize=9)
+    fig.legend(*mean_ax.get_legend_handles_labels(), loc="outside lower center", ncols=3, frameon=False)
     if save is not None:
         try:
             path = Path(save)

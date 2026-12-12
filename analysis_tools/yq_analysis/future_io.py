@@ -20,66 +20,28 @@ def _settings(source):
     }
 
 
-def _member_groups(source, factor_id):
-    groups = {}
-    index = source.schema.names.index("factor_id")
-    for i in range(source.num_row_groups):
-        stats = source.metadata.row_group(i).column(index).statistics
-        if stats and stats.has_min_max and stats.min == stats.max:
-            members = [stats.min]
-        else:
-            ids = source.read_row_group(i, columns=["factor_id"])["factor_id"]
-            members = ids.unique().to_pylist()
-        for member in members:
-            if factor_id is None or factor_id == member:
-                groups.setdefault(member, []).append(i)
-    return groups
-
-
-def _member_frame(source, indices, acf_scope):
-    if acf_scope is None:
-        return source.read_row_groups(indices).to_pandas()
-    # All, sectors and products have separate row groups. Keep only the lag
-    # arrays needed by the selected curve, but read scalar metrics for all rows.
-    index = source.schema.names.index("ts_code")
-    scalars = [c for c in source.schema_arrow.names if c != "acf"]
-    parts = []
-    for i in indices:
-        stats = source.metadata.row_group(i).column(index).statistics
-        skip = stats and stats.has_min_max and not (stats.min <= acf_scope <= stats.max)
-        parts.append(source.read_row_group(i, columns=scalars if skip else None).to_pandas())
-    return pd.concat(parts, ignore_index=True)
-
-
-def iter_family_summaries(path, *, factor_id=None, acf_scope=None, start_date=None, end_date=None):
-    """Read one family file once, selecting members by factor_id."""
+def iter_family_summaries(path, *, factor_id=None):
+    """One period summary per physical output and scope."""
     with path.open("rb") as stream:
         source = pq.ParquetFile(stream)
         settings = _settings(source)
-        if "factor_id" not in source.schema_arrow.names:
-            raise ValueError(f"Missing factor_id in {path}. Rerun the Rust family backtest.")
-        groups = _member_groups(source, factor_id)
-        if not groups:
-            raise ValueError(f"No rows for {factor_id or path.parent.name} in {path}")
-        for member, indices in groups.items():
-            frame = _member_frame(source, indices, acf_scope)
-            frame = frame.loc[frame.factor_id.eq(member)]
-            if start_date is not None:
-                frame = frame.loc[frame.trade_date >= start_date]
-            if end_date is not None:
-                frame = frame.loc[frame.trade_date <= end_date]
-            if frame.empty:
-                raise ValueError(f"Empty date range for {member} in {path}")
-            yield member, dict(settings, summary=frame)
+        if not {"start_date", "end_date", "factor_id", "days"}.issubset(source.schema_arrow.names):
+            raise ValueError(f"Expected a period summary in {path}. Rerun the Rust family backtest.")
+        frame = source.read().to_pandas()
+    if factor_id is not None:
+        frame = frame.loc[frame.factor_id.eq(factor_id)]
+    if frame.empty or frame.duplicated(["factor_id", "ts_code"]).any():
+        raise ValueError(f"Missing or duplicate period summaries for {factor_id or path.parent.name}")
+    for member, rows in frame.groupby("factor_id", sort=False):
+        yield member, dict(settings, summary=rows.reset_index(drop=True))
 
 
-def load_future_backtest_result(root: str | Path, factor_id: str, *, start_date=None, end_date=None) -> dict:
-    """Load one physical output, e.g. yq_001_5 or yq_059, from a family file."""
+def load_future_backtest_result(root: str | Path, factor_id: str) -> dict:
+    """Load one physical output, e.g. yq_001_5 or yq_059."""
     match = re.fullmatch(r"(yq_\d{3,})_\d+", factor_id)
     family = match[1] if match else factor_id
     path = source_path(root) / family / "summary.parquet"
-    results = iter_family_summaries(path, factor_id=factor_id, start_date=start_date, end_date=end_date)
-    return dict(results)[factor_id]
+    return dict(iter_family_summaries(path, factor_id=factor_id))[factor_id]
 
 
 def load_future_sectors(path: str | Path) -> pd.DataFrame:

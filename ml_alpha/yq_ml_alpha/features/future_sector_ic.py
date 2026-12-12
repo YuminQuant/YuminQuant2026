@@ -66,27 +66,30 @@ def fit_future_sector_ic(config, feature_columns: list[str], train_dates: list[i
             if (metadata.get(b"label_id") != config.label.id.encode()
                     or metadata.get(b"pool_id") != pool_id.encode()):
                 raise ValueError(f"sector IC summary has a different label or liquidity pool: {path}")
-            summary = parquet.read(columns=["factor_id", "trade_date", "ts_code", "ic"]).to_pandas()
-        summary = summary.loc[summary["trade_date"].isin(dates)]
+            summary = parquet.read(columns=[
+                "factor_id", "ts_code", "start_date", "end_date", "days", "ic", "ic_days",
+            ]).to_pandas()
         groups = summary.groupby("factor_id", sort=False)
         return [direction(column, groups.get_group(column), path) for column in families[family]]
 
     def direction(column, summary, path):
-        missing = sorted(dates - set(summary.loc[summary["ts_code"].eq("all"), "trade_date"]))
-        if missing:
-            raise ValueError(f"sector IC summary {path} misses {len(missing)} training dates, "
-                             f"from {missing[0]} through {missing[-1]}")
+        # Interval means cannot be cropped to a training split.
+        market = summary.loc[summary.ts_code.eq("all")]
+        if len(market) != 1 or tuple(market.iloc[0][["start_date", "end_date", "days"]]) != (
+            min(dates), max(dates), len(dates)
+        ):
+            raise ValueError(f"{column}: sector IC needs a matching training-only run at {path}")
         summary = summary.loc[summary["ts_code"].str.startswith("sector:", na=False)]
-        if summary.empty or summary.duplicated(["trade_date", "ts_code"]).any():
-            raise ValueError(f"missing or duplicated daily sector IC rows in {path}")
+        if summary.empty or summary.ts_code.duplicated().any():
+            raise ValueError(f"missing or duplicated interval sector IC rows in {path}")
         summary = summary.loc[np.isfinite(summary["ic"])]
-        stats = summary.groupby(summary["ts_code"].str.removeprefix("sector:"))["ic"].agg(["mean", "count"])
+        stats = summary.set_index(summary.ts_code.str.removeprefix("sector:"))
         if set(stats.index) - set(sectors):
             raise ValueError(f"unknown sector in IC summary {path}")
         return column, {
             sector: {
-                "sign": -1 if sector in stats.index and stats.at[sector, "mean"] < 0 else 1,
-                "days": int(stats.at[sector, "count"]) if sector in stats.index else 0,
+                "sign": -1 if sector in stats.index and stats.at[sector, "ic"] < 0 else 1,
+                "days": int(stats.at[sector, "ic_days"]) if sector in stats.index else 0,
             }
             for sector in sectors
         }

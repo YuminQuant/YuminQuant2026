@@ -45,11 +45,11 @@ ul{padding-left:22px}li+li{margin-top:6px}footer{margin-top:22px}
 </style>
 </head>
 <body>
-<nav aria-label="报告导航"><div><strong>YuminQuant · 期货研究</strong><a href="#overview">总览</a><a href="#families">分类与相关</a><a href="#detail">逐因子</a><a href="#method">结算口径</a><a href="#sector-members">板块与品种</a></div></nav>
+<nav aria-label="报告导航"><div><strong>YuminQuant · 期货研究</strong><a href="#overview">总览</a><a href="#families">因子分类</a><a href="#detail">逐因子</a><a href="#method">结算口径</a><a href="#sector-members">板块与品种</a></div></nav>
 <main class="page">
 <header class="hero">
 <h1>期货分钟因子回测总报告</h1>
-<p>总表按窗口列出绩效。点击因子编号对比同族各窗口的预测能力、信号半衰期和累计持仓收益。</p>
+<p>总表按窗口列出绩效。点击因子编号对比同族各窗口的预测能力、信号半衰期和日均持仓收益。</p>
 <p id="updated" class="meta small"></p>
 <div id="report-cards" class="cards"></div>
 </header>
@@ -64,11 +64,8 @@ ul{padding-left:22px}li+li{margin-top:6px}footer{margin-top:22px}
 <div class="pager"><span id="results" class="small muted" aria-live="polite"></span><button id="prev" type="button">上一页</button><button id="next" type="button">下一页</button></div>
 </section>
 <section id="families">
-<div class="section-head"><h2>类别表现与信号相关</h2></div>
-<div class="two-col">
-<div><h3>因子 Tag</h3><div id="tag-table"></div></div>
-<div><h3>日度择时收益的高相关因子对</h3><p class="muted small" id="correlation-info"></p><div id="correlations" class="detail-table"></div></div>
-</div>
+<div class="section-head"><h2>因子分类</h2></div>
+<div id="tag-table"></div>
 </section>
 <section id="detail">
 <div class="section-head"><h2>逐因子诊断</h2><div class="controls"><label>因子族 <select id="family"></select></label><label>回望窗口 <select id="factor"></select></label></div></div>
@@ -94,9 +91,8 @@ ul{padding-left:22px}li+li{margin-top:6px}footer{margin-top:22px}
 <li>总表 IC 和 CosIC 使用主标签自身的有效样本。热力图只使用因子和六个期限标签都有效的分钟，再对交易日等权平均。两处的 5 分钟 IC 可以不同。</li>
 <li>半衰期是日均自相关首次降至 0.5 或以下的滞后分钟数。自相关配对不跨合约或休盘。大于号表示截至最后一个有效滞后仍未降至 0.5。平均持仓时间取 All 行 holding_minutes 的有效日均值。</li>
 <li>板块代理收益分别为每日 IC × 标签标准差和 CosIC × 标签均方根，按各板块全期平均 5 分钟 IC 的方向统一调整。图中每个窗口使用各自的方向。</li>
-<li>收益明细沿用回测图的定向结果。累计图按日加总 bp。因子相关性使用同配置下共同有效交易日的全体日收益。</li>
-<li>摘要文件路径、大小和更新时间用于识别新增和更新。摘要和图分别保存在项目目录中，HTML 通过相对路径打开图。</li>
-<li>分布诊断只读取 factor_stats.parquet，以表格展示 All、板块与品种统计，不绘制分布图。日均值、日均标准差及每日分位数按交易日等权平均；极值取区间极值。表格中的「日中位数均值」不是跨品种中位数。</li>
+<li>每个因子窗口和统计对象仅保存一条区间记录。收益按有效交易日等权平均，夏普和回撤由 Rust 在汇总前计算。</li>
+<li>分布表的样本数、最大值、最小值和分位数均为每日统计量的均值。</li>
 </ul>
 <details id="issues"><summary>摘要读取或结算问题</summary><div id="issue-table"></div></details>
 </section>
@@ -123,7 +119,7 @@ const OVERVIEW_DIGITS = 3;
 const COLUMNS = [
  ['id','因子',factorLink],['tag','Tag',x=>esc(x||'—')],quantity('abs_ic','absIC',OVERVIEW_DIGITS),
  metric('ic','IC',OVERVIEW_DIGITS),metric('cosic','CosIC',OVERVIEW_DIGITS),
- metric('annual_return','年化收益 %',OVERVIEW_DIGITS),metric('sharpe','Sharpe',OVERVIEW_DIGITS),
+ metric('holding_rtn','日均收益 bp',OVERVIEW_DIGITS),metric('annual_return','年化收益 %',OVERVIEW_DIGITS),metric('sharpe','Sharpe',OVERVIEW_DIGITS),
  metric('max_drawdown','最大回撤 %',OVERVIEW_DIGITS),
  ['half_life','半衰期 min'],quantity('holding_minutes','持仓 min',1),
  ['minute_coverage','分钟值日均覆盖率',x=>Number.isFinite(x)?`${format(x,2)}%`:'—']
@@ -179,10 +175,6 @@ function drawClassification(){
  }
  const rows=[...counts].map(([name,count])=>({name,count}));
  byId('tag-table').innerHTML=table(rows,[['name','Tag'],quantity('count','输出列数')]);
- const group=doc.groups.find(x=>x.name===state.group);
- byId('correlation-info').textContent=`共同有效日 ≥ ${doc.min_common}，|ρ| ≥ ${format(doc.min_correlation)}。共 ${group.count} 对，显示前 ${group.pairs.length} 对。`;
- byId('correlations').innerHTML=table(group.pairs,[['left','因子 A',factorLink],['right','因子 B',factorLink],
-                                                     metric('correlation','Pearson ρ',3),quantity('days','共同日')]);
 }
 function drawDetail(){
  const f=LOOKUP.get(state.selected);
@@ -192,7 +184,7 @@ function drawDetail(){
  byId('factor').value=f.id;
  byId('factor-info').innerHTML=`<h3>${esc(f.id)} · ${esc(f.tag||'—')}</h3><p class="muted small">${date(f.first)} 至 ${date(f.last)} · ${esc(f.group)}${f.aliases.length?' · '+esc(f.aliases.join(', ')):''}</p>${f.description?`<p>${esc(f.description)}</p>`:''}`;
  const tabs={
-  curves:()=>`<figure><figcaption>${esc(f.family)} · 全部窗口 <span class="muted small">上排为六期限共同样本 IC 和 CosIC，中排为信号自相关与 1 分钟累计持仓收益，下排为按 IC 定向的 5 分钟板块代理收益。表格随所选窗口切换。</span></figcaption><img src="${esc(f.plot)}" loading="lazy" alt="${esc(f.family)} 的 IC、CosIC、半衰期、累计持仓收益与板块代理收益"></figure>`,
+  curves:()=>`<figure><figcaption>${esc(f.family)} · 全部窗口 <span class="muted small">上排为六期限共同样本 IC 和 CosIC，中排为信号自相关与 1 分钟日均持仓收益，下排为按 IC 定向的 5 分钟板块代理收益。表格随所选窗口切换。</span></figcaption><img src="${esc(f.plot)}" loading="lazy" alt="${esc(f.family)} 的 IC、CosIC、半衰期、日均持仓收益与板块代理收益"></figure>`,
   sectors:()=>table(f.sectors,[['sector','板块'],...RETURN_COLUMNS]),
   products:()=>table(f.products,[['ts_code','品种'],...RETURN_COLUMNS]),
   distribution:()=>distributionView(f)
@@ -204,12 +196,12 @@ function drawDetail(){
 function distributionView(f){
  const d=f.distribution;
  if(!d?.available)return '<p class="empty">缺少 factor_stats.parquet，不能诊断因子值分布。</p>';
- const columns=[['ts_code','范围'],quantity('observations','有效样本'),['coverage','日均覆盖率',x=>format(x*100,2)+'%'],['inf_rate','日均无穷值率',x=>format(x*100,2)+'%'],['constant','常数日占比',x=>format(x*100,2)+'%'],['flat_iqr','四分位退化日占比',x=>format(x*100,2)+'%'],...['mean','std','min','p25','median','p75','max'].map((key,i)=>quantity(key,['日均值','日均标准差','最小值','日P25均值','日中位数均值','日P75均值','最大值'][i],4))];
+ const columns=[['ts_code','范围'],quantity('observations','日均有效样本',1),['coverage','日均覆盖率',x=>format(x*100,2)+'%'],['inf_rate','日均无穷值率',x=>format(x*100,2)+'%'],['constant','常数日占比',x=>format(x*100,2)+'%'],['flat_iqr','四分位退化日占比',x=>format(x*100,2)+'%'],...['mean','std','min','p25','median','p75','max'].map((key,i)=>quantity(key,['日均值','日均标准差','日最小值均值','日P25均值','日中位数均值','日P75均值','日最大值均值'][i],4))];
  const scopes=[...d.scopes].sort((a,b)=>{
   const rank=x=>x.ts_code==='all'?0:x.ts_code.startsWith('sector:')?1:2;
   return rank(a)-rank(b)||a.ts_code.localeCompare(b.ts_code);
  }).map(x=>({...x,ts_code:x.ts_code==='all'?'All':x.ts_code.replace('sector:','板块 · ')}));
- return '<p class="muted small">读取 factor_stats.parquet 的现有统计量。日均值、日均标准差与每日分位数按交易日等权平均，极值取区间极值；常数日和四分位退化日不等于零值占比。</p><div class="detail-table">'+table(scopes,columns)+'</div>';
+ return '<p class="muted small">读取 factor_stats.parquet 的现有统计量。日均值、日均标准差与每日分位数按交易日等权平均，极值也按日平均；常数日和四分位退化日不等于零值占比。</p><div class="detail-table">'+table(scopes,columns)+'</div>';
 }
 function showFactor(id,focus=false){
  const f=LOOKUP.get(id);

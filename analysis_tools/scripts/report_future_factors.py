@@ -17,8 +17,6 @@ from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures import ThreadPoolExecutor
 from multiprocessing import get_context
 
-import numpy as np
-import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[2]
 ANALYSIS = ROOT / "analysis_tools"
@@ -27,7 +25,6 @@ sys.path.insert(0, str(ANALYSIS))
 from yq_analysis.future_io import load_future_sectors
 from yq_analysis.future_cluster import families, half_life_label, plot_family, read_family
 from yq_analysis.future_report import make_future_backtest_report
-from yq_analysis.metrics import clean_series, sharpe
 from yq_analysis.future_diagnostics import family_distributions
 from yq_analysis.report_source import initialize_hdfs, hdfs_config, source_path, read_parquet
 
@@ -39,8 +36,6 @@ SECTORS = ROOT / "factor_engine/docs/FUTURE_SECTORS.md"
 TEMPLATE = ANALYSIS / "templates/future_factor_review.html"
 PAYLOAD = re.compile(r'<script type="application/json" id="report-data">([\s\S]*?)</script>')
 TRADING_DAYS = 240
-MIN_COMMON = 120
-MIN_CORRELATION = 0.90
 
 
 def single_tag(tags):
@@ -112,18 +107,6 @@ def sector_catalog(sectors):
     ]
 
 
-def return_metrics(daily_bp):
-    returns = daily_bp / 10_000
-    nav = 1 + returns.cumsum()
-    peak = nav.cummax().clip(lower=1.0)
-    return {
-        "annual_return": finite(100 * returns.mean() * TRADING_DAYS),
-        "sharpe": finite(sharpe(returns, periods_per_year=TRADING_DAYS)),
-        "max_drawdown": finite(100 * (nav / peak - 1).min()),
-        "days": len(returns),
-    }
-
-
 def fingerprint(path):
     stat = path.stat()
     stats = path.with_name("factor_stats.parquet")
@@ -135,32 +118,21 @@ def settle(result, sectors, distribution):
     factor = result["factor_id"]
     report = make_future_backtest_report(result["summary"], sectors)
     market = report["market"]
-    if market.empty:
-        raise ValueError("摘要缺少全品种日汇总")
-    # The overview uses native primary-label pairs, independent of the heatmap.
-    all_metrics = report["sector_ic"].loc["All"]
-    ic = all_metrics["ic"]
-    market_net = clean_series(report["market_net"])
-    sector_returns = report["sector"].rename_axis("sector").join(report["trade_num"])
-    directed = report["directed"]
-    product_returns = directed.assign(net=directed.sum(axis=1, min_count=2)).join(report["product_trade_num"])
-    if report.get("holding_returns"):
-        product_returns["net"] = report["daily_product"].groupby("ts_code").mean()
-    scope = result["cluster"]["scopes"]["all"]
+    ic = market["ic"]
     tags = ["label_id", "quantile_mode", "tail_quantile", "pool_id"]
     entry = {
         "id": factor, "configuration": [result[k] for k in tags],
-        "first": int(market.index.min()), "last": int(market.index.max()),
-        "ic": finite(ic), "abs_ic": finite(abs(ic)), "cosic": finite(all_metrics["cosic"]),
-        "total_days": len(market), "coverage": finite(100 * len(market_net) / len(market)),
-        "daily": [[int(day), finite(value)] for day, value in market_net.items()],
-        "sectors": records(sector_returns),
-        "products": records(product_returns),
+        "first": int(market.start_date), "last": int(market.end_date),
+        "ic": finite(ic), "abs_ic": finite(abs(ic)), "cosic": finite(market.cosic),
+        "total_days": int(market.days), "days": int(market.return_days),
+        "sectors": records(report["sector"]), "products": records(report["product"]),
         "holding_label": result["holding_label_id"],
-        "half_life": half_life_label(scope),
-        "holding_minutes": finite(market["holding_minutes"].mean()),
+        "half_life": half_life_label(market),
+        "holding_minutes": finite(market.holding_minutes),
         "distribution": distribution,
-        **return_metrics(market_net),
+        "holding_rtn": finite(market.holding_rtn),
+        "annual_return": finite(market.holding_rtn * TRADING_DAYS / 100),
+        "sharpe": finite(market.sharpe), "max_drawdown": finite(market.max_drawdown * 100),
     }
     return entry
 
@@ -189,27 +161,6 @@ def publish_plot(stage, plot):
         os.replace(pending, plot)
     finally:
         pending.unlink(missing_ok=True)
-
-
-def correlations(entries):
-    if len(entries) < 2:
-        return {"pairs": [], "count": 0}
-    returns = pd.DataFrame({
-        x["id"]: pd.Series(dict(x["daily"]), dtype=float)
-        for x in entries
-    })
-    matrix = returns.corr(min_periods=MIN_COMMON).to_numpy()
-    pairs = np.argwhere(np.triu(np.abs(matrix) >= MIN_CORRELATION, k=1))
-    ranked = sorted(pairs.tolist(), key=lambda p: -abs(matrix[p[0], p[1]]))
-    available = returns.notna().to_numpy()
-    return {
-        "count": len(ranked),
-        "pairs": [
-            {"left": returns.columns[i], "right": returns.columns[j], "correlation": finite(matrix[i, j]),
-             "days": int(np.count_nonzero(available[:, i] & available[:, j]))}
-            for i, j in ranked[:40]
-        ],
-    }
 
 
 def cache_key(summaries):
@@ -322,9 +273,8 @@ def generate(summaries, output, plots, metadata, rebuild, workers=4):
             "generated": datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M"),
             "cache_key": key, "factors": entries, "failed": failed,
             "sector_catalog": sector_catalog(sectors),
-            "groups": [{"name": name, "size": len(rows), **correlations(rows)}
+            "groups": [{"name": name, "size": len(rows)}
                        for name, rows in sorted(groups.items(), key=lambda p: (-len(p[1]), p[0]))],
-            "min_common": MIN_COMMON, "min_correlation": MIN_CORRELATION,
         }
         encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
         html = TEMPLATE.read_text(encoding="utf-8").replace("__REPORT_PAYLOAD__", encoded.replace("<", "\\u003c"))

@@ -23,7 +23,9 @@ class FutureLiquidityPool:
         self.loaded_years: set[int] = set()
 
     def prepare(self, dates: list[int]) -> None:
-        for year in sorted({date // 10000 for date in dates} - self.loaded_years):
+        years = sorted({date // 10000 for date in dates} - self.loaded_years)
+
+        def read_year(year):
             path = self.root / f"{year}.parquet"
             if self.require_hdfs:
                 require_hdfs_input(path)
@@ -32,6 +34,9 @@ class FutureLiquidityPool:
             except FileNotFoundError as exc:
                 first = min(date for date in dates if date // 10000 == year)
                 raise FileNotFoundError(f"missing futures liquidity pool for {first}: {path}") from exc
+            return year, path, frame
+
+        for year, path, frame in artifact_io.ordered_io_map(read_year, years, root=self.root):
             trade_date = pd.to_numeric(frame["trade_date"], errors="raise").astype("Int32")
             contracts = frame["mapping_ts_code"].astype("string")
             products = frame["ts_code"].astype("string")

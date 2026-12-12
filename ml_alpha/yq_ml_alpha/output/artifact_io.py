@@ -20,6 +20,12 @@ def ordered_io_map(function, items, *, root, workers=None, write=False):
     from .read_ahead import ordered_map
     return ordered_map(function, items, root=root, workers=workers, write=write)
 
+
+def completed_io_map(function, items, *, root, write=False):
+    from .read_ahead import completed_map
+    return completed_map(function, items, root=root, write=write)
+
+
 def read_path(path):
     for line in os.environ.get('YQ_METADATA_SNAPSHOTS','').splitlines():
         source, target = line.split('\t',1)

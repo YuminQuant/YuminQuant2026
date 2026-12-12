@@ -1,6 +1,5 @@
 """Build date-ordered model inputs without concatenating wide futures frames."""
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextvars import copy_context
+from contextlib import closing
 from time import perf_counter
 
 import numpy as np
@@ -52,22 +51,15 @@ def load_minute_blocks(dataset, dates, split):
     workers = artifact_io.io_options(dataset.feature_provider.root)["workers"]
     results = [None] * len(dates)
     total = 0
-    # Queued tasks hold only dates and context. A free worker takes the next
-    # date immediately, even if a much earlier read is still in progress.
-    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="minute-read") as pool:
-        tasks = {pool.submit(copy_context().run, _load_day, dataset, date): i
-                 for i, date in enumerate(dates)}
-        try:
-            for count, future in enumerate(as_completed(tasks), 1):
-                i = tasks[future]
-                results[i] = future.result()
-                total += len(results[i][0])
-                print(f"ml-alpha load split={split} [{count}/{len(dates)}] date={dates[i]} "
-                      f"step=done total_rows={total} workers={workers} "
-                      f"elapsed_s={perf_counter() - started:.2f}", flush=True)
-        finally:
-            for future in tasks:
-                future.cancel()
+    reads = artifact_io.completed_io_map(lambda date: _load_day(dataset, date), dates,
+                                         root=dataset.feature_provider.root)
+    with closing(reads):
+        for count, (i, result) in enumerate(reads, 1):
+            results[i] = result
+            total += len(result[0])
+            print(f"ml-alpha load split={split} [{count}/{len(dates)}] date={dates[i]} "
+                  f"step=done total_rows={total} workers={workers} "
+                  f"elapsed_s={perf_counter() - started:.2f}", flush=True)
     if not total:
         raise ValueError(f"no usable minute labels for {split} {dates[0]}..{dates[-1]}")
     pa.default_memory_pool().release_unused()

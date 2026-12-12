@@ -1,5 +1,5 @@
 //! Ordered projected reads; local inputs stay serial.
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -128,8 +128,8 @@ pub(crate) fn visit_projected_files(
         |i, table| consume(&paths[i], table))
 }
 
-/// IO workers fetch selected compressed chunks. The compute pool decodes them;
-/// each worker hands off results in file order before preparing its next file.
+/// IO workers fetch selected compressed chunks. The compute pool decodes them.
+/// Only consumption is ordered, so a slow file cannot block other readers.
 pub(crate) fn visit_tables<T: Send>(
     paths: &[PathBuf],
     prepare: impl Fn(usize, StorageReader) -> Result<PreparedProjection> + Sync,
@@ -159,27 +159,39 @@ fn visit_ordered<T: Send>(
     mut consume: impl FnMut(usize, T) -> Result<()>,
 ) -> Result<()> {
     let width = concurrency.min(len);
+    let next = AtomicUsize::new(0);
     std::thread::scope(|scope| {
-        let mut receivers = Vec::with_capacity(width);
-        for lane in 0..width {
-            let (tx, rx) = mpsc::sync_channel(0);
-            receivers.push(rx);
+        let (tx, rx) = mpsc::channel();
+        for _ in 0..width {
+            let tx = tx.clone();
+            let next = &next;
             let read = &read;
-            scope.spawn(move || {
-                for index in (lane..len).step_by(width) {
-                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read(index)))
-                        .unwrap_or_else(|_| Err(err(format!("ordered read panicked at input {index}"))));
-                    if tx.send(result).is_err() {
-                        break;
-                    }
+            scope.spawn(move || loop {
+                let index = next.fetch_add(1, Ordering::Relaxed);
+                if index >= len { break; }
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read(index)))
+                    .unwrap_or_else(|_| Err(err(format!("ordered read panicked at input {index}"))));
+                if result.is_err() {
+                    // Earlier indices have already been claimed. Finish those
+                    // for deterministic error delivery, but start no new IO.
+                    next.store(len, Ordering::Relaxed);
+                }
+                if tx.send((index, result)).is_err() {
+                    break;
                 }
             });
         }
-        // Dropping the receivers on error also releases workers waiting to hand off a table.
-        for index in 0..len {
-            let table = receivers[index % width].recv()
-                .map_err(|_| err("projected read workers stopped early"))??;
-            consume(index, table)?;
+        drop(tx);
+        let mut ready = BTreeMap::new();
+        let mut cursor = 0;
+        while cursor < len {
+            let (index, result) = rx.recv()
+                .map_err(|_| err("projected read workers stopped early"))?;
+            ready.insert(index, result);
+            while let Some(result) = ready.remove(&cursor) {
+                consume(cursor, result?)?;
+                cursor += 1;
+            }
         }
         Ok(())
     })

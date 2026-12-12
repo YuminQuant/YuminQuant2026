@@ -463,22 +463,31 @@ pub(crate) struct ParquetStreamWriter {
 impl ParquetStreamWriter {
     pub(crate) fn new(path: &Path, empty: &Table) -> Result<Self> {
         let batch = table_record_batch(empty)?;
-        let file = crate::artifact_io::open_writer(path)?;
-        let mut out = Self {
-            path: path.to_path_buf(),
-            writer: None,
-        };
         let props = WriterProperties::builder()
             .set_compression(Compression::SNAPPY)
             .build();
-        out.writer = Some(ArrowWriter::try_new(file, batch.schema(), Some(props))?);
-        Ok(out)
+        Self::with_properties(path, batch.schema(), props)
+    }
+
+    pub(crate) fn with_properties(
+        path: &Path,
+        schema: Arc<Schema>,
+        props: WriterProperties,
+    ) -> Result<Self> {
+        let file = crate::artifact_io::open_writer(path)?;
+        Ok(Self {
+            path: path.to_path_buf(),
+            writer: Some(ArrowWriter::try_new(file, schema, Some(props))?),
+        })
     }
 
     pub(crate) fn write(&mut self, table: &Table) -> Result<()> {
-        let batch = table_record_batch(table)?;
+        self.write_batch(&table_record_batch(table)?)
+    }
+
+    pub(crate) fn write_batch(&mut self, batch: &RecordBatch) -> Result<()> {
         let writer = self.writer.as_mut().expect("writer already finished");
-        writer.write(&batch)?;
+        writer.write(batch)?;
         // Do not let ArrowWriter retain row groups across our bounded batches.
         writer.flush()?;
         Ok(())

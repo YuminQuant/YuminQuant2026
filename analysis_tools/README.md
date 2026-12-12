@@ -71,11 +71,11 @@ from yq_analysis.future_report import make_future_backtest_report, make_future_s
 from yq_analysis.future_plots import plot_future_return_summary
 
 sectors = load_future_sectors("factor_engine/docs/FUTURE_SECTORS.md")
-trailing = load_future_backtest_result("data/backtest/future/minute_1m", "yq_001")
+trailing = load_future_backtest_result("data/backtest/future/minute_1m", "yq_001_5")
 report = make_future_backtest_report(trailing["summary"], sectors)
 print(make_future_sector_metrics(report, sectors))
 fig = plot_future_return_summary(
-    report, title="yq_001 | Trailing 5", save="analysis_tools/plots/future/yq_001.png",
+    report, title="yq_001_5 | Trailing 5", save="analysis_tools/plots/future/yq_001_5.png",
 )
 ```
 
@@ -103,15 +103,15 @@ Plotting defaults to four spawned worker processes. Use `--workers N` to match a
 
 ### Futures factor-family plots
 
-Run the Rust minute-factor backtest first. Each output column has a `summary.parquet` with `future_cluster_v1` metadata and a `factor_stats.parquet` distribution table. The report groups actual columns by family, orders windows numerically and handles fixed factors such as `yq_059`. Any change to a member or its files invalidates the family plot. Summaries from before this schema require a new backtest.
+The Rust minute backtest writes one pair of Parquet files per family. Both tables use `factor_id`, `trade_date` and `ts_code` as the row key. For example, `yq_001/summary.parquet` contains `yq_001_5`, `yq_001_10` and the other requested windows. The fixed family `yq_059` uses the same schema with one ID. Use a physical ID when loading a single window. The HTML report discovers the available members from the summary and invalidates the family cache when either file changes. Older per-window files require a new Rust run.
 
-The [plotting command](scripts/plot_future_factor_cluster.py) reads only summaries. Use `--group all` (default), `--group sector:PrecMet` or `--group AG.SHF`. For HDFS inputs, use the authenticated deployment environment with `--hdfs-config`.
+The [plotting command](scripts/plot_future_factor_cluster.py) reads only the family summary. Use `--group all` (default), `--group sector:PrecMet` or `--group AG.SHF`. Optional `--start-date` and `--end-date` restrict the plot to an inclusive interval. For HDFS inputs, use the authenticated deployment environment with `--hdfs-config`.
 
 ```bash
-python -B analysis_tools/scripts/plot_future_factor_cluster.py --factor yq_001 --output analysis_tools/plots/future/yq_001.png
+python -B analysis_tools/scripts/plot_future_factor_cluster.py --factor yq_001 --start-date 20260101 --end-date 20261208 --output analysis_tools/plots/future/yq_001.png
 ```
 
-The first row compares 1/5/10/15/30/60-minute IC and CosIC on common valid samples. Overview IC uses all valid primary-label pairs, so the five-minute values can differ. The middle row shows signal autocorrelation and cumulative holding returns, with half-life and mean holding duration in the legend. The final row shows five-minute sector proxies oriented by each sector's mean Pearson IC. Rust computes these statistics over the full backtest period. Python reads the stored values, summarizes performance and renders the figures.
+The first row averages daily 1/5/10/15/30/60-minute IC and CosIC on common valid samples. Overview IC uses all valid primary-label pairs, so the five-minute values can differ. The middle row shows the mean autocorrelation curve and cumulative holding returns. Period half-life is the first lag at which the mean curve reaches 0.5 or below. It can differ from the mean of daily half-lives. The final row averages the raw sector proxies and applies the sign of mean native five-minute IC over the selected interval. Holding returns retain the original run's product directions even on a shorter plot.
 
 ### Generate Stock and Futures Reports Directly from HDFS
 

@@ -2,10 +2,6 @@
 pub const HORIZONS: [usize; 6] = [1, 5, 10, 15, 30, 60];
 pub const LAGS: usize = 120;
 
-use super::future_minute::Mean;
-use serde_json::{json, Value};
-use std::collections::BTreeMap;
-
 pub type Labels = [Vec<f64>; 6];
 pub type Moments = [[f64; 6]; LAGS];
 
@@ -135,94 +131,50 @@ pub fn pool(total: &mut Moments, local: &Moments) {
     }
 }
 
-#[derive(Default)]
-pub struct Review(BTreeMap<String, Scope>);
-
-struct Scope {
-    ic: [Mean; 6],
-    cosine: [Mean; 6],
-    acf: [Mean; LAGS],
-    direction: Mean,
-    ic_std: Mean,
-    cosine_rms: Mean,
+/// One trading day, one output column, one All/sector/product scope.
+pub struct Daily {
+    pub ic: [f64; 6],
+    pub cosic: [f64; 6],
+    pub acf: [f32; LAGS],
+    pub half_life: Option<u16>,
+    pub proxy_ic: f64,
+    pub ic_std: f64,
+    pub cosic_rms: f64,
 }
 
-impl Default for Scope {
-    fn default() -> Self {
-        Self {
-            ic: Default::default(),
-            cosine: Default::default(),
-            acf: std::array::from_fn(|_| Mean::default()),
-            direction: Mean::default(),
-            ic_std: Mean::default(),
-            cosine_rms: Mean::default(),
-        }
-    }
-}
-
-impl Review {
-    pub fn add(
-        &mut self,
-        code: &str,
-        rows: &[usize],
-        factor: &[Option<f64>],
-        labels: &Labels,
-        moments: &Moments,
-    ) {
-        let scope = self.0.entry(code.to_owned()).or_default();
-        for (mean, v) in scope.acf.iter_mut().zip(autocorrelation(moments)) {
-            mean.push(v.is_finite().then_some(v));
-        }
-        let x: Vec<_> = rows
-            .iter()
-            .map(|&i| factor[i].unwrap_or(f64::NAN))
-            .collect();
-        let mut y = Vec::with_capacity(rows.len());
-        // Sector proxies use all available 5m pairs, independently of longer returns.
-        y.extend(rows.iter().map(|&i| labels[1][i]));
-        let [ic, cos, sd, rms] = paired(&x, &y);
-        scope.direction.push(ic.is_finite().then_some(ic));
-        scope.ic_std.push(ic.is_finite().then_some(ic * sd));
-        scope.cosine_rms.push(cos.is_finite().then_some(cos * rms));
-        // Use identical valid minutes for every horizon within a daily heatmap.
-        let mut common = Vec::with_capacity(rows.len());
-        let mut values = Vec::with_capacity(rows.len());
-        for (&i, v) in rows.iter().zip(x) {
-            if v.is_finite() && labels.iter().all(|col| col[i].is_finite()) {
+pub fn daily(rows: &[usize], factor: &[Option<f64>], labels: &Labels, moments: &Moments) -> Daily {
+    let acf = autocorrelation(moments).map(|v| v as f32);
+    let half_life = acf.iter().position(|&v| v <= 0.5).map(|i| (i + 1) as u16);
+    let mut x = Vec::with_capacity(rows.len());
+    let mut y = Vec::with_capacity(rows.len());
+    let mut common = Vec::with_capacity(rows.len());
+    for &i in rows {
+        if let Some(v) = factor[i] {
+            x.push(v);
+            y.push(labels[1][i]);
+            if labels.iter().all(|col| col[i].is_finite()) {
                 common.push(i);
-                values.push(v);
             }
         }
-        for (j, col) in labels.iter().enumerate() {
-            y.clear();
-            y.extend(common.iter().map(|&i| col[i]));
-            let [ic, cos, ..] = paired(&values, &y);
-            scope.ic[j].push(ic.is_finite().then_some(ic));
-            scope.cosine[j].push(cos.is_finite().then_some(cos));
-        }
     }
-
-    pub fn metadata(&self) -> String {
-        let scopes: BTreeMap<_, _> = self
-            .0
-            .iter()
-            .map(|(code, s)| {
-                let acf = s.acf.each_ref().map(Mean::value);
-                let half = acf
-                    .iter()
-                    .position(|v| v.is_some_and(|r| r <= 0.5))
-                    .map(|i| i + 1);
-                let sign = s.direction.value().map(|v| if v < 0. { -1. } else { 1. });
-                let orient = |m: &Mean| m.value().zip(sign).map(|(v, d)| v * d);
-                let item: Value = json!({
-                    "ic": s.ic.each_ref().map(Mean::value),
-                    "cosic": s.cosine.each_ref().map(Mean::value),
-                    "acf": acf.as_slice(), "half_life": half,
-                    "ic_std": orient(&s.ic_std), "cosic_rms": orient(&s.cosine_rms)
-                });
-                (code, item)
-            })
-            .collect();
-        json!({"horizons": HORIZONS, "scopes": scopes}).to_string()
+    // Five-minute proxies use all native pairs, even when another horizon is null.
+    let [proxy_ic, cosine, sd, rms] = paired(&x, &y);
+    x.clear();
+    x.extend(common.iter().map(|&i| factor[i].unwrap()));
+    let mut ic = [f64::NAN; 6];
+    let mut cosic = [f64::NAN; 6];
+    for (j, col) in labels.iter().enumerate() {
+        y.clear();
+        y.extend(common.iter().map(|&i| col[i]));
+        [ic[j], cosic[j], _, _] = paired(&x, &y);
+    }
+    Daily {
+        ic,
+        cosic,
+        acf,
+        half_life,
+        proxy_ic,
+        ic_std: proxy_ic * sd,
+        cosic_rms: cosine * rms,
     }
 }

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 import numpy as np
 import pandas as pd
 
@@ -50,8 +52,13 @@ def fit_future_sector_ic(config, feature_columns: list[str], train_dates: list[i
     pool_id = config.filters.future_pool_id if config.filters.future_liquidity_enabled else "none"
     require_hdfs = config.features.params.get("require_hdfs", False)
 
-    def read_direction(column):
-        path = root / column / "summary.parquet"
+    families = {}
+    for column in feature_columns:
+        match = re.fullmatch(r"(yq_\d{3,})_\d+", column)
+        families.setdefault(match[1] if match else column, []).append(column)
+
+    def read_family(family):
+        path = root / family / "summary.parquet"
         if require_hdfs:
             require_hdfs_input(path)
         with artifact_io.open_parquet(path) as parquet:
@@ -59,8 +66,12 @@ def fit_future_sector_ic(config, feature_columns: list[str], train_dates: list[i
             if (metadata.get(b"label_id") != config.label.id.encode()
                     or metadata.get(b"pool_id") != pool_id.encode()):
                 raise ValueError(f"sector IC summary has a different label or liquidity pool: {path}")
-            summary = parquet.read(columns=["trade_date", "ts_code", "ic"]).to_pandas()
+            summary = parquet.read(columns=["factor_id", "trade_date", "ts_code", "ic"]).to_pandas()
         summary = summary.loc[summary["trade_date"].isin(dates)]
+        groups = summary.groupby("factor_id", sort=False)
+        return [direction(column, groups.get_group(column), path) for column in families[family]]
+
+    def direction(column, summary, path):
         missing = sorted(dates - set(summary.loc[summary["ts_code"].eq("all"), "trade_date"]))
         if missing:
             raise ValueError(f"sector IC summary {path} misses {len(missing)} training dates, "
@@ -82,7 +93,11 @@ def fit_future_sector_ic(config, feature_columns: list[str], train_dates: list[i
 
     return {
         "product_sectors": product_sectors,
-        "directions": dict(artifact_io.ordered_io_map(read_direction, feature_columns, root=root)),
+        "directions": {
+            column: stats
+            for members in artifact_io.ordered_io_map(read_family, list(families), root=root)
+            for column, stats in members
+        },
     }
 
 

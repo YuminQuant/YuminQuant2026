@@ -28,7 +28,7 @@ from yq_analysis.future_io import load_future_sectors
 from yq_analysis.future_cluster import families, half_life_label, plot_family, read_family
 from yq_analysis.future_report import make_future_backtest_report
 from yq_analysis.metrics import clean_series, sharpe
-from yq_analysis.future_diagnostics import distribution_diagnostics
+from yq_analysis.future_diagnostics import family_distributions
 from yq_analysis.report_source import initialize_hdfs, hdfs_config, source_path, read_parquet
 
 SUMMARY_ROOT = ROOT / "data/backtest/future/minute_1m"
@@ -131,8 +131,8 @@ def fingerprint(path):
     return [stat.st_size, stat.st_mtime_ns, detail.st_size if detail else None, detail.st_mtime_ns if detail else None]
 
 
-def settle(path, result, sectors):
-    factor = path.parent.name
+def settle(result, sectors, distribution):
+    factor = result["factor_id"]
     report = make_future_backtest_report(result["summary"], sectors)
     market = report["market"]
     if market.empty:
@@ -149,7 +149,7 @@ def settle(path, result, sectors):
     scope = result["cluster"]["scopes"]["all"]
     tags = ["label_id", "quantile_mode", "tail_quantile", "pool_id"]
     entry = {
-        "id": factor, "fingerprint": fingerprint(path), "configuration": [result[k] for k in tags],
+        "id": factor, "configuration": [result[k] for k in tags],
         "first": int(market.index.min()), "last": int(market.index.max()),
         "ic": finite(ic), "abs_ic": finite(abs(ic)), "cosic": finite(all_metrics["cosic"]),
         "total_days": len(market), "coverage": finite(100 * len(market_net) / len(market)),
@@ -159,15 +159,23 @@ def settle(path, result, sectors):
         "holding_label": result["holding_label_id"],
         "half_life": half_life_label(scope),
         "holding_minutes": finite(market["holding_minutes"].mean()),
-        "distribution": distribution_diagnostics(path.with_name("factor_stats.parquet")),
+        "distribution": distribution,
         **return_metrics(market_net),
     }
     return entry
 
 
-def settle_family(family, paths, sectors, work):
-    results = read_family(paths)
-    entries = [settle(paths[w], result, sectors) for w, result in results.items()]
+def settle_family(family, path, sectors, work):
+    results = read_family(path)
+    distributions = family_distributions(path.with_name("factor_stats.parquet"))
+    if distributions and set(distributions) != {r["factor_id"] for r in results.values()}:
+        raise ValueError(f"Summary and distribution members differ in {family}")
+    entries = []
+    for window, result in results.items():
+        stats = distributions.get(result["factor_id"], {"available": False, "scopes": []})
+        entry = settle(result, sectors, stats)
+        entry.update(family=family, window=window)
+        entries.append(entry)
     stage = work / f"{family}.png"
     plot_family(family, results, sectors, stage)
     return entries, stage
@@ -248,8 +256,7 @@ def plot_link(plot, report):
 
 
 def generate(summaries, output, plots, metadata, rebuild, workers=4):
-    groups_by_family = families(summaries)
-    files = {p.parent.name: p for paths in groups_by_family.values() for p in paths.values()}
+    files = families(summaries)
     if not files:
         raise ValueError(f"没有找到因子回测摘要：{summaries}")
     with ThreadPoolExecutor(max_workers=50) as reader:
@@ -266,25 +273,23 @@ def generate(summaries, output, plots, metadata, rebuild, workers=4):
     plots.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix="future-factor-review-", dir=tmp) as directory, ProcessPoolExecutor(max_workers=workers, mp_context=get_context("spawn"), initializer=initialize_hdfs, initargs=(hdfs_config(),)) as executor:
         work = Path(directory)
-        catalog = factor_catalog(metadata, set(files), work)
         jobs = {}
-        old_members = {}
+        cached = {}
         for item in previous.values():
-            old_members.setdefault(item["family"], set()).add(item["id"])
-        for family, paths in groups_by_family.items():
-            members = {path.parent.name for path in paths.values()}
+            cached.setdefault(item["family"], []).append(item)
+        for family, path in files.items():
             plot = plots / f"{family}.png"
-            if (members == old_members.get(family) and plot.is_file()
-                    and all(previous[m]["fingerprint"] == fingerprints[m] for m in members)
-                    and plot.stat().st_mtime_ns == previous[next(iter(members))]["plot_mtime"]):
+            saved = cached.get(family)
+            if (saved and plot.is_file() and saved[0]["fingerprint"] == fingerprints[family]
+                    and plot.stat().st_mtime_ns == saved[0]["plot_mtime"]):
                 continue
-            jobs[family] = executor.submit(settle_family, family, paths, sectors, work)
-        for family, paths in groups_by_family.items():
+            jobs[family] = executor.submit(settle_family, family, path, sectors, work)
+        for family, path in files.items():
             plot = plots / f"{family}.png"
             if family in jobs:
                 try:
                     items, stage = jobs.pop(family).result()
-                    if any(item["fingerprint"] != fingerprints[item["id"]] for item in items):
+                    if fingerprint(path) != fingerprints[family]:
                         raise ValueError("摘要在读取期间发生变化")
                     publish_plot(stage, plot)
                     updated += len(items)
@@ -293,17 +298,19 @@ def generate(summaries, output, plots, metadata, rebuild, workers=4):
                     print(f"{family}: {error}", file=sys.stderr)
                     continue
             else:
-                items = [previous[p.parent.name] for p in paths.values()]
+                items = cached[family]
                 reused += len(items)
-            for window, entry in zip(paths, items):
-                meta = catalog.get(entry["id"], {"description": "", "aliases": [], "tags": []})
-                entry.update(family=family, window=window, plot_mtime=plot.stat().st_mtime_ns,
-                             tag=single_tag(meta["tags"]), plot=plot_link(plot, output),
-                             description=meta["description"], aliases=meta["aliases"])
-                scopes = entry["distribution"]["scopes"]
-                coverage = next((row["coverage"] for row in scopes if row["ts_code"] == "all"), None)
-                entry["minute_coverage"] = finite(100 * coverage) if coverage is not None else None
+            for entry in items:
+                entry.update(fingerprint=fingerprints[family], plot_mtime=plot.stat().st_mtime_ns,
+                             plot=plot_link(plot, output))
                 entries.append(entry)
+        catalog = factor_catalog(metadata, {item["id"] for item in entries}, work)
+        for entry in entries:
+            meta = catalog.get(entry["id"], {"description": "", "aliases": [], "tags": []})
+            entry.update(tag=single_tag(meta["tags"]), description=meta["description"], aliases=meta["aliases"])
+            scopes = entry["distribution"]["scopes"]
+            coverage = next((row["coverage"] for row in scopes if row["ts_code"] == "all"), None)
+            entry["minute_coverage"] = finite(100 * coverage) if coverage is not None else None
         if not entries:
             raise ValueError("没有可结算的期货因子")
         groups = {}

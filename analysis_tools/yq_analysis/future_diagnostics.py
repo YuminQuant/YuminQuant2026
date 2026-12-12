@@ -5,10 +5,15 @@ import pandas as pd
 from yq_analysis.report_source import read_parquet
 
 
-def distribution_diagnostics(path: Path) -> dict:
+def family_distributions(path: Path) -> dict:
     if not path.is_file():
-        return {"available": False, "scopes": []}
+        return {}
     frame = read_parquet(path)
+    return {factor: distribution_diagnostics(group.copy())
+            for factor, group in frame.groupby("factor_id", sort=False)}
+
+
+def distribution_diagnostics(frame: pd.DataFrame) -> dict:
     required = {"trade_date", "ts_code", "observations", "mean", "std", "min", "p25", "median", "p75", "max", "coverage", "inf_rate"}
     if missing := required - set(frame):
         raise ValueError(f"Distribution statistics missing columns: {sorted(missing)}")

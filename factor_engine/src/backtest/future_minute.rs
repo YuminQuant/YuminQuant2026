@@ -2,23 +2,28 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use arrow_array::{ArrayRef, Float64Array, Int32Array, RecordBatch, StringArray, UInt64Array};
+use arrow_array::{
+    types::Float32Type, ArrayRef, Float64Array, Int32Array, ListArray, RecordBatch, StringArray,
+    UInt16Array, UInt64Array,
+};
 use arrow_schema::DataType;
 use parquet::basic::Compression;
 use parquet::file::{metadata::KeyValue, properties::WriterProperties};
 use rayon::prelude::*;
 
+use super::future_diagnostics::{self as diagnostics, Labels, HORIZONS, LAGS};
 use crate::backtest::data::{
     active_factor_matches_tags, external_factor_ids_from_root, factor_metadata_matches,
 };
-use super::future_diagnostics::{self as diagnostics, Labels, Review, HORIZONS, LAGS};
 use crate::backtest::metrics::{daily_factor_stats, FactorStatsDaily};
 use crate::backtest::preprocess::coverage_stats;
 use crate::backtest::request::DEFAULT_BACKTEST_THREADS;
 use crate::calendar::TradingCalendar;
 use crate::config::EngineConfig;
 use crate::core::{AssetClass, Frequency};
-use crate::data::parquet_io::{read_parquet_with_null_types, write_parquet, write_parquet_batch};
+use crate::data::parquet_io::{
+    read_parquet_with_null_types, table_record_batch, ParquetStreamWriter,
+};
 use crate::data::{ColumnData, Table};
 use crate::error::{err, Result};
 use crate::factor::common::intraday_raw::quantile_linear;
@@ -131,20 +136,20 @@ impl ThresholdHistory {
 }
 
 #[derive(Default)]
-pub(super) struct Mean {
+struct Mean {
     sum: f64,
     count: usize,
 }
 
 impl Mean {
-    pub(super) fn push(&mut self, value: Option<f64>) {
+    fn push(&mut self, value: Option<f64>) {
         if let Some(value) = value {
             self.sum += value;
             self.count += 1;
         }
     }
 
-    pub(super) fn value(&self) -> Option<f64> {
+    fn value(&self) -> Option<f64> {
         (self.count > 0).then(|| self.sum / self.count as f64)
     }
 }
@@ -313,6 +318,8 @@ fn cosine_similarity(x: &[f64], y: &[f64]) -> Option<f64> {
 }
 
 struct Observation {
+    daily: diagnostics::Daily,
+    proxy_sign: Option<f64>,
     date: i32,
     code: String,
     metrics: Metrics,
@@ -351,7 +358,6 @@ struct FactorDistribution {
 }
 
 struct FactorSummary {
-    review: Review,
     rows: Vec<Observation>,
     distributions: Vec<FactorDistribution>,
     history: Option<ThresholdHistory>,
@@ -361,7 +367,6 @@ struct FactorSummary {
 impl FactorSummary {
     fn new(mode: QuantileMode, quantile: u8) -> Self {
         Self {
-            review: Review::default(),
             rows: Vec::new(),
             distributions: Vec::new(),
             history: matches!(mode, QuantileMode::Trailing5).then(ThresholdHistory::default),
@@ -369,25 +374,63 @@ impl FactorSummary {
         }
     }
 
-    fn add_distributions(&mut self, date: i32, factor: &str, groups: &DayGroups, raw: &[Option<f64>]) {
+    fn add_distributions(
+        &mut self,
+        date: i32,
+        factor: &str,
+        groups: &DayGroups,
+        raw: &[Option<f64>],
+    ) {
         let pooled = std::iter::once(("all".to_owned(), groups.all.as_slice()))
-            .chain(groups.by_product.iter().map(|(code, rows)| (code.clone(), rows.pooled.as_slice())))
-            .chain(groups.by_sector.iter().map(|(sector, rows)| (format!("sector:{sector}"), rows.as_slice())));
+            .chain(
+                groups
+                    .by_product
+                    .iter()
+                    .map(|(code, rows)| (code.clone(), rows.pooled.as_slice())),
+            )
+            .chain(
+                groups
+                    .by_sector
+                    .iter()
+                    .map(|(sector, rows)| (format!("sector:{sector}"), rows.as_slice())),
+            );
         for (code, rows) in pooled {
             let values = rows.iter().map(|&row| raw[row]).collect::<Vec<_>>();
             let coverage = coverage_stats(&values);
             self.distributions.push(FactorDistribution {
                 code,
-                stats: daily_factor_stats(factor.to_owned(), date, &values, coverage.coverage, coverage.inf_rate),
+                stats: daily_factor_stats(
+                    factor.to_owned(),
+                    date,
+                    &values,
+                    coverage.coverage,
+                    coverage.inf_rate,
+                ),
             });
         }
     }
 
-    fn orient_holding_returns(&mut self, sectors: &HashMap<String, &'static str>) {
+    fn orient_returns(&mut self, sectors: &HashMap<String, &'static str>) {
         let is_product = |code: &str| code != "all" && !code.starts_with("sector:");
+        let mut proxy_ic = BTreeMap::<String, Mean>::new();
+        for row in &self.rows {
+            let ic = row.daily.proxy_ic;
+            proxy_ic
+                .entry(row.code.clone())
+                .or_default()
+                .push(ic.is_finite().then_some(ic));
+        }
+        for row in &mut self.rows {
+            row.proxy_sign = proxy_ic[&row.code]
+                .value()
+                .map(|ic| if ic < 0.0 { -1.0 } else { 1.0 });
+        }
         let mut product_ic = BTreeMap::<String, Mean>::new();
         for row in self.rows.iter().filter(|row| is_product(&row.code)) {
-            product_ic.entry(row.code.clone()).or_default().push(row.metrics.ic.value());
+            product_ic
+                .entry(row.code.clone())
+                .or_default()
+                .push(row.metrics.ic.value());
         }
         let mut aggregate_returns = BTreeMap::<(i32, String), Mean>::new();
         for row in self.rows.iter_mut().filter(|row| is_product(&row.code)) {
@@ -397,13 +440,21 @@ impl FactorSummary {
                 row.metrics.holding_rtn.sum = -row.metrics.holding_rtn.sum;
             }
             let value = row.metrics.holding_rtn.value();
-            aggregate_returns.entry((row.date, "all".to_owned())).or_default().push(value);
+            aggregate_returns
+                .entry((row.date, "all".to_owned()))
+                .or_default()
+                .push(value);
             if let Some(sector) = sectors.get(&row.code) {
-                aggregate_returns.entry((row.date, format!("sector:{sector}"))).or_default().push(value);
+                aggregate_returns
+                    .entry((row.date, format!("sector:{sector}")))
+                    .or_default()
+                    .push(value);
             }
         }
         for row in self.rows.iter_mut().filter(|row| !is_product(&row.code)) {
-            row.metrics.holding_rtn = aggregate_returns.remove(&(row.date, row.code.clone())).unwrap_or_default();
+            row.metrics.holding_rtn = aggregate_returns
+                .remove(&(row.date, row.code.clone()))
+                .unwrap_or_default();
         }
     }
 
@@ -422,10 +473,14 @@ impl FactorSummary {
         for (code, group) in &groups.by_product {
             let rows = &group.pooled;
             let Some(returns) = returns else { continue };
-            let x: Vec<_> = group.contracts.values().flatten()
-                .map(|&i| factor[i].unwrap_or(f64::NAN)).collect();
+            let x: Vec<_> = group
+                .contracts
+                .values()
+                .flatten()
+                .map(|&i| factor[i].unwrap_or(f64::NAN))
+                .collect();
             let lags = diagnostics::lag_moments(&x, &group.segment_ends);
-            self.review.add(code, rows, factor, &returns.labels, &lags);
+            let daily = diagnostics::daily(rows, factor, &returns.labels, &lags);
             diagnostics::pool(&mut all_lags, &lags);
             if let Some(sector) = group.sector {
                 diagnostics::pool(sector_lags.entry(sector).or_insert([[0.; 6]; LAGS]), &lags);
@@ -469,24 +524,28 @@ impl FactorSummary {
                 date,
                 code: code.clone(),
                 metrics: local,
+                daily,
+                proxy_sign: None,
             });
         }
         if let Some(returns) = returns {
-            self.review.add("all", &groups.all, factor, &returns.labels, &all_lags);
             all.add_pair_metrics(&groups.all, factor, &returns.tails);
             self.rows.push(Observation {
                 date,
                 code: "all".to_string(),
                 metrics: all,
+                daily: diagnostics::daily(&groups.all, factor, &returns.labels, &all_lags),
+                proxy_sign: None,
             });
             for (sector, rows) in &groups.by_sector {
-                self.review.add(&format!("sector:{sector}"), rows, factor, &returns.labels, &sector_lags[sector]);
                 let mut metrics = sector_holdings.remove(sector).unwrap_or_default();
                 metrics.add_pair_metrics(rows, factor, &returns.tails);
                 self.rows.push(Observation {
                     date,
                     code: format!("sector:{sector}"),
                     metrics,
+                    daily: diagnostics::daily(rows, factor, &returns.labels, &sector_lags[sector]),
+                    proxy_sign: None,
                 });
             }
         }
@@ -599,23 +658,52 @@ pub fn run(config: &EngineConfig, request: &FutureMinuteBacktestRequest) -> Resu
             QuantileMode::Trailing5 => root,
         }
     });
+    let inventory = factor_families();
+    let by_column: HashMap<_, _> = inventory
+        .iter()
+        .flat_map(|(family, columns)| columns.iter().map(move |c| (c.as_str(), family.as_str())))
+        .collect();
+    let mut ordered: Vec<_> = factors
+        .iter()
+        .map(|&column| (by_column.get(column).copied().unwrap_or(column), column))
+        .collect();
+    ordered.sort_unstable();
     let mut paths = Vec::new();
-    for batch in factors.chunks(request.factor_batch_size) {
-        let summaries = pool.install(|| evaluate_batch(&inputs, batch, &dates, request))?;
-        let mut jobs: Vec<Box<dyn FnOnce() -> Result<PathBuf> + Send + '_>> = Vec::new();
-        for (&factor, summary) in batch.iter().zip(summaries) {
-            let summary_path = output_dir.join(factor).join("summary.parquet");
-            jobs.push(Box::new(move || {
-                write_summary(&summary_path, &summary.rows, &summary.review, label, request)?;
-                Ok(summary_path)
-            }));
-            let stats_path = output_dir.join(factor).join("factor_stats.parquet");
-            jobs.push(Box::new(move || {
-                write_factor_stats(&stats_path, &summary.distributions)?;
-                Ok(stats_path)
-            }));
+    let mut pending = BTreeMap::new();
+    for (index, batch) in ordered.chunks(request.factor_batch_size).enumerate() {
+        let columns: Vec<_> = batch.iter().map(|&(_, column)| column).collect();
+        let summaries = pool.install(|| evaluate_batch(&inputs, &columns, &dates, request))?;
+        let next = ordered
+            .get(index * request.factor_batch_size + batch.len())
+            .map(|v| v.0);
+        let mut jobs = Vec::new();
+        let mut offset = 0;
+        for members in batch.chunk_by(|a, b| a.0 == b.0) {
+            let family = members[0].0;
+            let rows = &summaries[offset..offset + members.len()];
+            offset += members.len();
+            for output in [Output::Summary, Output::Stats] {
+                let path = output_dir.join(family).join(output.file_name());
+                jobs.push(FamilyWrite {
+                    stream: pending.remove(&path),
+                    path,
+                    output,
+                    members,
+                    rows,
+                    continues: Some(family) == next,
+                });
+            }
         }
-        paths.extend(crate::data::read_ahead::write_files(&output_dir, jobs, |job| job())?);
+        let written = crate::data::read_ahead::write_files(&output_dir, jobs, |job| {
+            job.write(label, request)
+        })?;
+        for (path, stream) in written {
+            if let Some(stream) = stream {
+                pending.insert(path, stream);
+            } else {
+                paths.push(path);
+            }
+        }
     }
     if request.profile {
         eprintln!(
@@ -629,6 +717,31 @@ pub fn run(config: &EngineConfig, request: &FutureMinuteBacktestRequest) -> Resu
         eprintln!("{}", crate::artifact_io::profile());
     }
     Ok(paths)
+}
+
+/// The CLI inventory and the backtest writer share exactly the same registry.
+pub fn factor_families() -> BTreeMap<String, Vec<String>> {
+    let mut families = BTreeMap::<String, Vec<String>>::new();
+    for spec in crate::engine::available_specs().into_iter().filter(|spec| {
+        spec.asset_class == AssetClass::Future && spec.frequency == Frequency::Minute1
+    }) {
+        let family = spec
+            .id
+            .rsplit_once('_')
+            .filter(|(base, suffix)| {
+                suffix.parse::<usize>().is_ok() && spec.aliases.iter().any(|alias| alias == base)
+            })
+            .map_or(spec.id.as_str(), |(base, _)| base);
+        families
+            .entry(family.to_owned())
+            .or_default()
+            .push(spec.output_column());
+    }
+    for columns in families.values_mut() {
+        columns.sort();
+        columns.dedup();
+    }
+    families
 }
 
 fn resolve_factor_columns(
@@ -659,7 +772,8 @@ fn resolve_factor_columns(
         // Explicit columns also support locally supplied factors outside the registry.
         let mut resolved = Vec::new();
         for column in columns {
-            let mut matches = metadata.iter()
+            let mut matches = metadata
+                .iter()
                 .filter(|row| factor_metadata_matches(row, column))
                 .peekable();
             if matches.peek().is_none() {
@@ -806,7 +920,10 @@ fn evaluate_batch(
                         if day.date >= inputs.start_date {
                             summary.add_distributions(day.date, factor, &day.groups, &raw);
                         }
-                        let values = raw.into_iter().map(|value| value.filter(|v| v.is_finite())).collect::<Vec<_>>();
+                        let values = raw
+                            .into_iter()
+                            .map(|value| value.filter(|v| v.is_finite()))
+                            .collect::<Vec<_>>();
                         summary.add_day(
                             day.date,
                             &day.groups,
@@ -820,7 +937,7 @@ fn evaluate_batch(
         )?;
     }
     for summary in &mut summaries {
-        summary.orient_holding_returns(inputs.sectors);
+        summary.orient_returns(inputs.sectors);
     }
     for code in inputs.products {
         if !seen_products
@@ -835,29 +952,102 @@ fn evaluate_batch(
     Ok(summaries)
 }
 
-fn write_factor_stats(path: &Path, rows: &[FactorDistribution]) -> Result<()> {
-    let stats = rows.iter().map(|row| &row.stats).collect::<Vec<_>>();
-    let mut table = crate::backtest::storage::factor_stats_table(&stats)?;
-    table.columns.insert("ts_code".to_owned(), ColumnData::Utf8(
-        rows.iter().map(|row| Some(row.code.clone())).collect(),
-    ));
-    write_parquet(path, &table)
+#[derive(Clone, Copy)]
+enum Output {
+    Summary,
+    Stats,
 }
 
-fn write_summary(
-    path: &Path,
-    rows: &[Observation],
-    review: &Review,
-    label: &str,
-    request: &FutureMinuteBacktestRequest,
-) -> Result<()> {
-    let props = WriterProperties::builder()
+impl Output {
+    fn file_name(self) -> &'static str {
+        match self {
+            Self::Summary => "summary.parquet",
+            Self::Stats => "factor_stats.parquet",
+        }
+    }
+}
+
+/// Only the family that straddles a batch boundary keeps its writers open.
+struct FamilyWrite<'a> {
+    stream: Option<ParquetStreamWriter>,
+    path: PathBuf,
+    output: Output,
+    members: &'a [(&'a str, &'a str)],
+    rows: &'a [FactorSummary],
+    continues: bool,
+}
+
+impl FamilyWrite<'_> {
+    fn write(
+        mut self,
+        label: &str,
+        request: &FutureMinuteBacktestRequest,
+    ) -> Result<(PathBuf, Option<ParquetStreamWriter>)> {
+        let mut append = |batch: RecordBatch| -> Result<()> {
+            if self.stream.is_none() {
+                let props = match self.output {
+                    Output::Summary => summary_properties(label, request),
+                    Output::Stats => WriterProperties::builder()
+                        .set_compression(Compression::SNAPPY)
+                        .build(),
+                };
+                self.stream = Some(ParquetStreamWriter::with_properties(
+                    &self.path,
+                    batch.schema(),
+                    props,
+                )?);
+            }
+            self.stream.as_mut().unwrap().write_batch(&batch)
+        };
+        for ((_, column), summary) in self.members.iter().zip(self.rows) {
+            match self.output {
+                Output::Stats => append(distribution_batch(&summary.distributions)?)?,
+                Output::Summary => {
+                    // Separate row groups allow the report to skip unrequested ACF arrays.
+                    let mut scopes = [Vec::new(), Vec::new(), Vec::new()];
+                    for row in &summary.rows {
+                        let group = match row.code.as_str() {
+                            "all" => 0,
+                            code if code.starts_with("sector:") => 1,
+                            _ => 2,
+                        };
+                        scopes[group].push(row);
+                    }
+                    for (index, rows) in scopes.into_iter().enumerate() {
+                        if !rows.is_empty() || (index == 0 && summary.rows.is_empty()) {
+                            append(observations_batch(column, &rows)?)?;
+                        }
+                    }
+                }
+            }
+        }
+        if !self.continues {
+            self.stream.take().unwrap().finish()?;
+        }
+        Ok((self.path, self.stream))
+    }
+}
+
+fn distribution_batch(rows: &[FactorDistribution]) -> Result<RecordBatch> {
+    let stats = rows.iter().map(|row| &row.stats).collect::<Vec<_>>();
+    let mut table = crate::backtest::storage::factor_stats_table(&stats)?;
+    table.columns.insert(
+        "ts_code".to_owned(),
+        ColumnData::Utf8(rows.iter().map(|row| Some(row.code.clone())).collect()),
+    );
+    table_record_batch(&table)
+}
+
+fn summary_properties(label: &str, request: &FutureMinuteBacktestRequest) -> WriterProperties {
+    WriterProperties::builder()
         .set_compression(Compression::SNAPPY)
         .set_key_value_metadata(Some(vec![
-            KeyValue::new("future_cluster_v1".to_string(), review.metadata()),
             KeyValue::new("label_id".to_string(), label.to_string()),
             KeyValue::new("holding_label_id".to_string(), HOLDING_LABEL.to_string()),
-            KeyValue::new("holding_direction".to_string(), "product_mean_daily_ic".to_string()),
+            KeyValue::new(
+                "holding_direction".to_string(),
+                "product_mean_daily_ic".to_string(),
+            ),
             KeyValue::new(
                 "quantile_mode".to_string(),
                 request.quantile_mode.as_str().to_string(),
@@ -868,8 +1058,7 @@ fn write_summary(
                 request.pool_id.as_deref().unwrap_or("none").to_string(),
             ),
         ]))
-        .build();
-    write_parquet_batch(path, &observations_batch(rows)?, props)
+        .build()
 }
 
 fn evaluation_dates(calendar: &TradingCalendar, request: &FutureMinuteBacktestRequest) -> Vec<i32> {
@@ -1028,10 +1217,16 @@ fn aligned_returns(
     for name in projection {
         let values = finite_column(&label_table, name)?;
         if name == label {
-            returns = indices.iter().map(|idx| idx.and_then(|i| values[i])).collect();
+            returns = indices
+                .iter()
+                .map(|idx| idx.and_then(|i| values[i]))
+                .collect();
         }
         if let Some(j) = names.iter().position(|key| key == name) {
-            labels[j] = indices.iter().map(|idx| idx.and_then(|i| values[i]).unwrap_or(f64::NAN)).collect();
+            labels[j] = indices
+                .iter()
+                .map(|idx| idx.and_then(|i| values[i]).unwrap_or(f64::NAN))
+                .collect();
         }
         if name == HOLDING_LABEL {
             holding = holding_timelines(factor_keys, holding_rows, &label_keys, values);
@@ -1180,8 +1375,12 @@ fn finite_column(table: &Table, name: &str) -> Result<Vec<Option<f64>>> {
         .collect())
 }
 
-fn observations_batch(rows: &[Observation]) -> Result<RecordBatch> {
-    let columns: [(&str, ArrayRef); 10] = [
+fn observations_batch(factor: &str, rows: &[&Observation]) -> Result<RecordBatch> {
+    let mut columns: Vec<(&str, ArrayRef)> = vec![
+        (
+            "factor_id",
+            Arc::new(StringArray::from_iter_values(rows.iter().map(|_| factor))),
+        ),
         (
             "trade_date",
             Arc::new(Int32Array::from_iter_values(
@@ -1244,5 +1443,42 @@ fn observations_batch(rows: &[Observation]) -> Result<RecordBatch> {
             )),
         ),
     ];
-    Ok(RecordBatch::try_from_iter(columns)?)
+    let finite = |v: f64| v.is_finite().then_some(v);
+    let floats = |get: &dyn Fn(&Observation) -> f64| -> ArrayRef {
+        Arc::new(Float64Array::from_iter(
+            rows.iter().map(|row| finite(get(row))),
+        ))
+    };
+    let ic_names = HORIZONS.map(|h| format!("ic_{h}m"));
+    let cos_names = HORIZONS.map(|h| format!("cosic_{h}m"));
+    for i in 0..HORIZONS.len() {
+        columns.push((&ic_names[i], floats(&|r| r.daily.ic[i])));
+        columns.push((&cos_names[i], floats(&|r| r.daily.cosic[i])));
+    }
+    columns.push(("proxy_ic_5m", floats(&|r| r.daily.proxy_ic)));
+    columns.push(("ic_std_raw", floats(&|r| r.daily.ic_std)));
+    columns.push(("cosic_rms_raw", floats(&|r| r.daily.cosic_rms)));
+    columns.push((
+        "ic_std",
+        floats(&|r| r.daily.ic_std * r.proxy_sign.unwrap_or(f64::NAN)),
+    ));
+    columns.push((
+        "cosic_rms",
+        floats(&|r| r.daily.cosic_rms * r.proxy_sign.unwrap_or(f64::NAN)),
+    ));
+    columns.push((
+        "half_life",
+        Arc::new(UInt16Array::from_iter(
+            rows.iter().map(|r| r.daily.half_life),
+        )),
+    ));
+    let acf = ListArray::from_iter_primitive::<Float32Type, _, _>(
+        rows.iter()
+            .map(|r| Some(r.daily.acf.iter().map(|&v| v.is_finite().then_some(v)))),
+    );
+    columns.push(("acf", Arc::new(acf)));
+    // Nullability must not change between windows with different coverage.
+    Ok(RecordBatch::try_from_iter_with_nullable(
+        columns.into_iter().map(|(name, data)| (name, data, true)),
+    )?)
 }

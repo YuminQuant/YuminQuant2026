@@ -8,44 +8,62 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from yq_analysis.future_io import load_future_backtest_result
+from yq_analysis.future_io import iter_family_summaries
 
 
-FACTOR_ID = re.compile(r"(yq_\d{3,})(?:_(\d+))?")
+FAMILY_ID = re.compile(r"yq_\d{3,}")
+HORIZONS = (1, 5, 10, 15, 30, 60)
 
 
 def families(root, selected=None):
-    found = {}
-    for path in root.glob("yq_*/summary.parquet"):
-        match = FACTOR_ID.fullmatch(path.parent.name)
-        if match and (selected is None or match[1] == selected):
-            found.setdefault(match[1], {})[match[2] or "fixed"] = path
-    return {
-        name: dict(sorted(items.items(), key=lambda item: int(item[0]) if item[0].isdigit() else 0))
-        for name, items in sorted(found.items())
-    }
+    return dict(sorted(
+        (path.parent.name, path) for path in root.glob("yq_*/summary.parquet")
+        if FAMILY_ID.fullmatch(path.parent.name) and selected in (None, path.parent.name)
+    ))
 
 
-def read_family(paths, group="all"):
+def period_metrics(frame, group):
+    """Equal-weight daily metrics. Take the crossing of the mean curve."""
+    selected = frame.loc[frame.ts_code.eq(group)]
+    if selected.empty:
+        raise ValueError(f"Missing scope {group}")
+    acf = pd.DataFrame(np.stack(selected.acf), dtype=float).mean().to_numpy()
+    crossed = np.flatnonzero(acf <= 0.5)
+    # Reorient raw daily proxies on the selected period, including custom primary labels.
+    proxies = frame.groupby("ts_code")[["proxy_ic_5m", "ic_std_raw", "cosic_rms_raw"]].mean()
+    ic = proxies.pop("proxy_ic_5m")
+    direction = pd.Series(np.where(ic < 0, -1., 1.), index=ic.index).where(ic.notna())
+    proxies.columns = ["ic_std", "cosic_rms"]
+    scopes = proxies.mul(direction, axis=0).to_dict("index")
+    scopes[group].update(
+        ic=selected[[f"ic_{h}m" for h in HORIZONS]].mean().tolist(),
+        cosic=selected[[f"cosic_{h}m" for h in HORIZONS]].mean().tolist(),
+        acf=[float(v) if np.isfinite(v) else None for v in acf],
+        half_life=int(crossed[0]+1) if len(crossed) else None,
+    )
+    return {"horizons": HORIZONS, "scopes": scopes}
+
+
+def read_family(path, group="all", *, start_date=None, end_date=None):
     results = {}
     reference = None
-    for window, path in paths.items():
-        result = load_future_backtest_result(path.parent.parent, path.parent.name)
-        cluster = result["cluster"]
-        if not cluster:
-            raise ValueError(f"{path} lacks future_cluster_v1. Rerun the Rust futures backtest.")
-        if group not in cluster["scopes"]:
-            raise ValueError(f"Missing {group} in {path}")
-        summary = result["summary"]
-        dates = tuple(summary.loc[summary.ts_code.eq("all"), "trade_date"].sort_values())
-        settings = tuple(result[k] for k in ("pool_id", "quantile_mode", "tail_quantile",
-                                            "label_id", "holding_label_id", "holding_direction"))
-        identity = (dates, settings, cluster["horizons"])
-        if not dates or (reference is not None and reference != identity):
-            raise ValueError(f"Empty or inconsistent family calendar, settings or horizons at {path}")
-        reference = identity
+    for factor, result in iter_family_summaries(
+            path, acf_scope=group, start_date=start_date, end_date=end_date):
+        family = path.parent.name
+        window = "fixed" if factor == family else factor.removeprefix(family + "_")
+        if factor != family and not window.isdigit():
+            raise ValueError(f"Unexpected member {factor} in {path}")
+        frame = result["summary"]
+        dates = tuple(frame.loc[frame.ts_code.eq("all"), "trade_date"].sort_values())
+        if not dates or (reference is not None and dates != reference):
+            raise ValueError(f"Inconsistent calendar for {factor} in {path}")
+        reference = dates
+        result["factor_id"] = factor
+        result["cluster"] = period_metrics(frame, group)
+        # Free per-minute lag arrays before reading the next member.
+        result["summary"] = frame.drop(columns=["acf"])
         results[window] = result
-    return results
+    return dict(sorted(results.items(), key=lambda pair: int(pair[0]) if pair[0].isdigit() else 0))
 
 
 def half_life_label(scope):

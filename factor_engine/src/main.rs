@@ -110,26 +110,7 @@ fn run_cli() -> Result<()> {
             println!("{:?}", calendar.open_dates_between(start,end));
         }
         "future-factor-families" => {
-            let mut families = std::collections::BTreeMap::<String, Vec<String>>::new();
-            for spec in yq_factor_engine::engine::available_specs().into_iter().filter(|spec| {
-                spec.asset_class == AssetClass::Future && spec.frequency == Frequency::Minute1
-            }) {
-                let family = spec
-                    .id
-                    .rsplit_once('_')
-                    .filter(|(base, suffix)| {
-                        suffix.parse::<usize>().is_ok() && spec.aliases.iter().any(|alias| alias == base)
-                    })
-                    .map_or(spec.id.as_str(), |(base, _)| base);
-                families
-                    .entry(family.to_owned())
-                    .or_default()
-                    .push(spec.output_column());
-            }
-            for columns in families.values_mut() {
-                columns.sort();
-                columns.dedup();
-            }
+            let families = yq_factor_engine::backtest::future_minute::factor_families();
             println!("{}", serde_json::to_string(&families)?);
         }
         "metadata" => {

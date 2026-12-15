@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use arrow_array::{new_null_array, BooleanArray, RecordBatch, StringArray};
+use arrow_array::{new_null_array, BooleanArray, LargeStringArray, RecordBatch, StringArray};
 use arrow_schema::{DataType, Schema};
 use parquet::arrow::arrow_reader::{ArrowPredicateFn, ParquetRecordBatchReaderBuilder, RowFilter};
 use parquet::arrow::{ArrowWriter, ProjectionMask};
@@ -302,19 +302,18 @@ fn read_parquet_builder(
         let index = builder.schema().index_of("ts_code")?;
         let projection = ProjectionMask::roots(builder.parquet_schema(), [index]);
         let filter = ArrowPredicateFn::new(projection, move |batch: RecordBatch| {
-            let codes = batch
-                .column(0)
-                .as_any()
-                .downcast_ref::<StringArray>()
-                .ok_or_else(|| {
-                    arrow_schema::ArrowError::ComputeError("ts_code is not utf8".into())
-                })?;
-            Ok(BooleanArray::from(
-                codes
-                    .iter()
-                    .map(|code| code.map(&predicate).unwrap_or(false))
-                    .collect::<Vec<_>>(),
-            ))
+            let column = batch.column(0).as_any();
+            let matches = |code: Option<&str>| code.is_some_and(&predicate);
+            if let Some(codes) = column.downcast_ref::<StringArray>() {
+                Ok(BooleanArray::from_iter(codes.iter().map(matches)))
+            } else if let Some(codes) = column.downcast_ref::<LargeStringArray>() {
+                Ok(BooleanArray::from_iter(codes.iter().map(matches)))
+            } else {
+                Err(arrow_schema::ArrowError::ComputeError(format!(
+                    "expected Utf8 or LargeUtf8 for ts_code, got {}",
+                    batch.column(0).data_type()
+                )))
+            }
         });
         builder = builder.with_row_filter(RowFilter::new(vec![Box::new(filter)]));
     }

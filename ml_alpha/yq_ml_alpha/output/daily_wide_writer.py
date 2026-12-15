@@ -8,6 +8,7 @@ from typing import Iterable, Literal
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
 
 from yq_ml_alpha.data.stores import KEY_COLUMNS, MINUTE_KEY_COLUMNS, daily_path, read_daily, validate_minute_keys
 from yq_ml_alpha.output.file_lock import daily_file_lock
@@ -181,12 +182,18 @@ class DailyWideWriter:
 
     @staticmethod
     def _atomic_write(path, frame):
+        # Pandas string columns may otherwise serialize with 64-bit Arrow offsets.
+        schema = pa.Schema.from_pandas(frame, preserve_index=False)
+        for name in ("ts_code", "trade_time"):
+            if name in frame.columns:
+                index = schema.get_field_index(name)
+                schema = schema.set(index, schema.field(index).with_type(pa.string()))
         if artifact_io.backend(path):
-            artifact_io.write_parquet(frame, path, index=False)
+            artifact_io.write_parquet(frame, path, index=False, engine="pyarrow", schema=schema)
             return
         tmp = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
         try:
-            data_io.write_parquet(frame, tmp, index=False)
+            data_io.write_parquet(frame, tmp, index=False, engine="pyarrow", schema=schema)
             data_io.replace(tmp, path)
         finally:
             if data_io.exists(tmp):

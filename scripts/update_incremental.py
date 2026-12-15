@@ -545,6 +545,7 @@ DEFAULT_GROUPS = [
     "stock_derived_bar",
     "future_static",
     "future_daily",
+    "future_settle",
     "future_minute",
 ]
 
@@ -553,7 +554,7 @@ FACTOR_INPUT_GROUPS = [
     "stock_daily", "stock_minute", "stock_financial", "stock_earnings", "stock_dividend",
     "stock_mainbz", "stock_alt", "fund_portfolio",
 ]
-FUTURE_INPUT_GROUPS = ["calendar", "future_static", "future_daily", "future_mapping", "future_minute"]
+FUTURE_INPUT_GROUPS = ["calendar", "future_static", "future_daily", "future_mapping", "future_settle", "future_minute"]
 DERIVED_GROUPS = {
     "stock_consensus": ("derive-consensus", []),
     "stock_barra": ("barra-run", ["--asset", "stock", "--frequency", "daily"]),
@@ -594,7 +595,7 @@ def execute_hdfs(args, groups, logger):
                 if group not in HDFS_DOWNLOAD_GROUPS:
                     continue
                 windows = [(args.start_date, args.end_date)]
-                if group in {"stock_daily", "stock_minute", "stock_trade_filter", "future_daily", "future_minute"}:
+                if group in {"stock_daily", "stock_minute", "stock_trade_filter", "future_daily", "future_settle", "future_minute"}:
                     windows = date_windows(args.start_date, args.end_date, 31)
                 for start, end in windows:
                     paths["base_data_dir"] = str(stage)
@@ -619,6 +620,33 @@ def execute_hdfs(args, groups, logger):
                         seed(f"{paths['calendar_dir']}/trade_cal_SSE.parquet")
                     if group in {"future_daily", "future_mapping"}:
                         seed(f"{paths['calendar_dir']}/trade_cal_SHFE.parquet")
+                    original_settlements = {}
+                    if group == "future_settle":
+                        import pandas as pd
+                        from data_manager.core.daily_storage import daily_file_path
+
+                        quote_days = set()
+                        for exchange in FutureSettleDownloader.EXCHANGES:
+                            cal_path = f"{paths['calendar_dir']}/trade_cal_{exchange}.parquet"
+                            seed(cal_path)
+                            cal = pd.read_parquet(stage / cal_path)
+                            dates = sorted(cal.loc[cal.is_open.eq(1), "cal_date"].astype(int).unique())
+                            requested = [day for day in dates if int(start) <= day <= int(end)]
+                            if not requested:
+                                continue
+                            quote_days.update(requested)
+                            root = Path(paths["fut_settle_dir"]) / exchange
+                            earlier = [day for day in dates if day < requested[0]]
+                            if earlier:
+                                seed(daily_file_path(root, earlier[-1]), required=False)
+                            for day in requested:
+                                relative = daily_file_path(root, day)
+                                seed(relative, required=False, publish=True)
+                                local = stage / relative
+                                if local.is_file():
+                                    original_settlements[local] = local.stat().st_ino
+                        for day in sorted(quote_days):
+                            seed(daily_file_path(paths["fut_daily_dir"], day), required=False)
                     if group == "future_minute":
                         import pandas as pd
                         from data_manager.core.daily_storage import daily_file_path
@@ -690,6 +718,10 @@ def execute_hdfs(args, groups, logger):
                                    and not fs.exists(f"{prefix}/{daily_file_path(paths[key], day)}")]
                         if missing:
                             raise ValueError(f"{group}: incomplete {key}; missing dates {missing[:8]}")
+                    # The downloader replaces repaired snapshots atomically.
+                    for local, inode in original_settlements.items():
+                        if local.stat().st_ino == inode:
+                            local.unlink()
                     for local in seeded:
                         local.unlink()
                     publish_stage(fs, prefix, stage, paths)

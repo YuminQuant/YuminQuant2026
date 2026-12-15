@@ -4,7 +4,7 @@
 
 Use `scripts/update_incremental.py` for recurring updates and date-range backfills. A date range without `--groups` selects `factor_inputs`: A-share market data (daily and minute), security and industry masters, index quotes and weights, statements, earnings forecasts and express reports, dividends, main business, analyst details, and fund holdings. Add `--with-derived` to generate the stock-derived inputs after the raw steps succeed, or pass the specific derived groups shown by `--help`. This does not train models, predict, or produce factors. Use `--plan` to list the groups without calling APIs or writing data.
 
-Select `--groups future_inputs` for futures factor inputs, or `--groups factor_inputs future_inputs` for both markets. Futures include basic information, daily/minute quotes, limits and main-contract mappings.
+Select `--groups future_inputs` for futures factor inputs, or `--groups factor_inputs future_inputs` for both markets. Futures include basic information, daily/minute quotes, limits, settlement costs and main-contract mappings.
 
 ```bash
 python scripts/update_incremental.py --start-date 20261201 --end-date 20261208 --plan
@@ -113,7 +113,7 @@ python scripts/update_incremental.py --groups future_settle --start-date 2026040
 
 The start defaults to the end date, which defaults to today in Beijing. Six exchanges share `api.rate_limits.fut_settle` (480 requests/minute). Advance by the returned count until an empty page; `api.page_limits.fut_settle` defaults to 1,600.
 
-Validated nonempty snapshots go to `future_data/basic/settle/<exchange>/YYYY/YYYYMMDD.parquet` (`paths.fut_settle_dir`). Existing files are skipped. Rows keyed by `trade_date` and `ts_code` retain settlement prices, trading and delivery fees, margin rates, `offset_today_fee` and `exchange`.
+Validated nonempty snapshots go to `future_data/basic/settle/<exchange>/YYYY/YYYYMMDD.parquet` (`paths.fut_settle_dir`). Existing snapshots are checked against daily contracts (excluding TAS) and invalid or absent cost rows are re-requested. Rows keyed by `trade_date` and `ts_code` retain settlement prices, trading and delivery fees, margin rates, `offset_today_fee` and `exchange`.
 
 `future_settle` reads each exchange calendar and writes complete daily snapshots by exchange. Request size and rate are configurable. Fee fields retain the source units and nulls.
 
@@ -162,3 +162,8 @@ python scripts/update_incremental.py --help
 ```
 
 See [download granularity](DOWNLOAD_GRANULARITY.md) and [fund data](fund_data.md) for additional details.
+
+
+### Settlement recovery
+
+Both local and HDFS updates include `future_settle` in `future_inputs`. For a missing contract or invalid fees/margins after refresh, use that exact contract from the previous exchange trading day only. The target partition keeps its own `trade_date`; `cost_source_date` identifies the actual cost snapshot. A carried row cannot be carried again. The prior settlement price is never copied. A subsequent sync retries provisional rows. If the prior day is also unavailable, log unresolved contracts and fail an entirely unusable snapshot. Transport errors are raised rather than treated as empty data.

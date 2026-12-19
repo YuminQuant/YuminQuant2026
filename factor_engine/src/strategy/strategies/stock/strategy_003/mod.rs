@@ -45,7 +45,7 @@ pub struct Strategy003 {
     sessions: usize,
     rebalance_days: usize,
     rebalance_offset: usize,
-    one_way_turnover_limit: f64,
+    turnover: super::TurnoverPolicy,
     min_trade_fraction_of_initial_cash: f64,
     alpha: alpha::Alpha,
     limits: RiskLimits,
@@ -67,12 +67,13 @@ impl Strategy003 {
                 "strategy003 requires stock minute-open limit execution and zero slippage",
             ));
         }
+        let daily = config.strategy_class == "stock::strategy_005";
         let rebalance_days = config
             .strategy_params
             .get("rebalance_days")
             .map(|value| value.parse::<usize>())
             .transpose()?
-            .unwrap_or(5);
+            .unwrap_or(if daily { 1 } else { 5 });
         if rebalance_days == 0 {
             return Err(err("strategy003 rebalance_days must be positive"));
         }
@@ -87,21 +88,19 @@ impl Strategy003 {
                 "strategy003 rebalance_offset must be less than rebalance_days",
             ));
         }
-        let turnover_limit = config
-            .strategy_params
-            .get("one_way_turnover_limit")
-            .map(|v| v.parse::<f64>())
-            .transpose()?
-            .unwrap_or(0.20);
+        if daily && rebalance_days != 1 {
+            return Err(err("daily enhancement requires rebalance_days = 1"));
+        }
+        let turnover = super::TurnoverPolicy::from_config(config, daily)?;
         let minimum = config
             .strategy_params
             .get("min_trade_fraction_of_initial_cash")
             .map(|v| v.parse::<f64>())
             .transpose()?
             .unwrap_or(0.0);
-        if !(0.0..=1.0).contains(&turnover_limit) || !(0.0..=1.0).contains(&minimum) {
+        if !(0.0..=1.0).contains(&minimum) {
             return Err(err(
-                "strategy003 turnover limit and minimum trade fraction must be in [0, 1]",
+                "strategy003 minimum trade fraction must be in [0, 1]",
             ));
         }
         let calendar = TradingCalendar::load(&config.data_root, "SSE")?;
@@ -121,7 +120,7 @@ impl Strategy003 {
             sessions: 0,
             rebalance_days,
             rebalance_offset,
-            one_way_turnover_limit: turnover_limit,
+            turnover,
             min_trade_fraction_of_initial_cash: minimum,
             alpha: alpha::Alpha::from_config(config)?,
             limits,
@@ -193,6 +192,9 @@ impl Strategy003 {
                 };
                 let mut lower = (benchmark_weight - deviation).max(0.0);
                 let mut upper = (benchmark_weight + deviation).min(self.limits.stock_cap);
+                if benchmark_weight == 0.0 {
+                    upper = upper.min(self.limits.nonmember_cap);
+                }
                 if open(symbol).is_none() || account.is_delisted(symbol) {
                     lower = lower.max(previous);
                     upper = upper.min(previous);
@@ -235,29 +237,54 @@ impl Strategy003 {
             cost_in_objective,
             limits: self.limits,
             initial,
-            one_way_turnover_limit: self.one_way_turnover_limit,
+            one_way_turnover_limit: self.turnover.base,
             available_budget: 1.0
                 - (account.dividend_receivable()
                     + config.min_commission * (300 + account.positions().len()) as f64)
                     / equity,
         };
-        let solution = super::solve_with_turnover_retry(
-            date,
-            initial,
-            self.one_way_turnover_limit,
-            |limit| {
-                optimizer.one_way_turnover_limit = limit;
-                optimizer.solve()
-            },
-        );
-        let weights = match solution {
-            Ok(Some(weights)) => weights,
+        let solution = self.turnover.solve(date, initial, |limit| {
+            optimizer.one_way_turnover_limit = limit;
+            let Some(weights) = optimizer.solve()? else {
+                return Ok(None);
+            };
+            let lot = config.lot_size;
+            let positions = names
+                .iter()
+                .enumerate()
+                .filter_map(|(index, symbol)| {
+                    let current = account.position_quantity(symbol);
+                    if weights[index] < 1e-8 && current <= 0.0 {
+                        return None;
+                    }
+                    Some(LotPosition {
+                        index,
+                        current,
+                        sellable: account.sellable_quantity(symbol),
+                        share_weight: open(symbol)? / equity,
+                    })
+                })
+                .collect::<Vec<_>>();
+            let rounded = optimizer.rounded_weights(&weights, &positions, lot);
+            let rounded_diagnostics = optimizer.diagnostics(&rounded);
+            // Whole lots can invalidate an otherwise feasible continuous solution.
+            if self.turnover.two_way
+                && ((!initial && rounded_diagnostics.turnover > limit + 1e-8)
+                    || rounded_diagnostics.member + 1e-8 < self.limits.min_member
+                    || rounded_diagnostics.stock_violation > 1e-8)
+            {
+                return Ok(None);
+            }
+            Ok(Some((weights, rounded, rounded_diagnostics)))
+        });
+        let (weights, rounded, rounded_diagnostics) = match solution {
+            Ok(Some(target)) => target,
             Err(error) if initial => {
                 return Err(err(format!("strategy003 initial rebalance {date}: {error}")));
             }
             failed => {
                 let reason = failed.err().map_or_else(|| "infeasible".to_owned(), |e| e.to_string());
-                eprintln!("[strategy003] {date} {reason}; keeping existing positions");
+                eprintln!("[{}] {date} {reason}; keeping existing positions", self.name());
                 if let Some(audit) = &mut self.audit {
                     write_diagnostics(
                         &mut audit.rebalance,
@@ -277,25 +304,6 @@ impl Strategy003 {
             }
         };
         self.parent_date = date;
-        let lot = config.lot_size;
-        let positions = names
-            .iter()
-            .enumerate()
-            .filter_map(|(index, symbol)| {
-                let current = account.position_quantity(symbol);
-                if weights[index] < 1e-8 && current <= 0.0 {
-                    return None;
-                }
-                Some(LotPosition {
-                    index,
-                    current,
-                    sellable: account.sellable_quantity(symbol),
-                    share_weight: open(symbol)? / equity,
-                })
-            })
-            .collect::<Vec<_>>();
-        let rounded = optimizer.rounded_weights(&weights, &positions, lot);
-        let rounded_diagnostics = optimizer.diagnostics(&rounded);
         let below_threshold = !initial
             && rounded_diagnostics.turnover * equity
                 < self.min_trade_fraction_of_initial_cash * config.initial_cash;
@@ -413,7 +421,11 @@ fn write_diagnostics(
 
 impl Strategy for Strategy003 {
     fn name(&self) -> &'static str {
-        "stock::strategy_003"
+        if self.turnover.two_way {
+            "stock::strategy_005"
+        } else {
+            "stock::strategy_003"
+        }
     }
 
     fn prepare_session(
@@ -527,7 +539,7 @@ impl Strategy for Strategy003 {
                 cost_in_objective: false,
                 limits: self.limits,
                 initial: false,
-                one_way_turnover_limit: self.one_way_turnover_limit,
+                one_way_turnover_limit: self.turnover.base,
                 available_budget: 1.0,
             };
             write_diagnostics(

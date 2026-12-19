@@ -58,6 +58,7 @@ pub(super) struct RiskLimits {
     pub industry: f64,
     pub te: f64,
     pub stock_cap: f64,
+    pub nonmember_cap: f64,
     pub stock_deviation: f64,
     pub min_member: f64,
     pub index_bands: bool,
@@ -87,6 +88,7 @@ impl RiskLimits {
             industry,
             te,
             stock_cap,
+            nonmember_cap: 1.0,
             stock_deviation,
             min_member: match name {
                 "member20" => 0.20,
@@ -113,6 +115,7 @@ impl RiskLimits {
             ("industry_deviation_limit", &mut limits.industry, 1.0, false),
             ("tracking_error_limit", &mut limits.te, f64::MAX, true),
             ("stock_weight_cap", &mut limits.stock_cap, 1.0, false),
+            ("nonmember_weight_cap", &mut limits.nonmember_cap, 1.0, false),
             (
                 "stock_active_weight_limit",
                 &mut limits.stock_deviation,

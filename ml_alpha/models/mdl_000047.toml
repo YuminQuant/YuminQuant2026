@@ -3,8 +3,8 @@ alpha_id = "mdl_000047"
 data_root = "data"
 
 [dates]
-train = [20160101, 20260331]
-predict = [20190101, 20260424]
+train = [20160101, 20260930]
+predict = [20190101, 20261208]
 
 [sample]
 train_frequency = "5"

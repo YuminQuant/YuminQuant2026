@@ -146,11 +146,6 @@ config = "models/mdl_000032.toml"
 tags = ["HTZQ", "mlp", "multi_task", "dynamic_weight_average", "factor_combination"]
 
 [[models]]
-model_id = "mdl_000033"
-config = "models/mdl_000033.toml"
-tags = ["HTZQ", "gat", "analyst_coverage", "residual", "factor_combination"]
-
-[[models]]
 model_id = "mdl_000034"
 config = "models/mdl_000034.toml"
 tags = ["HTZQ", "xgboost", "events", "classification", "alpha_model"]
@@ -159,11 +154,6 @@ tags = ["HTZQ", "xgboost", "events", "classification", "alpha_model"]
 model_id = "mdl_000035"
 config = "models/mdl_000035.toml"
 tags = ["HTZQ", "xgboost", "events", "analyst_coverage", "classification", "alpha_model"]
-
-[[models]]
-model_id = "mdl_000036"
-config = "models/mdl_000036.toml"
-tags = ["HTZQ", "transformer", "stock_attention", "multi_task", "dwa", "factor_combination"]
 
 [[models]]
 model_id = "mdl_000037"
@@ -189,26 +179,6 @@ tags = ["DBZQ", "gru", "rrl", "factor_frame"]
 model_id = "mdl_000041"
 config = "models/mdl_000041.toml"
 tags = ["HAZQ", "dam_gat", "gru", "factor_combination", "ic_loss"]
-
-[[models]]
-model_id = "mdl_000042"
-config = "models/mdl_000042.toml"
-tags = ["factor_combination", "price_volume", "ridge"]
-
-[[models]]
-model_id = "mdl_000043"
-config = "models/mdl_000043.toml"
-tags = ["factor_combination", "price_volume", "optuna", "gpu"]
-
-[[models]]
-model_id = "mdl_000044"
-config = "models/mdl_000044.toml"
-tags = ["factor_combination", "fundamental", "optuna", "gpu"]
-
-[[models]]
-model_id = "mdl_000045"
-config = "models/mdl_000045.toml"
-tags = ["factor_combination", "price_volume", "optuna", "gpu"]
 
 [[models]]
 model_id = "mdl_000046"

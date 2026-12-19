@@ -60,4 +60,4 @@ class SiglipEmbeddingProvider(FeatureProvider):
             ("siglip_embedding", self.root, self.view, trade_date),
             lambda: read_embedding(self.root, trade_date, self.view),
         )
-        return pd.concat([keys, pd.DataFrame(values, columns=self.feature_columns)], axis=1, copy=False)
+        return pd.concat([keys, pd.DataFrame(values, columns=VISUAL_COLUMNS)], axis=1, copy=False)

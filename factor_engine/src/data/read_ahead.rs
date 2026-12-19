@@ -56,6 +56,19 @@ impl ReadAhead {
         })
     }
 
+    fn project(
+        &self,
+        path: &Path,
+        prepare: impl FnOnce(StorageReader) -> Result<PreparedProjection> + Send,
+    ) -> Result<Table> {
+        let prepared = self.io.install(|| -> Result<_> {
+            let prepared = prepare(self.open(path)?)?;
+            prepared.prefetch()?;
+            Ok(prepared)
+        })?;
+        self.compute.install(|| prepared.read(path))
+    }
+
     fn open(&self, path: &Path) -> Result<StorageReader> {
         if !self.spacing.is_zero() {
             let start = {
@@ -68,6 +81,25 @@ impl ReadAhead {
         }
         artifact_io::open_reader(path)
     }
+}
+
+/// Concurrent backtest sources share one IO pool. Never wait for a second
+/// remote input on a decode worker. Local reads remain sequential.
+pub(crate) fn visit_backtest_tables<T: Send>(
+    paths: &[PathBuf],
+    prepare: impl Fn(usize, StorageReader) -> Result<PreparedProjection> + Sync,
+    finish: impl Fn(usize, Table) -> Result<T> + Sync,
+    consume: impl FnMut(usize, T) -> Result<()>,
+) -> Result<()> {
+    let Some(first) = paths.first() else { return Ok(()); };
+    let Some(reader) = remote(first)? else {
+        return visit_tables(paths, prepare, finish, consume);
+    };
+    visit_ordered(paths.len(), reader.width, |index| {
+        let path = &paths[index];
+        let table = reader.project(path, |file| prepare(index, file))?;
+        finish(index, table)
+    }, consume)
 }
 
 fn remote(path: &Path) -> Result<Option<&'static ReadAhead>> {
@@ -126,6 +158,14 @@ pub(crate) fn visit_projected_files(
         |i, reader| PreparedProjection::new(reader, &paths[i], columns, &BTreeSet::new()),
         |_, table| Ok(table),
         |i, table| consume(&paths[i], table))
+}
+
+/// A mixed manual/ML read resolves ownership from the first file's schema.
+pub(crate) fn read_secondary(path: &Path, columns: &[String]) -> Result<Table> {
+    let Some(reader) = remote(path)? else {
+        return crate::data::parquet_io::read_parquet(path, Some(columns));
+    };
+    reader.project(path, |file| PreparedProjection::new(file, path, columns, &BTreeSet::new()))
 }
 
 /// IO workers fetch selected compressed chunks. The compute pool decodes them.

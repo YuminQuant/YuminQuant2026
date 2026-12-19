@@ -190,12 +190,13 @@ pub fn update_cross_section_backtest_states(
         .map(|(idx, date)| (*date, idx))
         .collect::<BTreeMap<_, _>>();
 
+    let days = market_days(input)?;
     let mut compute_batch = || {
         states
             .par_iter_mut()
             .zip(input.factor_metadata.par_iter())
             .map(|(state, factor)| {
-                update_factor_cross_section_state(request, input, &rebalance_lookup, factor, state)
+                update_factor_cross_section_state(request, input, &rebalance_lookup, factor, state, &days)
             })
             .collect::<Vec<_>>()
     };
@@ -238,175 +239,241 @@ pub fn finalize_cross_section_backtest(
     Ok(output)
 }
 
+struct MarketDay<'a> {
+    date: i32,
+    date_idx: usize,
+    label: &'a [Option<f64>],
+    barra: Vec<(String, &'a [Option<f64>])>,
+    benchmark: Option<f64>,
+    index_benchmarks: Vec<(Option<f64>, i64)>,
+}
+
+fn market_days(input: &BacktestInput) -> Result<Vec<MarketDay<'_>>> {
+    let mut days = Vec::with_capacity(input.target_dates.len());
+    for &date in &input.target_dates {
+        let Some(date_idx) = input.panel.date_index(date) else { continue; };
+        let label = input.panel.values_at(&input.label_metadata.output_column, date_idx)?;
+        let entry = input.trade_filter.entry_mask_for(date);
+        days.push(MarketDay {
+            date,
+            date_idx,
+            label,
+            barra: named_barra_cross_sections(input, date_idx)?,
+            benchmark: benchmark_return(&input.benchmark.kind, date, label,
+                input.trade_filter.signal_mask_for(date), entry),
+            index_benchmarks: input.index_groups.iter()
+                .map(|index| index_benchmark_return(index, date, label, entry)).collect(),
+        });
+    }
+    Ok(days)
+}
+
+struct FactorDay {
+    stats: FactorStatsDaily,
+    eligible_mask: Option<Vec<bool>>,
+    processed: Vec<Option<f64>>,
+    barra_ic: Vec<BarraExposureRecord>,
+    ic: Vec<IcObservation>,
+}
+
+fn prepare_factor_day(
+    request: &BacktestRunRequest,
+    input: &BacktestInput,
+    factor: &FactorMetadata,
+    day: &MarketDay<'_>,
+) -> Result<FactorDay> {
+    let date = &day.date;
+    let date_idx = day.date_idx;
+    let raw = input.panel.values_at(&factor.output_column, date_idx)?;
+    let factor_presence = input
+        .panel
+        .presence_at(&factor.output_column, date_idx)?;
+    let universe_mask = input.universe.mask_for(*date);
+    let signal_mask = input.trade_filter.signal_mask_for(*date);
+    let eligible_mask = combined_masks(&[
+        Some(factor_presence),
+        universe_mask,
+        signal_mask,
+    ]);
+    let eligible_mask_ref = eligible_mask.as_deref();
+    let masked_raw = apply_universe_mask(raw, eligible_mask_ref);
+    let stats = coverage_stats_with_universe(raw, eligible_mask_ref);
+    let stats = daily_factor_stats(
+        factor.factor_id.clone(),
+        *date,
+        &masked_raw,
+        stats.coverage,
+        stats.inf_rate,
+    );
+    let barra_exposure = &day.barra;
+    let neutralize_barra = neutralize_barra_cross_sections(
+        &request.neutralize,
+        barra_exposure,
+        &factor.output_column,
+    );
+    let sector_groups = input
+        .sectors
+        .as_ref()
+        .and_then(|by_date| by_date.get(date))
+        .map(Vec::as_slice);
+    let processed = if matches!(request.neutralize, NeutralizeSpec::None) {
+        masked_raw
+    } else {
+        maybe_neutralize(&masked_raw, &request.neutralize, &neutralize_barra, sector_groups)
+    };
+    let mut barra_ic = Vec::new();
+    record_barra_ic(
+        &mut barra_ic,
+        &factor.factor_id,
+        *date,
+        &processed,
+        barra_exposure,
+    );
+
+    let mut ic = Vec::with_capacity(input.ic_label_metadata.len());
+    for ic_label in &input.ic_label_metadata {
+        let shift = ic_label.horizon.saturating_sub(1);
+        let Some(label_date_idx) = date_idx.checked_add(shift) else {
+            continue;
+        };
+        let Some(label_date) = input.panel.dates().get(label_date_idx).copied() else {
+            continue;
+        };
+        let ic_values = input
+            .panel
+            .values_at(&ic_label.label.output_column, label_date_idx)?;
+        let settle_date = date_after(input.panel.dates(), *date, ic_label.label.lookahead);
+        let row = if ic_label.horizon == 1 {
+            daily_ic_observation_with_universe(
+                &factor.factor_id,
+                *date,
+                label_date,
+                settle_date,
+                Some(ic_label.horizon),
+                &processed,
+                ic_values,
+                eligible_mask_ref,
+            )
+        } else {
+            daily_pearson_ic_observation_with_universe(
+                &factor.factor_id,
+                *date,
+                label_date,
+                settle_date,
+                Some(ic_label.horizon),
+                &processed,
+                ic_values,
+                eligible_mask_ref,
+            )
+        };
+        ic.push(row);
+    }
+    Ok(FactorDay { stats, eligible_mask, processed, barra_ic, ic })
+}
+
 fn update_factor_cross_section_state(
     request: &BacktestRunRequest,
     input: &BacktestInput,
     rebalance_lookup: &BTreeMap<i32, usize>,
     factor: &FactorMetadata,
     state: &mut CrossSectionBacktestState,
+    days: &[MarketDay<'_>],
 ) -> Result<()> {
-    for date in &input.target_dates {
-        let Some(date_idx) = input.panel.date_index(*date) else {
-            continue;
-        };
-        let raw = input.panel.cross_section(&factor.output_column, date_idx)?;
-        let factor_presence = input
-            .panel
-            .cross_section_presence(&factor.output_column, date_idx)?;
-        let universe_mask = input.universe.mask_for(*date);
-        let signal_mask = input.trade_filter.signal_mask_for(*date);
-        let entry_mask = input.trade_filter.entry_mask_for(*date);
-        let eligible_mask = combined_masks(&[
-            Some(factor_presence.as_slice()),
-            universe_mask,
-            signal_mask,
-        ]);
-        let eligible_mask_ref = eligible_mask.as_deref();
-        let masked_raw = apply_universe_mask(&raw, eligible_mask_ref);
-        let stats = coverage_stats_with_universe(&raw, eligible_mask_ref);
-        state.factor_stats.push(daily_factor_stats(
-            factor.factor_id.clone(),
-            *date,
-            &masked_raw,
-            stats.coverage,
-            stats.inf_rate,
-        ));
-        let barra_exposure = named_barra_cross_sections(input, date_idx)?;
-        let neutralize_barra = neutralize_barra_cross_sections(
-            &request.neutralize,
-            &barra_exposure,
-            &factor.output_column,
+    // Parallelize independent dates only when factors cannot occupy the pool.
+    // Commit in date order: held weights, turnover and return paths are stateful.
+    let width = (rayon::current_num_threads() / input.factor_metadata.len().max(1)).max(1);
+    for chunk in days.chunks(width) {
+        if let [day] = chunk {
+            let row = prepare_factor_day(request, input, factor, day)?;
+            apply_factor_day(request, input, rebalance_lookup, factor, state, day, row)?;
+        } else {
+            let rows = chunk.par_iter().map(|day| prepare_factor_day(request, input, factor, day))
+                .collect::<Result<Vec<_>>>()?;
+            for (day, row) in chunk.iter().zip(rows) {
+                apply_factor_day(request, input, rebalance_lookup, factor, state, day, row)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn apply_factor_day(
+    request: &BacktestRunRequest,
+    input: &BacktestInput,
+    rebalance_lookup: &BTreeMap<i32, usize>,
+    factor: &FactorMetadata,
+    state: &mut CrossSectionBacktestState,
+    day: &MarketDay<'_>,
+    row: FactorDay,
+) -> Result<()> {
+    let date = &day.date;
+    let label = day.label;
+    let benchmark_return = day.benchmark;
+    let entry_mask = input.trade_filter.entry_mask_for(*date);
+    let eligible_mask_ref = row.eligible_mask.as_deref();
+    let processed = row.processed;
+    state.factor_stats.push(row.stats);
+    state.barra_exposure.extend(row.barra_ic);
+    state.daily_ic.extend(row.ic);
+    let detail_sector_groups = input.detail_sectors.as_ref()
+        .and_then(|by_date| by_date.get(date)).map(Vec::as_slice);
+    if rebalance_lookup.contains_key(date) {
+        let decile_values = (request.asset_class == AssetClass::Stock && request.groups == 10)
+            .then(|| standardize_and_fill_groups(&processed, eligible_mask_ref));
+        let weights = build_portfolio_weights(
+            decile_values.as_deref().unwrap_or(&processed),
+            &processed,
+            request.groups,
         );
-        let sector_groups = input
-            .sectors
-            .as_ref()
-            .and_then(|by_date| by_date.get(date))
-            .map(Vec::as_slice);
-        let detail_sector_groups = input
-            .detail_sectors
-            .as_ref()
-            .and_then(|by_date| by_date.get(date))
-            .map(Vec::as_slice);
-        let processed = maybe_neutralize(
-            &masked_raw,
-            &request.neutralize,
-            &neutralize_barra,
-            sector_groups,
-        );
-        record_barra_ic(
+        state.latest_turnovers = state.portfolio.update_weights(weights, entry_mask);
+        record_barra_group_exposure(
             &mut state.barra_exposure,
             &factor.factor_id,
             *date,
-            &processed,
-            &barra_exposure,
+            &state.portfolio.weights,
+            &day.barra,
+            request.groups,
         );
-
-        let label = input
-            .panel
-            .cross_section(&input.label_metadata.output_column, date_idx)?;
-        let benchmark_return = benchmark_return(
-            &input.benchmark.kind,
+        record_rebalance_detail(
+            request,
+            input,
+            factor,
             *date,
-            &label,
-            signal_mask,
+            detail_sector_groups,
+            input.detail_sector_source.as_deref(),
+            state,
+        )?;
+        rebalance_index_group_weights(
+            state,
+            input,
+            *date,
+            &processed,
+            eligible_mask_ref,
             entry_mask,
         );
-        for ic_label in &input.ic_label_metadata {
-            let shift = ic_label.horizon.saturating_sub(1);
-            let Some(label_date_idx) = date_idx.checked_add(shift) else {
-                continue;
-            };
-            let Some(label_date) = input.panel.dates().get(label_date_idx).copied() else {
-                continue;
-            };
-            let ic_values = input
-                .panel
-                .cross_section(&ic_label.label.output_column, label_date_idx)?;
-            let settle_date = date_after(input.panel.dates(), *date, ic_label.label.lookahead);
-            let row = if ic_label.horizon == 1 {
-                daily_ic_observation_with_universe(
-                    &factor.factor_id,
-                    *date,
-                    label_date,
-                    settle_date,
-                    Some(ic_label.horizon),
-                    &processed,
-                    &ic_values,
-                    eligible_mask_ref,
-                )
-            } else {
-                daily_pearson_ic_observation_with_universe(
-                    &factor.factor_id,
-                    *date,
-                    label_date,
-                    settle_date,
-                    Some(ic_label.horizon),
-                    &processed,
-                    &ic_values,
-                    eligible_mask_ref,
-                )
-            };
-            state.daily_ic.push(row);
-        }
-
-        if rebalance_lookup.contains_key(date) {
-            let decile_values = (request.asset_class == AssetClass::Stock && request.groups == 10)
-                .then(|| standardize_and_fill_groups(&processed, eligible_mask_ref));
-            let weights = build_portfolio_weights(
-                decile_values.as_deref().unwrap_or(&processed),
-                &processed,
-                request.groups,
-            );
-            state.latest_turnovers = state.portfolio.update_weights(weights, entry_mask);
-            record_barra_group_exposure(
-                &mut state.barra_exposure,
-                &factor.factor_id,
-                *date,
-                &state.portfolio.weights,
-                &barra_exposure,
-                request.groups,
-            );
-            record_rebalance_detail(
-                request,
-                input,
-                factor,
-                *date,
-                detail_sector_groups,
-                input.detail_sector_source.as_deref(),
-                state,
-            )?;
-            rebalance_index_group_weights(
-                state,
-                input,
-                *date,
-                &processed,
-                eligible_mask_ref,
-                entry_mask,
-            );
-        }
-        if state.portfolio.weights.is_empty() {
-            record_index_group_returns(state, input, factor, *date, &label);
-            continue;
-        }
-        let trade_date = date_after(input.panel.dates(), *date, 1);
-        let settle_date = date_after(input.panel.dates(), *date, input.label_metadata.lookahead);
-        for (portfolio, weights) in &state.portfolio.weights {
-            let return_value = state.portfolio.daily_return(portfolio, weights, &label);
-            let turnover = state.latest_turnovers.remove(portfolio).flatten();
-            state.returns.push(PerformancePoint {
-                factor_id: factor.factor_id.clone(),
-                factor_date: *date,
-                trade_date,
-                settle_date,
-                portfolio: portfolio.clone(),
-                return_value,
-                benchmark_return,
-                excess_return: None,
-                turnover,
-            });
-        }
-        record_index_group_returns(state, input, factor, *date, &label);
     }
+    if state.portfolio.weights.is_empty() {
+        record_index_group_returns(state, input, factor, day);
+        return Ok(());
+    }
+    let trade_date = date_after(input.panel.dates(), *date, 1);
+    let settle_date = date_after(input.panel.dates(), *date, input.label_metadata.lookahead);
+    for (portfolio, weights) in &state.portfolio.weights {
+        let return_value = state.portfolio.daily_return(portfolio, weights, label);
+        let turnover = state.latest_turnovers.remove(portfolio).flatten();
+        state.returns.push(PerformancePoint {
+            factor_id: factor.factor_id.clone(),
+            factor_date: *date,
+            trade_date,
+            settle_date,
+            portfolio: portfolio.clone(),
+            return_value,
+            benchmark_return,
+            excess_return: None,
+            turnover,
+        });
+    }
+    record_index_group_returns(state, input, factor, day);
     Ok(())
 }
 
@@ -633,20 +700,19 @@ fn record_index_group_returns(
     state: &mut CrossSectionBacktestState,
     input: &BacktestInput,
     factor: &FactorMetadata,
-    date: i32,
-    label: &[Option<f64>],
+    day: &MarketDay<'_>,
 ) {
+    let date = day.date;
+    let label = day.label;
     let trade_date = date_after(input.panel.dates(), date, 1);
     let settle_date = date_after(input.panel.dates(), date, input.label_metadata.lookahead);
-    for index in &input.index_groups {
+    for (index, &(benchmark_return, benchmark_count)) in input.index_groups.iter().zip(&day.index_benchmarks) {
         let Some(portfolio_state) = state.index_portfolios.get_mut(&index.id) else {
             continue;
         };
         let Some(factor_date) = portfolio_state.factor_date else {
             continue;
         };
-        let (benchmark_return, benchmark_count) =
-            index_benchmark_return(index, date, label, input.trade_filter.entry_mask_for(date));
         for (portfolio, weights) in &portfolio_state.portfolio.weights {
             let member_count = portfolio_state
                 .member_counts
@@ -840,7 +906,7 @@ fn record_barra_ic(
     factor_id: &str,
     trade_date: i32,
     factor_values: &[Option<f64>],
-    barra: &[(String, Vec<Option<f64>>)],
+    barra: &[(String, &[Option<f64>])],
 ) {
     for (barra_factor, exposure) in barra {
         if !is_cne6_primary_barra_factor(barra_factor) {
@@ -865,7 +931,7 @@ fn record_barra_group_exposure(
     factor_id: &str,
     trade_date: i32,
     weights: &BTreeMap<String, Vec<f64>>,
-    barra: &[(String, Vec<Option<f64>>)],
+    barra: &[(String, &[Option<f64>])],
     group_count: usize,
 ) {
     let mut endpoint_groups = vec![group_name(0), group_name(group_count.saturating_sub(1))];
@@ -1033,24 +1099,24 @@ fn group_name(group_idx: usize) -> String {
 fn named_barra_cross_sections(
     input: &BacktestInput,
     date_idx: usize,
-) -> Result<Vec<(String, Vec<Option<f64>>)>> {
+) -> Result<Vec<(String, &[Option<f64>])>> {
     input
         .barra_columns
         .iter()
-        .map(|column| Ok((column.clone(), input.panel.cross_section(column, date_idx)?)))
+        .map(|column| Ok((column.clone(), input.panel.values_at(column, date_idx)?)))
         .collect()
 }
 
 fn neutralize_barra_cross_sections(
     spec: &NeutralizeSpec,
-    barra: &[(String, Vec<Option<f64>>)],
+    barra: &[(String, &[Option<f64>])],
     target_column: &str,
 ) -> Vec<Vec<Option<f64>>> {
     match spec {
         NeutralizeSpec::Barra { .. } => barra
             .iter()
             .filter(|(column, _)| column.as_str() != target_column)
-            .map(|(_, values)| values.clone())
+            .map(|(_, values)| values.to_vec())
             .collect(),
         _ => Vec::new(),
     }

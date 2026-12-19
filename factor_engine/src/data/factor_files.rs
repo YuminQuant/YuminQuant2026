@@ -75,7 +75,7 @@ impl FactorFiles {
         let projection = source_columns(columns);
         let primary_path = plan.primary();
         let primary = self.read_primary(&plan, artifact_io::open_reader(&primary_path)?, projection.as_deref())?;
-        self.finish_read(plan, columns, primary)
+        self.finish_read(plan, columns, primary, false)
     }
 
     /// Share the file open with schema discovery, and preserve caller date order.
@@ -89,7 +89,7 @@ impl FactorFiles {
         let projection = source_columns(Some(columns)).expect("explicit projection");
         let excluded = self.owners.iter().filter(|(_, owner)| owner.as_str() == "manual")
             .map(|(name, _)| name.as_str()).collect::<BTreeSet<_>>();
-        crate::data::read_ahead::visit_tables(&primary,
+        crate::data::read_ahead::visit_backtest_tables(&primary,
             |i, reader| {
                 let plan = &plans[i];
                 let keys = vec!["trade_date".into(), "ts_code".into()];
@@ -98,7 +98,7 @@ impl FactorFiles {
                 PreparedProjection::new(reader, &primary[i], columns,
                     if plan.primary_ml && !plan.requested_manual { &excluded } else { &empty })
             },
-            |i, table| self.finish_read(plans[i].clone(), Some(columns), table),
+            |i, table| self.finish_read(plans[i].clone(), Some(columns), table, true),
             |i, table| consume(&plans[i].path, table))
     }
 
@@ -120,11 +120,11 @@ impl FactorFiles {
         let manual = path.storage_exists();
         let requested_manual = columns.is_some_and(|names| names.iter().any(|n| !is_key(n)) &&
             names.iter().filter(|n| !is_key(n)).all(|n| self.owners.get(n).is_some_and(|p| p == "manual")));
-        let ml = ml_path(path).storage_exists();
+        let ml = !(manual && requested_manual) && ml_path(path).storage_exists();
         ReadPlan { path: path.to_owned(), manual, ml, requested_manual, primary_ml: ml && (!requested_manual || !manual) }
     }
 
-    fn finish_read(&self, plan: ReadPlan, columns: Option<&[String]>, primary: Table) -> Result<Table> {
+    fn finish_read(&self, plan: ReadPlan, columns: Option<&[String]>, primary: Table, batched: bool) -> Result<Table> {
         let ml_schema = if plan.primary_ml && !plan.requested_manual { primary.column_names() } else { Vec::new() };
         let manual_needed = columns.is_none_or(|names| names.iter().all(|n| is_key(n)) || names.iter().filter(|n| !is_key(n))
             .any(|n| self.owners.get(n).is_some_and(|p| p == "manual") || !ml_schema.contains(n)));
@@ -133,7 +133,10 @@ impl FactorFiles {
             let projection = source_columns(columns).map(|names| names.into_iter().filter(|n| is_key(n)
                 || self.owners.get(n).is_some_and(|p| p == "manual") || !ml_schema.contains(n))
                 .collect::<Vec<_>>());
-            manual = Some(read_parquet(&plan.path, projection.as_deref())?);
+            manual = Some(match projection.as_deref() {
+                Some(names) if batched => crate::data::read_ahead::read_secondary(&plan.path, names)?,
+                names => read_parquet(&plan.path, names)?,
+            });
         }
         let manual_schema = manual.as_ref().map(Table::column_names).unwrap_or_default();
         let names = match columns {
@@ -217,8 +220,8 @@ fn merge_tables(tables: Vec<Table>, date: Option<i32>) -> Result<Table> {
             let d = dates[i].ok_or_else(|| err("null factor trade_date"))?;
             let symbol = symbols[i].as_ref().ok_or_else(|| err("null factor ts_code"))?;
             if date.is_some_and(|expected| d != expected) { return Err(err("factor trade_date differs from filename")); }
-            let key = (d, symbol.clone());
-            if indices.insert(key.clone(), i).is_some() { return Err(err("duplicate daily factor row keys")); }
+            let key = (d, symbol.as_str());
+            if indices.insert(key, i).is_some() { return Err(err("duplicate daily factor row keys")); }
             keys.insert(key);
         }
         indexed.push(indices);
@@ -229,7 +232,7 @@ fn merge_tables(tables: Vec<Table>, date: Option<i32>) -> Result<Table> {
     let keys = keys.into_iter().collect::<Vec<_>>();
     let mut result = Table::empty();
     result.insert("trade_date", ColumnData::I32(keys.iter().map(|k| Some(k.0)).collect()))?;
-    result.insert("ts_code", ColumnData::Utf8(keys.iter().map(|k| Some(k.1.clone())).collect()))?;
+    result.insert("ts_code", ColumnData::Utf8(keys.iter().map(|k| Some(k.1.to_owned())).collect()))?;
     for (table, indices) in tables.iter().zip(indexed) {
         let rows = keys.iter().map(|key| indices.get(key).copied()).collect::<Vec<_>>();
         for (name, values) in &table.columns {

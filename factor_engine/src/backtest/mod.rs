@@ -60,6 +60,7 @@ impl BacktestEngine {
         let plan = prepare_backtest_data_plan(&self.config, request)?;
         let prepare_ms = prepare_started.elapsed().as_millis();
         let (mut input_ms, mut compute_ms, mut output_ms) = (0u128, 0u128, 0u128);
+        let mut overlap_ms = 0u128;
         let selected_factor_ids = plan
             .factor_metadata
             .iter()
@@ -86,29 +87,48 @@ impl BacktestEngine {
             let mut factor_fill_state =
                 FactorFillState::new(&factor_columns, plan.instruments.len());
             let mut states = init_cross_section_states(&batch_factors);
-            for date_range in &date_batches {
-                let target_dates = &plan.target_dates[date_range.clone()];
+            let before = input_ms + compute_ms;
+            let mut load = |range: &std::ops::Range<usize>| {
                 let started = std::time::Instant::now();
                 let input = load_backtest_input_batch_cached(
-                    &self.config,
-                    request,
-                    &plan,
-                    &batch_factors,
-                    target_dates,
-                    &mut factor_fill_state,
-                    &mut input_cache,
-                )?;
+                    &self.config, request, &plan, &batch_factors, &plan.target_dates[range.clone()],
+                    &mut factor_fill_state, &mut input_cache,
+                );
                 input_ms += started.elapsed().as_millis();
+                input
+            };
+            let mut compute = |input: data::BacktestInput| {
                 let started = std::time::Instant::now();
-                update_cross_section_backtest_states(
-                    request,
-                    &input,
-                    &rebalance_dates,
-                    &mut states,
-                    thread_pool.as_ref(),
-                )?;
+                let result = update_cross_section_backtest_states(
+                    request, &input, &rebalance_dates, &mut states, thread_pool.as_ref(),
+                );
                 compute_ms += started.elapsed().as_millis();
+                result
+            };
+            let remote = crate::artifact_io::backend(
+                request.factor_root.as_deref().unwrap_or(&self.config.factor_root),
+            ).is_some() && crate::artifact_io::backend(&self.config.barra_root).is_some();
+            let started = std::time::Instant::now();
+            let mut ranges = date_batches.iter();
+            if let Some(first) = ranges.next() {
+                let mut current = load(first)?;
+                for range in ranges {
+                    if remote {
+                        // One successor only. The loader owns forward-fill state;
+                        // only the ordered consumer mutates portfolio state.
+                        current = std::thread::scope(|scope| -> Result<_> {
+                            let pending = scope.spawn(|| load(range));
+                            compute(current)?;
+                            pending.join().map_err(|_| err("backtest prefetch worker panicked"))?
+                        })?;
+                    } else {
+                        compute(current)?;
+                        current = load(range)?;
+                    }
+                }
+                compute(current)?;
             }
+            overlap_ms += (input_ms + compute_ms - before).saturating_sub(started.elapsed().as_millis());
             let started = std::time::Instant::now();
             let output = finalize_cross_section_backtest(
                 states,
@@ -136,7 +156,7 @@ impl BacktestEngine {
         }
         progress.finish();
         if std::env::args().any(|arg| arg == "--profile") {
-            eprintln!("backtest_io prepare_ms={prepare_ms} input_ms={input_ms} compute_ms={compute_ms} output_ms={output_ms} {}", input_cache.profile());
+            eprintln!("backtest_io prepare_ms={prepare_ms} input_ms={input_ms} compute_ms={compute_ms} output_ms={output_ms} overlap_ms={overlap_ms} {}", input_cache.profile());
         }
         Ok(BacktestRunReport {
             factor_count: selected_factor_ids.len(),

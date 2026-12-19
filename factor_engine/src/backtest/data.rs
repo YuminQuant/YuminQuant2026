@@ -59,7 +59,7 @@ pub struct BacktestDataPlan {
     pub target_dates: Vec<i32>,
     pub all_dates: Vec<i32>,
     pub instruments: Vec<String>,
-    label_table: Table,
+    labels: BTreeMap<i32, Vec<Arc<Table>>>,
     ic_label_metadata: Vec<IcLabelMetadataInfo>,
     max_label_lookahead: usize,
     barra_columns: Vec<String>,
@@ -93,8 +93,37 @@ impl FactorFillState {
 
 #[derive(Clone, Debug)]
 struct FactorLoadResult {
-    table: Table,
+    tables: Vec<Arc<Table>>,
     present_dates: BTreeMap<String, BTreeSet<i32>>,
+}
+
+// Only overlap independent remote sources. All opens/prefetches use the same IO pool.
+fn load_pair<A: Send, B>(
+    remote: bool,
+    first: impl FnOnce() -> Result<A> + Send,
+    second: impl FnOnce() -> Result<B>,
+) -> Result<(A, B)> {
+    if !remote {
+        return Ok((first()?, second()?));
+    }
+    std::thread::scope(|scope| {
+        let handle = scope.spawn(first);
+        let b = second();
+        let a = handle.join().map_err(|_| err("backtest input worker panicked"))??;
+        Ok((a, b?))
+    })
+}
+
+fn visit_inputs(
+    paths: &[PathBuf],
+    columns: &[String],
+    mut consume: impl FnMut(&Path, Table) -> Result<()>,
+) -> Result<()> {
+    crate::data::read_ahead::visit_backtest_tables(paths,
+        |i, reader| crate::data::parquet_io::PreparedProjection::new(
+            reader, &paths[i], columns, &BTreeSet::new()),
+        |_, table| Ok(table),
+        |i, table| consume(&paths[i], table))
 }
 
 /// Run-local projected input reuse across factor batches.
@@ -138,11 +167,12 @@ impl BacktestReadCache {
             versions.insert(path.clone(), version);
             missing.push(path.clone());
         }
-        crate::data::read_ahead::visit_projected_files(&missing, columns, |path, mut table| {
+        visit_inputs(&missing, columns, |path, mut table| {
             ensure_table_columns(&mut table, &columns.iter().filter(|c| !matches!(c.as_str(), "trade_date" | "ts_code")).cloned().collect::<Vec<_>>())?;
             let bytes = table.allocated_bytes();
             let table = Arc::new(table);
-            if self.reuse {
+            // Keep a stable prefix across full-history passes, avoiding LRU scan churn.
+            if self.reuse && self.bytes + bytes <= 128 * 1024 * 1024 {
                 let version = crate::artifact_io::metadata(path)?;
                 let before = &versions[path];
                 if version.size == before.size && version.modified_ns == before.modified_ns {
@@ -279,20 +309,28 @@ impl BacktestPanel {
     }
 
     pub fn cross_section(&self, name: &str, date_idx: usize) -> Result<Vec<Option<f64>>> {
+        Ok(self.values_at(name, date_idx)?.to_vec())
+    }
+
+    pub(super) fn values_at(&self, name: &str, date_idx: usize) -> Result<&[Option<f64>]> {
         let column = self.column(name)?;
         let start = date_idx * self.instruments.len();
         let end = start + self.instruments.len();
-        Ok(column[start..end].to_vec())
+        Ok(&column[start..end])
     }
 
     pub fn cross_section_presence(&self, name: &str, date_idx: usize) -> Result<Vec<bool>> {
+        Ok(self.presence_at(name, date_idx)?.to_vec())
+    }
+
+    pub(super) fn presence_at(&self, name: &str, date_idx: usize) -> Result<&[bool]> {
         let column = self
             .presence
             .get(name)
             .ok_or_else(|| err(format!("backtest panel missing presence mask for {name}")))?;
         let start = date_idx * self.instruments.len();
         let end = start + self.instruments.len();
-        Ok(column[start..end].to_vec())
+        Ok(&column[start..end])
     }
 
     fn ensure_columns(&mut self, names: &[String]) {
@@ -365,7 +403,7 @@ pub fn prepare_backtest_data_plan(
     let all_dates = calendar.open_dates_between(effective_start, label_end);
 
     let label_columns = unique_label_columns(&label_metadata, &ic_label_metadata);
-    let label_table = load_output_table(
+    let labels = load_label_tables(
         &config.label_root,
         request.asset_class,
         request.frequency,
@@ -374,11 +412,14 @@ pub fn prepare_backtest_data_plan(
         &all_dates,
         &label_columns,
     )?;
-    let instruments = instruments_from_table(&label_table)?;
+    let instruments = instruments_from_labels(&labels)?;
     let universe = load_universe_plan(config, &request.universe, &target_dates, &instruments)?;
-    let trade_filter = load_trade_filter_plan(config, request, &calendar, &target_dates, &instruments)?;
+    let (trade_filter, index_groups) = load_pair(
+        crate::artifact_io::backend(&config.data_root).is_some(),
+        || load_trade_filter_plan(config, request, &calendar, &target_dates, &instruments),
+        || load_index_group_plans(config, &target_dates, &instruments),
+    )?;
     let benchmark = load_benchmark_plan(config, &request.benchmark, &target_dates, &instruments)?;
-    let index_groups = load_index_group_plans(config, &target_dates, &instruments)?;
 
     let barra_columns = resolve_backtest_barra_columns(request);
     let sector_map = request.neutralize.sector_source()
@@ -404,7 +445,7 @@ pub fn prepare_backtest_data_plan(
         target_dates,
         all_dates,
         instruments,
-        label_table,
+        labels,
         ic_label_metadata,
         max_label_lookahead,
         barra_columns,
@@ -499,14 +540,21 @@ pub(crate) fn load_backtest_input_batch_cached(
         .as_deref()
         .unwrap_or(&config.factor_root);
     let factor_layout = factor_root_layout(factor_root, request.asset_class, request.frequency);
-    let factor_load = load_factor_output_table_with_presence(
-        &plan.factor_files,
-        factor_root,
-        factor_layout,
-        request.asset_class,
-        request.frequency,
-        target_dates,
-        &factor_columns,
+    let (factor_load, barra_tables) = load_pair(
+        crate::artifact_io::backend(factor_root).is_some()
+            && crate::artifact_io::backend(&config.barra_root).is_some(),
+        || load_factor_output_table_with_presence(
+            &plan.factor_files, factor_root, factor_layout, request.asset_class,
+            request.frequency, target_dates, &factor_columns,
+        ),
+        || {
+            if plan.barra_columns.is_empty() { return Ok(Vec::new()); }
+            let paths = target_dates.iter().map(|date| output_path(&config.barra_root,
+                request.asset_class, request.frequency, DEFAULT_BARRA_MODEL, true, *date))
+                .collect::<Vec<_>>();
+            let columns = [vec!["trade_date".into(), "ts_code".into()], plan.barra_columns.clone()].concat();
+            cache.load_barra(&paths, &columns)
+        },
     )?;
     if request.factor_fill.is_forward_fill() {
         initialize_factor_fill_state(
@@ -522,19 +570,11 @@ pub(crate) fn load_backtest_input_batch_cached(
         )?;
     }
 
-    let label_table = plan.label_table.filter_i32_range(
-        "trade_date",
-        *all_dates.first().expect("date batch has dates"),
-        *all_dates.last().expect("date batch has dates"),
-    )?;
-    let mut tables = vec![Arc::new(factor_load.table), Arc::new(label_table)];
-    if !plan.barra_columns.is_empty() {
-        let paths = target_dates.iter().map(|date| output_path(&config.barra_root,
-            request.asset_class, request.frequency, DEFAULT_BARRA_MODEL, true, *date))
-            .collect::<Vec<_>>();
-        let columns = [vec!["trade_date".into(), "ts_code".into()], plan.barra_columns.clone()].concat();
-        tables.extend(cache.load_barra(&paths, &columns)?);
+    let mut tables = factor_load.tables;
+    for (_, daily) in plan.labels.range(all_dates[0]..=*all_dates.last().unwrap()) {
+        tables.extend(daily.iter().cloned());
     }
+    tables.extend(barra_tables);
     let mut panel = BacktestPanel::from_tables_with_instruments(
         all_dates.clone(),
         plan.instruments.clone(),
@@ -674,45 +714,27 @@ impl BacktestPanel {
             }
             let ts_codes = table.required_utf8("ts_code")?;
             let trade_dates = table.required_i32("trade_date")?;
-            let numeric_columns = table
-                .columns
-                .keys()
-                .filter(|name| name.as_str() != "trade_date" && name.as_str() != "ts_code")
-                .cloned()
-                .collect::<Vec<_>>();
-            let numeric_values = numeric_columns
-                .iter()
-                .map(|name| Ok((name.clone(), table.required_f64_cast(name)?)))
-                .collect::<Result<BTreeMap<_, _>>>()?;
-            for name in &numeric_columns {
-                columns
-                    .entry(name.clone())
-                    .or_insert_with(|| vec![None; shape_len]);
-                presence
-                    .entry(name.clone())
-                    .or_insert_with(|| vec![false; shape_len]);
-            }
-            for row_idx in 0..table.len {
-                let (Some(trade_date), Some(ts_code)) =
-                    (trade_dates[row_idx], ts_codes[row_idx].clone())
-                else {
-                    continue;
-                };
-                let (Some(date_idx), Some(instrument_idx)) = (
-                    date_lookup.get(&trade_date),
-                    instrument_lookup.get(&ts_code),
-                ) else {
-                    continue;
-                };
-                let offset = date_idx * instruments.len() + instrument_idx;
-                for name in &numeric_columns {
-                    let values = &numeric_values[name];
-                    if let Some(target) = columns.get_mut(name) {
-                        target[offset] = values.get(row_idx).copied().unwrap_or(None);
+            let offsets = trade_dates.iter().zip(ts_codes).enumerate()
+                .filter_map(|(row, (date, code))| {
+                    let d = date_lookup.get(date.as_ref()?)?;
+                    let i = instrument_lookup.get(code.as_ref()?)?;
+                    Some((row, d * instruments.len() + i))
+                }).collect::<Vec<_>>();
+            for (name, column) in &table.columns {
+                if matches!(name.as_str(), "trade_date" | "ts_code") { continue; }
+                let cast;
+                let values = match column {
+                    ColumnData::F64(values) => values,
+                    _ => {
+                        cast = table.required_f64_cast(name)?;
+                        &cast
                     }
-                    if let Some(target) = presence.get_mut(name) {
-                        target[offset] = true;
-                    }
+                };
+                let target = columns.entry(name.clone()).or_insert_with(|| vec![None; shape_len]);
+                let mask = presence.entry(name.clone()).or_insert_with(|| vec![false; shape_len]);
+                for &(row, offset) in &offsets {
+                    target[offset] = values[row];
+                    mask[offset] = true;
                 }
             }
         }
@@ -727,16 +749,16 @@ impl BacktestPanel {
     }
 }
 
-fn instruments_from_table(table: &Table) -> Result<Vec<String>> {
+fn instruments_from_labels(labels: &BTreeMap<i32, Vec<Arc<Table>>>) -> Result<Vec<String>> {
     let mut instrument_set = BTreeSet::new();
-    let ts_codes = table.required_utf8("ts_code")?;
-    for ts_code in ts_codes.iter().flatten() {
-        if is_backtest_excluded_instrument(ts_code) {
-            continue;
+    for table in labels.values().flatten() {
+        for code in table.required_utf8("ts_code")?.iter().flatten() {
+            if !is_backtest_excluded_instrument(code) {
+                instrument_set.insert(code.as_str());
+            }
         }
-        instrument_set.insert(ts_code.clone());
     }
-    Ok(instrument_set.into_iter().collect())
+    Ok(instrument_set.into_iter().map(str::to_owned).collect())
 }
 
 fn is_backtest_excluded_instrument(ts_code: &str) -> bool {
@@ -854,7 +876,7 @@ fn load_trade_filter_plan(
         }
         paths.push(path);
     }
-    crate::data::read_ahead::visit_projected_files(&paths,
+    visit_inputs(&paths,
             &[
                 "trade_date".to_string(),
                 "ts_code".to_string(),
@@ -1036,7 +1058,7 @@ fn load_index_weight_records(
     let mut records = Vec::new();
     let paths = collect_parquet_files_recursive(&code_dir)?.into_iter()
         .filter(|path| index_weight_path_may_overlap(path, first, last)).collect::<Vec<_>>();
-    crate::data::read_ahead::visit_projected_files(&paths,
+    visit_inputs(&paths,
             &[
                 "trade_date".to_string(),
                 "con_code".to_string(),
@@ -1471,7 +1493,7 @@ fn parse_lookahead(dependencies_json: &str) -> Option<usize> {
     digits.parse::<usize>().ok()
 }
 
-fn load_output_table(
+fn load_label_tables(
     root: &Path,
     asset_class: AssetClass,
     frequency: Frequency,
@@ -1479,31 +1501,35 @@ fn load_output_table(
     barra_layout: bool,
     dates: &[i32],
     requested_columns: &[String],
-) -> Result<Table> {
+) -> Result<BTreeMap<i32, Vec<Arc<Table>>>> {
     let mut columns = vec!["trade_date".to_string(), "ts_code".to_string()];
     for column in requested_columns {
         if !columns.iter().any(|existing| existing == column) {
             columns.push(column.clone());
         }
     }
-    let mut table = Table::empty();
+    let mut labels = BTreeMap::<i32, Vec<Arc<Table>>>::new();
     let candidates = dates.iter().map(|date| output_path(root, asset_class, frequency, model, barra_layout, *date)).collect::<Vec<_>>();
     let exists = crate::data::read_ahead::plan_files(&candidates, |path| Ok(path.storage_exists()))?;
     let paths = candidates.into_iter().zip(exists).filter_map(|(path, exists)| exists.then_some(path)).collect::<Vec<_>>();
-    crate::data::read_ahead::visit_projected_files(&paths, &columns, |_, mut daily| {
+    visit_inputs(&paths, &columns, |_, mut daily| {
         ensure_table_columns(&mut daily, requested_columns)?;
-        if table.columns.is_empty() {
-            table = daily;
+        // Index by row dates, not filenames. Only split irregular multi-date files.
+        let dates = daily.required_i32("trade_date")?;
+        if let Some(Some(date)) = dates.first().copied().filter(|first| dates.iter().all(|d| d == first)) {
+            labels.entry(date).or_default().push(Arc::new(daily));
         } else {
-            table.append(&daily)?;
+            let mut rows = BTreeMap::<i32, Vec<usize>>::new();
+            for (i, date) in dates.iter().enumerate() {
+                if let Some(d) = date { rows.entry(*d).or_default().push(i); }
+            }
+            for (date, indices) in rows {
+                labels.entry(date).or_default().push(Arc::new(daily.take(&indices)?));
+            }
         }
         Ok(())
     })?;
-    if table.columns.is_empty() {
-        empty_output_table(&columns)
-    } else {
-        Ok(table)
-    }
+    Ok(labels)
 }
 
 fn load_factor_output_table_with_presence(
@@ -1521,7 +1547,7 @@ fn load_factor_output_table_with_presence(
             columns.push(column.clone());
         }
     }
-    let mut table = Table::empty();
+    let mut tables = Vec::new();
     let mut present_dates = requested_columns
         .iter()
         .map(|column| (column.clone(), BTreeSet::<i32>::new()))
@@ -1538,11 +1564,7 @@ fn load_factor_output_table_with_presence(
             }
         }
         ensure_table_columns(&mut daily, requested_columns)?;
-        if table.columns.is_empty() {
-            table = daily;
-        } else {
-            table.append(&daily)?;
-        }
+        tables.push(Arc::new(daily));
         Ok(())
     };
     if frequency == Frequency::Daily {
@@ -1552,13 +1574,8 @@ fn load_factor_output_table_with_presence(
             if path.storage_exists() { consume(path, read_parquet(path, Some(&columns))?)?; }
         }
     }
-    let table = if table.columns.is_empty() {
-        empty_output_table(&columns)?
-    } else {
-        table
-    };
     Ok(FactorLoadResult {
-        table,
+        tables,
         present_dates,
     })
 }
@@ -1844,19 +1861,4 @@ fn output_path(
             .join(year.to_string())
             .join(format!("{trade_date}.parquet"))
     }
-}
-
-fn empty_output_table(columns: &[String]) -> Result<Table> {
-    let mut data = BTreeMap::new();
-    for column in columns {
-        let values = if column == "ts_code" {
-            ColumnData::Utf8(Vec::new())
-        } else if column == "trade_date" {
-            ColumnData::I32(Vec::new())
-        } else {
-            ColumnData::F64(Vec::new())
-        };
-        data.insert(column.clone(), values);
-    }
-    Table::new(data)
 }

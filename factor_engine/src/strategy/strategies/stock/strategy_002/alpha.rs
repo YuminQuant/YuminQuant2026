@@ -7,9 +7,9 @@ use crate::strategy::config::StrategyRunConfig;
 
 use super::risk::{daily_path, read};
 
-const MODEL_43: &str = "mdl_000043";
-const MODEL_44: &str = "mdl_000044";
-const MODEL_45: &str = "mdl_000045";
+const MODEL_46: &str = "mdl_000046";
+const MODEL_47: &str = "mdl_000047";
+const MODEL_48: &str = "mdl_000048";
 
 #[derive(Clone, Copy)]
 enum Mode {
@@ -34,9 +34,9 @@ impl Alpha {
             Some("calibrated") => Mode::Calibrated,
             Some("triple") => Mode::Triple,
             Some("triple_rank") => Mode::TripleRank,
-            Some("mdl43") => Mode::Single(0),
-            Some("mdl44") => Mode::Single(1),
-            Some("mdl45") => Mode::Single(2),
+            Some("mdl46") => Mode::Single(0),
+            Some("mdl47") => Mode::Single(1),
+            Some("mdl48") => Mode::Single(2),
             Some(value) => return Err(err(format!("strategy002 invalid alpha_mode {value}"))),
         };
         let coefficients = if matches!(mode, Mode::Calibrated | Mode::Triple | Mode::Single(_)) {
@@ -56,17 +56,17 @@ impl Alpha {
         let single = matches!(self.mode, Mode::Single(_));
         let names = match self.mode {
             Mode::Single(index) => {
-                let name = [MODEL_43, MODEL_44, MODEL_45][index];
+                let name = [MODEL_46, MODEL_47, MODEL_48][index];
                 [name, name]
             }
-            _ => [MODEL_43, MODEL_44],
+            _ => [MODEL_46, MODEL_47],
         };
         let mut columns = vec!["trade_date", "ts_code", names[0]];
         if !single {
             columns.push(names[1]);
         }
         if triple {
-            columns.push(MODEL_45);
+            columns.push(MODEL_48);
         }
         let table = read(&daily_path(root, "", date), &columns)?;
         let dates = table.required_i32_date_cast("trade_date")?;
@@ -77,7 +77,7 @@ impl Alpha {
             Some(table.required_f64_cast(names[1])?)
         };
         let third = if triple {
-            Some(table.required_f64_cast(MODEL_45)?)
+            Some(table.required_f64_cast(MODEL_48)?)
         } else {
             None
         };
@@ -167,7 +167,7 @@ fn rank_midpoints(scores: &[[f64; 3]], column: usize) -> Vec<f64> {
 fn load_calibration(path: &Path) -> Result<BTreeMap<i32, Option<[f64; 3]>>> {
     let text = storage_io::read_to_string(path)?;
     let mut lines = text.lines();
-    if lines.next() != Some("signal_date,usable,beta43,beta44,beta45,mature_through,train_days") {
+    if lines.next() != Some("signal_date,usable,beta46,beta47,beta48,mature_through,train_days") {
         return Err(err("strategy002 unexpected calibration columns"));
     }
     let mut coefficients = BTreeMap::new();

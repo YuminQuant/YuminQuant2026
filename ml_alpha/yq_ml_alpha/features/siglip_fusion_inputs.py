@@ -47,7 +47,7 @@ class SiglipFusionProvider(SiglipEmbeddingProvider):
         bars = self.raw.load_window(trade_date, self.dates[start:position + 1])
         visual = super().load(trade_date)
         styles = read_keyed_daily(self.barra_root, trade_date, STYLE_COLUMNS).set_index("ts_code")
-        exposure = styles.reindex(bars.ts_code).to_numpy(dtype=np.float32, na_value=np.nan)
+        exposure = styles.reindex(index=bars.ts_code, columns=STYLE_COLUMNS).to_numpy(dtype=np.float32, na_value=np.nan)
         style = pd.DataFrame(exposure, columns=STYLE_COLUMNS, index=bars.index)
         centered = style - style.mean()
         bars = pd.concat([bars, centered.div(style.std().replace(0, np.nan)).fillna(0)], axis=1)

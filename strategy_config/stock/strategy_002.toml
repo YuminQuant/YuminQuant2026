@@ -1,8 +1,8 @@
 asset_class = "stock"
 strategy_id = "strategy_002_csi1000_v1"
 strategy_class = "stock::strategy_002"
-start_date = 20210105
-end_date = 20260424
+start_date = 20190103
+end_date = 20261208
 initial_cash = 50000000.0
 
 [clock]

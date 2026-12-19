@@ -274,10 +274,12 @@ impl Optimizer<'_> {
         rounded
     }
 
-    pub fn solve(&self) -> Result<Vec<f64>> {
-        let first = self.solve_with_support(None)?;
+    pub fn solve(&self) -> Result<Option<Vec<f64>>> {
+        let Some(first) = self.solve_with_support(None)? else {
+            return Ok(None);
+        };
         if first.iter().filter(|&&w| w > 1e-6).count() <= 300 {
-            return Ok(first);
+            return Ok(Some(first));
         }
         let mut indices = (0..first.len()).collect::<Vec<_>>();
         indices.sort_by(|&i, &j| first[j].total_cmp(&first[i]));
@@ -285,10 +287,11 @@ impl Optimizer<'_> {
         for i in indices.into_iter().take(300) {
             keep[i] = true;
         }
-        Ok(self.solve_with_support(Some(&keep)).unwrap_or(first))
+        let restricted = self.solve_with_support(Some(&keep)).ok().flatten();
+        Ok(Some(restricted.unwrap_or(first)))
     }
 
-    fn solve_with_support(&self, keep: Option<&[bool]>) -> Result<Vec<f64>> {
+    fn solve_with_support(&self, keep: Option<&[bool]>) -> Result<Option<Vec<f64>>> {
         let s = self.stocks;
         let n = s.len();
         let k = self.covariance_root.ncols();
@@ -422,6 +425,9 @@ impl Optimizer<'_> {
         let mut solver = DefaultSolver::new(&p, &objective, &a, &c.bounds, &cones, settings)?;
         solver.solve();
         let status = solver.solution.status;
+        if matches!(status, SolverStatus::PrimalInfeasible | SolverStatus::AlmostPrimalInfeasible) {
+            return Ok(None);
+        }
         if !matches!(status, SolverStatus::Solved | SolverStatus::AlmostSolved) {
             return Err(err(format!("strategy003 optimization status: {status:?}")));
         }
@@ -432,7 +438,7 @@ impl Optimizer<'_> {
                 self.violation(&weights)
             )));
         }
-        Ok(weights)
+        Ok(Some(weights))
     }
 
     fn diagnostic_state(&self, weights: &[f64]) -> DiagnosticState {

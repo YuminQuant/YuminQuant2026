@@ -138,7 +138,6 @@ impl Strategy003 {
 
     fn rebalance(&mut self, ctx: &StrategyContext, date: i32) -> Result<()> {
         let initial = self.parent_date == 0;
-        self.parent_date = date;
         self.legs.clear();
         let config = ctx.config();
         let as_of = self
@@ -228,7 +227,7 @@ impl Strategy003 {
             })
             .collect::<Vec<_>>();
         let covariance_root = self.risk.covariance_root();
-        let optimizer = Optimizer {
+        let mut optimizer = Optimizer {
             stocks: &stocks,
             covariance_root: &covariance_root,
             buy: config.buy_commission_bps / 10_000.0,
@@ -242,10 +241,23 @@ impl Strategy003 {
                     + config.min_commission * (300 + account.positions().len()) as f64)
                     / equity,
         };
-        let weights = match optimizer.solve() {
-            Ok(weights) => weights,
-            Err(error) if !initial => {
-                eprintln!("[strategy003] {date} {error}; keeping existing positions");
+        let solution = super::solve_with_turnover_retry(
+            date,
+            initial,
+            self.one_way_turnover_limit,
+            |limit| {
+                optimizer.one_way_turnover_limit = limit;
+                optimizer.solve()
+            },
+        );
+        let weights = match solution {
+            Ok(Some(weights)) => weights,
+            Err(error) if initial => {
+                return Err(err(format!("strategy003 initial rebalance {date}: {error}")));
+            }
+            failed => {
+                let reason = failed.err().map_or_else(|| "infeasible".to_owned(), |e| e.to_string());
+                eprintln!("[strategy003] {date} {reason}; keeping existing positions");
                 if let Some(audit) = &mut self.audit {
                     write_diagnostics(
                         &mut audit.rebalance,
@@ -263,12 +275,8 @@ impl Strategy003 {
                 });
                 return Ok(());
             }
-            Err(error) => {
-                return Err(err(format!(
-                    "strategy003 initial rebalance {date}: {error}"
-                )))
-            }
         };
+        self.parent_date = date;
         let lot = config.lot_size;
         let positions = names
             .iter()

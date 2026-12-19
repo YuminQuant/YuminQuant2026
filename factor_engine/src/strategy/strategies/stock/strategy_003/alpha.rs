@@ -5,7 +5,7 @@ use crate::error::{err, Result};
 use crate::storage_io;
 use crate::strategy::config::StrategyRunConfig;
 
-use super::model_ranks::ModelRanks;
+use super::super::model_ranks::ModelRanks;
 use super::risk::{daily_path, read};
 
 const MODEL_43: &str = "mdl_000043";

@@ -1,3 +1,4 @@
+use super::model_ranks::ModelRanks;
 use crate::artifact_io::StoragePathExt;
 use crate::data::parquet_io::read_parquet;
 use crate::calendar::TradingCalendar;
@@ -24,6 +25,8 @@ pub struct Strategy001 {
     calendar: TradingCalendar,
     signal_root: std::path::PathBuf,
     signal_id: String,
+    models: Option<ModelRanks>,
+    max_positions: usize,
     top_n: usize,
     top_fraction: Option<f64>,
     exclude_st: bool,
@@ -127,6 +130,10 @@ impl Strategy001 {
             ));
         }
         let top_n = integer("top_n", 50)?;
+        if params.contains_key("signal_models") && params.contains_key("signal_id") {
+            return Err(err("strategy001 accepts either signal_models or signal_id"));
+        }
+        let models = params.get("signal_models").map(|v| ModelRanks::parse(v)).transpose()?;
         let replacements = params
             .get("limit_replacement_candidates")
             .map(|v| v.parse::<usize>())
@@ -168,8 +175,11 @@ impl Strategy001 {
                 .unwrap_or_else(|| config.model_root.clone()),
             signal_id: params
                 .get("signal_id")
+                .or_else(|| params.get("signal_models"))
                 .cloned()
                 .unwrap_or_else(|| "mdl_000022".into()),
+            models,
+            max_positions: integer("max_positions", usize::MAX)?,
             top_n,
             top_fraction,
             exclude_st,
@@ -193,6 +203,33 @@ impl Strategy001 {
             plans: None,
         })
     }
+    fn signal_columns(&self) -> Vec<String> {
+        match &self.models {
+            Some(models) => models.columns(),
+            None => vec!["trade_date".into(), "ts_code".into(), self.signal_id.clone()],
+        }
+    }
+
+    fn rank_signals(&self, table: &crate::data::Table, date: i32) -> Result<Vec<(String, f64)>> {
+        let mut ranked: Vec<_> = if let Some(models) = &self.models {
+            models.scores(table, date)?.into_iter().collect()
+        } else {
+            let dates = table.required_i32_date_cast("trade_date")?;
+            let codes = table.required_utf8("ts_code")?;
+            let values = table.required_f64_cast(&self.signal_id)?;
+            (0..table.len)
+                .filter_map(|i| {
+                    let code = codes[i].clone()?;
+                    let value = values[i]?;
+                    (dates[i] == Some(date) && value.is_finite() && !code.ends_with(".BJ"))
+                        .then_some((code, value))
+                })
+                .collect()
+        };
+        ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        Ok(ranked)
+    }
+
     fn select_ranked(
         &self,
         ranked: impl Iterator<Item = String>,
@@ -374,26 +411,11 @@ impl Strategy for Strategy001 {
             })
             .collect::<Result<Vec<_>>>()?;
         let paths = available.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>();
-        let columns = vec![
-            "trade_date".into(),
-            "ts_code".into(),
-            self.signal_id.clone(),
-        ];
+        let columns = self.signal_columns();
         let mut signals = BTreeMap::new();
         crate::data::read_ahead::visit_projected_files(&paths, &columns, |path, table| {
             let date = path.file_stem().unwrap().to_string_lossy().parse::<i32>()?;
-            let dates = table.required_i32_date_cast("trade_date")?;
-            let codes = table.required_utf8("ts_code")?;
-            let values = table.required_f64_cast(&self.signal_id)?;
-            let mut ranked = (0..table.len)
-                .filter_map(|i| {
-                    let code = codes[i].clone()?;
-                    let value = values[i]?;
-                    (dates[i] == Some(date) && value.is_finite() && !code.ends_with(".BJ"))
-                        .then_some((code, value))
-                })
-                .collect::<Vec<_>>();
-            ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            let ranked = self.rank_signals(&table, date)?;
             signals.insert(
                 date,
                 ranked
@@ -465,21 +487,22 @@ impl Strategy for Strategy001 {
                 self.ranked.clone_from(names);
             } else {
                 let signal_root = &self.signal_root;
-                let signal_id = &self.signal_id;
+                let path = signal_root.join((previous / 10000).to_string())
+                    .join(format!("{previous}.parquet"));
+                let columns = self.signal_columns();
                 let filter_columns = (self.exclude_st || self.exclude_limit)
                     .then(|| self.filter_columns());
                 let (signal, excluded) = crate::strategy::session_io::join(
                     signal_root,
-                    || load_signal(signal_root, previous, signal_id),
+                    || path.storage_exists().then(|| read_parquet(&path, Some(&columns))).transpose(),
                     || filter_columns.as_ref().map(|columns|
                         read_parquet(&trade_filter_path(config, date), Some(columns))
                     ).transpose(),
                 )?;
-                let mut ranked = signal?
-                    .into_iter()
-                    .filter(|(s, v)| v.is_finite() && !s.ends_with(".BJ"))
-                    .collect::<Vec<_>>();
-                ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+                let ranked = match signal? {
+                    Some(table) => self.rank_signals(&table, previous)?,
+                    None => Vec::new(),
+                };
                 let excluded = excluded?.as_ref().map(|table| self.excluded_symbols(table)).transpose()?;
                 (self.active_top_n, self.ranked) =
                     self.select_ranked(ranked.into_iter().map(|(s, _)| s), excluded.as_ref());
@@ -832,6 +855,8 @@ impl Strategy for Strategy001 {
         };
         let buy_symbols = self.ranked.iter().filter(|_| self.rank_carry)
             .chain(self.buys.keys().filter(|_| !self.rank_carry));
+        // Reserve slots for new orders within this bar. Only confirmed exits free a slot.
+        let mut slots = self.max_positions.saturating_sub(ctx.account().positions().len());
         for symbol in buy_symbols {
             let Some(leg) = self.buys.get(symbol) else {
                 continue;
@@ -840,6 +865,10 @@ impl Strategy for Strategy001 {
                 continue;
             };
             if bar.is_limit_up {
+                continue;
+            }
+            let opening = ctx.account().position_quantity(symbol) == 0.0;
+            if opening && slots == 0 {
                 continue;
             }
             let price = bar.open;
@@ -860,6 +889,9 @@ impl Strategy for Strategy001 {
                 cash -= quantity * price * (1.0 + buy_rate);
                 if self.rank_carry {
                     quota = (quota - quantity * price * (1.0 + buy_rate)).max(0.0);
+                }
+                if opening {
+                    slots -= 1;
                 }
                 ctx.order_stock_slice(symbol, quantity, self.rebalance_date);
             } else if self.rank_carry && leg.target - leg.filled > 1e-9 {
@@ -951,39 +983,6 @@ mod tests {
         assert_eq!(due(&leg, 14, 30, 100.0), 1500.0);
         assert_eq!(due(&leg, 29, 30, 100.0), 3000.0);
     }
-}
-
-fn load_signal(
-    root: &std::path::Path,
-    trade_date: i32,
-    signal_id: &str,
-) -> Result<BTreeMap<String, f64>> {
-    let path = root
-        .join((trade_date / 10_000).to_string())
-        .join(format!("{trade_date}.parquet"));
-    if !path.storage_exists() {
-        return Ok(BTreeMap::new());
-    }
-    let columns = vec![
-        "trade_date".to_string(),
-        "ts_code".to_string(),
-        signal_id.to_string(),
-    ];
-    let table = read_parquet(&path, Some(&columns))?;
-    let dates = table.required_i32_date_cast("trade_date")?;
-    let codes = table.required_utf8("ts_code")?;
-    let values = table.required_f64_cast(signal_id)?;
-    let mut out = BTreeMap::new();
-    for idx in 0..table.len {
-        if dates[idx] == Some(trade_date) {
-            if let (Some(code), Some(value)) = (codes[idx].clone(), values[idx]) {
-                if value.is_finite() {
-                    out.insert(code, value);
-                }
-            }
-        }
-    }
-    Ok(out)
 }
 
 fn trade_filter_path(config: &StrategyRunConfig, date: i32) -> std::path::PathBuf {

@@ -23,10 +23,11 @@ lot_size = 100
 model_root = "data/models"
 
 [strategy]
-signal_id = "mdl_000022"
+signal_models = "mdl_000046, mdl_000047, mdl_000048"
 signal_root = "data/models"
-rebalance_days = 5
-top_n = 50
+rebalance_days = 20
+top_n = 20
+max_positions = 20
 cash_buffer = 0.02
 twap_minutes = 30
 

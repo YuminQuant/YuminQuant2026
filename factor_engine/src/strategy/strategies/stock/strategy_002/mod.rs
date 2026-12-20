@@ -43,6 +43,7 @@ pub struct Strategy002 {
     risk: RiskModel,
     benchmark: Benchmark,
     extra_indices: Option<[Benchmark; 2]>,
+    csi2000: Option<Benchmark>,
     sessions: usize,
     rebalance_days: usize,
     rebalance_offset: usize,
@@ -106,21 +107,16 @@ impl Strategy002 {
         }
         let calendar = TradingCalendar::load(&config.data_root, "SSE")?;
         let limits = RiskLimits::from_params(&config.strategy_params)?;
+        let load = |code| Benchmark::load_index(
+            &config.data_root, config.start_date, config.end_date, code,
+        );
         let extra_indices = if limits.index_bands {
-            Some([
-                Benchmark::load_index(
-                    &config.data_root,
-                    config.start_date,
-                    config.end_date,
-                    "000905_SH",
-                )?,
-                Benchmark::load_index(
-                    &config.data_root,
-                    config.start_date,
-                    config.end_date,
-                    "000300_SH",
-                )?,
-            ])
+            Some([load("000905_SH")?, load("000300_SH")?])
+        } else {
+            None
+        };
+        let csi2000 = if limits.index_bands && limits.member_bands[3] != (0.0, 1.0) {
+            Some(load("932000_CSI")?)
         } else {
             None
         };
@@ -136,6 +132,7 @@ impl Strategy002 {
             alpha: alpha::Alpha::from_config(config)?,
             limits,
             extra_indices,
+            csi2000,
             parent_date: 0,
             legs: BTreeMap::new(),
             rebalance_risk: None,
@@ -160,10 +157,19 @@ impl Strategy002 {
             .benchmark
             .weights(&config.data_root, &self.calendar, as_of)?;
         let (alpha, cost_in_objective) = self.alpha.signals(&config.model_root, as_of)?;
-        let membership = if let Some([csi500, csi300]) = &self.extra_indices {
-            Some([csi500.members_at(as_of)?, csi300.members_at(as_of)?])
+        let membership = if let Some([other, csi300]) = &self.extra_indices {
+            Some([other.members_at(as_of)?, csi300.members_at(as_of)?])
         } else {
             None
+        };
+        let mut limits = self.limits;
+        let csi2000 = match &self.csi2000 {
+            Some(index) if index.available_at(as_of) => Some(index.members_at(as_of)?),
+            _ => {
+                // Do not impose a minimum or backfill future constituents before inception.
+                limits.member_bands[3] = (0.0, 1.0);
+                None
+            }
         };
         let excluded = st_stocks(&config.data_root, as_of)?;
         let account = ctx.account();
@@ -207,7 +213,7 @@ impl Strategy002 {
                 } else {
                     self.limits.stock_deviation
                 };
-                let mut lower = (benchmark_weight - deviation).max(0.0);
+                let mut lower = if limits.active_upper_only { 0.0 } else { (benchmark_weight - deviation).max(0.0) };
                 let mut upper = (benchmark_weight + deviation).min(self.limits.stock_cap);
                 if benchmark_weight == 0.0 {
                     upper = upper.min(self.limits.nonmember_cap);
@@ -235,12 +241,10 @@ impl Strategy002 {
                     alpha: alpha.get(symbol).copied().unwrap_or(0.0),
                     previous,
                     benchmark: benchmark_weight,
-                    member500: membership
-                        .as_ref()
-                        .is_some_and(|m| m[0].contains_key(symbol)),
-                    member300: membership
-                        .as_ref()
-                        .is_some_and(|m| m[1].contains_key(symbol)),
+                    member1000: benchmark_weight > 0.0,
+                    member500: membership.as_ref().is_some_and(|m| m[0].contains_key(symbol)),
+                    member300: membership.as_ref().is_some_and(|m| m[1].contains_key(symbol)),
+                    member2000: csi2000.is_some_and(|m| m.contains_key(symbol)),
                     lower,
                     upper,
                     industry: exposure.industry,
@@ -256,7 +260,7 @@ impl Strategy002 {
             buy: config.buy_commission_bps / 10_000.0,
             sell: (config.sell_commission_bps + config.stamp_tax_bps) / 10_000.0,
             cost_in_objective,
-            limits: self.limits,
+            limits,
             initial,
             one_way_turnover_limit: self.turnover.base,
             available_budget: 1.0
@@ -292,7 +296,8 @@ impl Strategy002 {
             if self.turnover.two_way
                 && ((!initial && rounded_diagnostics.turnover > limit + 1e-8)
                     || rounded_diagnostics.member + 1e-8 < self.limits.min_member
-                    || rounded_diagnostics.stock_violation > 1e-8)
+                    || rounded_diagnostics.stock_violation > 1e-8
+                    || (limits.index_bands && optimizer.violation(&rounded) > 1e-6))
             {
                 return Ok(None);
             }
@@ -423,7 +428,7 @@ fn write_diagnostics(
 ) -> Result<()> {
     writeln!(
         writer,
-        "{date},{stage},{equity},{},{},{},{},{},{},{},{},{},{:.10},{:.10},{:.10}",
+        "{date},{stage},{equity},{},{},{},{},{},{},{},{},{},{:.10},{:.10},{:.10},{:.10},{:.10}",
         d.positions,
         d.invested,
         d.member,
@@ -435,7 +440,9 @@ fn write_diagnostics(
         d.stock_violation,
         d.max_style,
         d.member500,
-        d.member300
+        d.member300,
+        d.member1000,
+        d.member2000
     )?;
     Ok(())
 }
@@ -477,7 +484,7 @@ impl Strategy for Strategy002 {
             targets: open("targets.csv")?,
         };
         writeln!(audit.fills,"trade_date,trade_time,symbol,side,quantity,price,notional,fee,tax,slippage,cash_after,realized_pnl,net_realized_pnl")?;
-        writeln!(audit.rebalance,"trade_date,stage,equity,n_positions,stock_weight,member_weight,one_way_turnover,estimated_cost,max_industry_deviation,size_deviation,predicted_te,max_stock_violation,max_style_deviation,member500_weight,member300_weight")?;
+        writeln!(audit.rebalance,"trade_date,stage,equity,n_positions,stock_weight,member_weight,one_way_turnover,estimated_cost,max_industry_deviation,size_deviation,predicted_te,max_stock_violation,max_style_deviation,member500_weight,member300_weight,member1000_weight,member2000_weight")?;
         writeln!(
             audit.targets,
             "trade_date,symbol,previous_weight,target_weight,rounded_weight,benchmark_weight,alpha"

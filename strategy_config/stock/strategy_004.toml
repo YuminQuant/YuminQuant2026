@@ -37,14 +37,24 @@ rebalance_offset = 0
 
 # Fractions of equity, or standardized CNE6 exposure for style_deviation_limit.
 min_stock_weight = 0.98
-min_member_weight = 0.70
-nonmember_weight_cap = 0.01
-stock_weight_cap = 0.02
+min_member_weight = 0.0
+nonmember_weight_cap = 0.006
+stock_weight_cap = 0.006
 stock_active_weight_limit = 0.01
 member_active_only = true
 industry_deviation_limit = 0.05
 style_deviation_limit = 0.30
 all_style_constraints = true
-tracking_error_limit = 0.07
+tracking_error_limit = 0.075
 exclude_st = true
-index_bands = false
+active_upper_only = true
+index_bands = true
+csi300_min_weight = 0.00
+csi300_max_weight = 0.10
+csi500_min_weight = 0.10
+csi500_max_weight = 0.20
+csi1000_min_weight = 0.20
+csi1000_max_weight = 0.40
+# Effective from the first available snapshot as of the prior trading day.
+csi2000_min_weight = 0.30
+csi2000_max_weight = 0.45

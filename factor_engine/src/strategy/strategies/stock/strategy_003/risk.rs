@@ -394,6 +394,18 @@ impl Benchmark {
         })
     }
 
+    pub fn available_at(&self, date: i32) -> bool {
+        self.snapshots.range(..=date).next_back().is_some()
+    }
+
+    pub fn members_at(&self, date: i32) -> Result<&BTreeMap<String, f64>> {
+        self.snapshots
+            .range(..=date)
+            .next_back()
+            .map(|(_, members)| members)
+            .ok_or_else(|| err(format!("strategy003 missing index constituents at {date}")))
+    }
+
     pub fn weights(
         &mut self,
         root: &Path,

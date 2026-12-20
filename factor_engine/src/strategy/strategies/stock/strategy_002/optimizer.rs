@@ -6,11 +6,13 @@ use crate::error::{err, Result};
 
 use super::risk::{SIZE, STYLE_END};
 
-const MEMBER_BANDS: [(f64, f64); 3] = [(0.30, 0.40), (0.10, 0.20), (0.0, 0.05)];
+const MEMBER_BANDS: [(f64, f64); 4] = [(0.30, 0.40), (0.10, 0.20), (0.0, 0.05), (0.0, 1.0)];
 
 pub(super) struct Stock {
     pub alpha: f64,
     pub benchmark: f64,
+    pub member1000: bool,
+    pub member2000: bool,
     pub member500: bool,
     pub member300: bool,
     pub previous: f64,
@@ -61,8 +63,9 @@ pub(super) struct RiskLimits {
     pub nonmember_cap: f64,
     pub stock_deviation: f64,
     pub min_member: f64,
+    pub active_upper_only: bool,
     pub index_bands: bool,
-    member_bands: [(f64, f64); 3],
+    pub member_bands: [(f64, f64); 4],
     pub member_active_only: bool,
     pub exclude_st: bool,
     pub all_styles: bool,
@@ -95,6 +98,7 @@ impl RiskLimits {
                 "unrestricted_members" | "index_bands" => 0.0,
                 _ => 0.80,
             },
+            active_upper_only: false,
             index_bands: name == "index_bands",
             member_bands: MEMBER_BANDS,
             member_active_only: name == "public_50m",
@@ -137,6 +141,7 @@ impl RiskLimits {
             ("member_active_only", &mut limits.member_active_only),
             ("exclude_st", &mut limits.exclude_st),
             ("index_bands", &mut limits.index_bands),
+            ("active_upper_only", &mut limits.active_upper_only),
         ] {
             if let Some(raw) = params.get(name) {
                 *field = raw
@@ -144,7 +149,7 @@ impl RiskLimits {
                     .map_err(|_| err(format!("strategy002 invalid {name}: {raw}")))?;
             }
         }
-        for (index, prefix) in ["csi1000", "csi500", "csi300"].into_iter().enumerate() {
+        for (index, prefix) in ["csi1000", "csi500", "csi300", "csi2000"].into_iter().enumerate() {
             let (mut lower, mut upper) = limits.member_bands[index];
             for (suffix, field) in [("min_weight", &mut lower), ("max_weight", &mut upper)] {
                 let key = format!("{prefix}_{suffix}");
@@ -324,7 +329,7 @@ impl Optimizer<'_> {
         if self.limits.index_bands {
             for (group, (lower, upper)) in self.limits.member_bands.into_iter().enumerate() {
                 let members = s.iter().enumerate().filter(|(_, stock)| {
-                    [stock.benchmark > 0.0, stock.member500, stock.member300][group]
+                    [stock.member1000, stock.member500, stock.member300, stock.member2000][group]
                 });
                 c.row(members.clone().map(|(i, _)| (i, 1.0)), upper);
                 if lower > 0.0 {
@@ -494,12 +499,12 @@ impl Optimizer<'_> {
         self.limits
             .member_bands
             .into_iter()
-            .zip([d.member, d.member500, d.member300])
+            .zip([d.member1000, d.member500, d.member300, d.member2000])
             .map(|((lower, upper), value)| (lower - value).max(value - upper))
             .fold(0.0, f64::max)
     }
 
-    fn violation(&self, weights: &[f64]) -> f64 {
+    pub(super) fn violation(&self, weights: &[f64]) -> f64 {
         let d = self.diagnostics(weights);
         d.stock_violation
             .max(self.limits.min_stock_weight - d.invested)
@@ -522,6 +527,8 @@ pub(super) struct Diagnostics {
     pub positions: usize,
     pub invested: f64,
     pub member: f64,
+    pub member1000: f64,
+    pub member2000: f64,
     pub member500: f64,
     pub member300: f64,
     pub cost: f64,
@@ -553,6 +560,12 @@ impl DiagnosticState {
         self.report.invested += change;
         if stock.benchmark > 0.0 {
             self.report.member += change;
+        }
+        if stock.member1000 {
+            self.report.member1000 += change;
+        }
+        if stock.member2000 {
+            self.report.member2000 += change;
         }
         if stock.member500 {
             self.report.member500 += change;

@@ -11,7 +11,6 @@ except ImportError:
     import tomli as tomllib
 import argparse
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor
 from html import escape
 
 import pyarrow.parquet as pq
@@ -57,58 +56,33 @@ def tr(values):
     return "<tr>"+"".join(f"<td>{escape(str(v))}</td>" for v in values)+"</tr>"
 
 
-def benchmark_returns(fs, table, config, dates):
-    def relative_file(stem, date):
-        return f"data/{stem}/{date//10000}/{date}.parquet"
-
-    def adjusted(date):
-        p = table(relative_file("chn_stock_data/daily/pv", date), ["ts_code", "close"])
-        a = table(relative_file("chn_stock_data/daily/adj_factor", date), ["ts_code", "adj_factor"])
-        factors = dict(zip(a["ts_code"], a["adj_factor"]))
-        return {s: close*factors[s] for s, close in zip(p["ts_code"], p["close"])
-                if close and close > 0 and factors.get(s, 0) and factors[s] > 0}
-
-    snapshots = {}
-    for year in range(dates[0]//10000 - 1, dates[-1]//10000 + 1):
-        for month in range(1, 13):
-            if year*100+month > dates[-1]//100:
-                break
-            path = f"data/index_data/monthly_weight/000852_SH/{year}/{year}{month:02}.parquet"
-            if not fs.exists(path):
-                continue
-            w = table(path, ["trade_date", "con_code", "weight"])
-            for d,s,v in zip(w["trade_date"],w["con_code"],w["weight"]):
-                if v and v > 0:
-                    snapshots.setdefault(int(d),{})[s] = v
-
-    assert snapshots and min(snapshots) < dates[0]
-    cal = table("data/calendar/trade_cal_SSE.parquet", ["cal_date","is_open"])
-    days = sorted(int(d) for d,o in zip(cal["cal_date"],cal["is_open"])
-                  if o == 1 and min(snapshots) <= int(d) <= dates[-1])
-    assert [d for d in days if config["start_date"] <= d <= config["end_date"]] == dates
-    expected_dates = sorted(int(d) for d,o in zip(cal["cal_date"],cal["is_open"])
-                            if o == 1 and config["start_date"] <= int(d) <= config["end_date"])
-    assert expected_dates == dates
-    weights, last_prices = {}, {}
-    benchmark, coverage = {}, {}
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        for start in range(0, len(days), 16):
-            batch = days[start:start+16]
-            for date, prices in zip(batch, pool.map(adjusted, batch)):
-                if weights:
-                    matched = sum(w for s,w in weights.items() if s in prices and s in last_prices)
-                    wealth = {s: w * (prices[s]/last_prices[s] if s in prices and s in last_prices else 1.0)
-                              for s,w in weights.items()}
-                    total = sum(wealth.values())
-                    benchmark[date], coverage[date] = total-1, matched
-                    weights = {s:v/total for s,v in wealth.items()}
-                if date in snapshots:
-                    total = sum(snapshots[date].values())
-                    weights = {s:w/total for s,w in snapshots[date].items()}
-                    last_prices = {s:prices[s] for s in weights if s in prices}
-                else:
-                    last_prices.update({s:prices[s] for s in weights if s in prices})
-    return benchmark, coverage
+def benchmark_returns(fs, table, config, dates, code="000852_SH"):
+    """Price-index returns, including the first day's move from prior close."""
+    cal = table("data/calendar/trade_cal_SSE.parquet", ["cal_date", "is_open"])
+    expected = sorted(int(d) for d, opened in zip(cal["cal_date"], cal["is_open"])
+                      if opened == 1 and config["start_date"] <= int(d) <= config["end_date"])
+    if not expected or list(dates) != expected:
+        raise ValueError("Account dates do not match the trading calendar")
+    prices = {}
+    for year in sorted({d // 10000 for d in expected}):
+        data = table(f"data/index_data/daily/{code}/{year}.parquet",
+                     ["trade_date", "close", "pre_close"])
+        for day, close, prior in zip(data["trade_date"], data["close"], data["pre_close"]):
+            day = int(day)
+            if day in prices:
+                raise ValueError(f"Duplicate {code} date {day}")
+            prices[day] = close, prior
+    returns = {}
+    previous = None
+    for day in expected:
+        close, prior = prices.get(day, (None, None))
+        if not all(x and math.isfinite(x) and x > 0 for x in (close, prior)):
+            raise ValueError(f"Missing or invalid {code} price on {day}")
+        if previous is not None and not math.isclose(previous, prior, rel_tol=1e-6):
+            raise ValueError(f"Discontinuous {code} price on {day}")
+        returns[day] = close / prior - 1
+        previous = close
+    return returns, dict.fromkeys(expected, 1.0)
 
 
 def generate_report(fs, strategy, output, commit):

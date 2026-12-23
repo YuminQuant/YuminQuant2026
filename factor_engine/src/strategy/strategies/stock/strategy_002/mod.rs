@@ -219,8 +219,16 @@ impl Strategy002 {
                     upper = upper.min(self.limits.nonmember_cap);
                 }
                 if open(symbol).is_none() || account.is_delisted(symbol) {
-                    lower = lower.max(previous);
-                    upper = upper.min(previous);
+                    // No tradable price: the existing shares cannot be rebalanced.
+                    // Keep their full weight in every portfolio-level constraint.
+                    if previous > 0.0 {
+                        eprintln!(
+                            "[frozen] {date} {symbol} weight={previous:.10} normal_cap={upper:.10} excess={:.10}",
+                            (previous - upper).max(0.0)
+                        );
+                    }
+                    lower = previous;
+                    upper = previous;
                 } else {
                     let locked = (account.position_quantity(symbol)
                         - account.sellable_quantity(symbol))

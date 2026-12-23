@@ -290,7 +290,16 @@ impl Optimizer<'_> {
             return Ok(Some(first));
         }
         let mut indices = (0..first.len()).collect::<Vec<_>>();
-        indices.sort_by(|&i, &j| first[j].total_cmp(&first[i]));
+        // Reserve support slots for frozen holdings before selecting by weight.
+        let fixed = |i: usize| {
+            let s = &self.stocks[i];
+            s.previous > 0.0 && s.lower == s.previous && s.upper == s.previous
+        };
+        indices.sort_by(|&i, &j| {
+            fixed(j)
+                .cmp(&fixed(i))
+                .then_with(|| first[j].total_cmp(&first[i]))
+        });
         let mut keep = vec![false; first.len()];
         for i in indices.into_iter().take(300) {
             keep[i] = true;

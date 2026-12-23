@@ -172,9 +172,16 @@ def _week_frame(days):
     )
 
 
+def _chip_week_start(week, first):
+    # Count completed trading weeks, skipping entire weeks with no session.
+    ends = np.flatnonzero(week[:-1] != week[1:])
+    completed = ends.searchsorted(first, side="right")
+    return int(ends[completed - 105]) + 1 if completed > 104 else 0
+
+
 def _chip_samples(raw, all_days, targets, chip_root):
     week = pd.PeriodIndex(pd.to_datetime(np.asarray(all_days).astype(str), format="%Y%m%d"), freq="W-FRI")
-    start = max(0, week.searchsorted(week[all_days.index(min(targets))] - 104))
+    start = _chip_week_start(week, all_days.index(min(targets)))
     stop = all_days.index(max(targets)) + 1
     dates = all_days[start:stop]
     completed = deque(maxlen=104)

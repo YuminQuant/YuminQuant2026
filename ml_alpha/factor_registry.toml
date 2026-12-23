@@ -11,7 +11,7 @@ tags = ["e2e", "XNZQ", "price_volume", "fundamental", "transformer", "market_sta
 [[factors]]
 factor_id = "dtan_alpha"
 config = "factors/dtan_alpha.toml"
-tags = ["e2e", "XNZQ", "dtan", "market_style", "barra", "fundamental", "transformer", "adversarial", "wgan_gp", "ic_loss"]
+tags = ["e2e", "XNZQ", "dtan", "market_style", "barra", "fundamental", "transformer", "adversarial", "wgan_gp", "ic_loss", "price_volume"]
 
 [[factors]]
 factor_id = "gan_gru_daily"
@@ -26,7 +26,7 @@ tags = ["e2e", "DBZQ", "logsignature", "lstm", "price_volume", "ic_loss", "logsi
 [[factors]]
 factor_id = "lsg_alpha"
 config = "factors/lsg_alpha.toml"
-tags = ["e2e", "XNZQ", "lsg", "market_style", "barra", "fundamental", "fractional_difference", "phase_space", "transformer", "ic_loss"]
+tags = ["e2e", "XNZQ", "lsg", "market_style", "barra", "fundamental", "fractional_difference", "phase_space", "transformer", "ic_loss", "price_volume"]
 
 [[factors]]
 factor_id = "factor_vae_daily"
@@ -41,7 +41,7 @@ tags = ["e2e", "DFZQ", "vae", "price_volume", "gru", "probabilistic_factor_model
 [[factors]]
 factor_id = "hist_daily"
 config = "factors/hist_daily.toml"
-tags = ["e2e", "DFZQ", "hist", "price_volume", "concept_graph", "gru", "dfq_hist"]
+tags = ["e2e", "DFZQ", "hist", "price_volume", "concept_graph", "gru", "dfq_hist", "fundamental"]
 
 [[factors]]
 factor_id = "timesnet_daily"
@@ -51,7 +51,7 @@ tags = ["e2e", "DFZQ", "price_volume", "timesnet", "inception", "fixed_periods"]
 [[factors]]
 factor_id = "factor_gcl_daily"
 config = "factors/factor_gcl_daily.toml"
-tags = ["e2e", "DFZQ", "price_volume", "factor_gcl", "concept_graph", "hypergraph", "gru", "contrastive_learning"]
+tags = ["e2e", "DFZQ", "price_volume", "factor_gcl", "concept_graph", "hypergraph", "gru", "contrastive_learning", "fundamental"]
 
 [[factors]]
 factor_id = "neural_ode_daily"
@@ -66,7 +66,7 @@ tags = ["e2e", "DFZQ", "diversify", "price_volume", "gru", "domain_adversarial",
 [[factors]]
 factor_id = "abcm1_daily"
 config = "factors/abcm1_daily.toml"
-tags = ["e2e", "DFZQ", "abcm1", "rawbar", "barra", "adaptive_graph", "mse_loss"]
+tags = ["e2e", "DFZQ", "abcm1", "rawbar", "barra", "adaptive_graph", "mse_loss", "price_volume"]
 
 [[factors]]
 factor_id = "adwm_model3_daily"
@@ -76,12 +76,12 @@ tags = ["e2e", "DFZQ", "adwm", "fundamental", "barra", "adaptive_graph", "mse_lo
 [[factors]]
 factor_id = "analyst_coverage_gat_40d"
 config = "factors/analyst_coverage_gat_40d.toml"
-tags = ["e2e", "HTZQ", "gat", "analyst_coverage", "raw40", "mse_loss", "analyst_coverage_gat_40d"]
+tags = ["e2e", "HTZQ", "gat", "analyst_coverage", "raw40", "mse_loss", "analyst_coverage_gat_40d", "price_volume", "analyst"]
 
 [[factors]]
 factor_id = "astgnn_week"
 config = "factors/astgnn_week.toml"
-tags = ["e2e", "DFZQ", "astgnn", "adaptive_graph", "week", "orthogonal", "mse_loss", "astgnn_week"]
+tags = ["e2e", "DFZQ", "astgnn", "adaptive_graph", "week", "orthogonal", "mse_loss", "astgnn_week", "price_volume"]
 
 [[factors]]
 factor_id = "astgnn_lfq_daily"
@@ -91,77 +91,77 @@ tags = ["e2e", "DFZQ", "fundamental", "astgnn", "adaptive_graph", "mse_loss", "a
 [[factors]]
 factor_id = "astgnn_msnew"
 config = "factors/astgnn_msnew.toml"
-tags = ["e2e", "DFZQ", "astgnn", "adaptive_graph", "msnew", "orthogonal", "mse_loss", "astgnn_msnew"]
+tags = ["e2e", "DFZQ", "astgnn", "adaptive_graph", "msnew", "orthogonal", "mse_loss", "astgnn_msnew", "price_volume"]
 
 [[factors]]
 factor_id = "cmm_week"
 config = "factors/cmm_week.toml"
-tags = ["e2e", "HYZQ", "cmm", "week", "momentum", "reversal", "ic_loss", "cmm_week"]
+tags = ["e2e", "HYZQ", "cmm", "week", "momentum", "reversal", "ic_loss", "cmm_week", "price_volume"]
 
 [[factors]]
 factor_id = "stylenet_daily"
 config = "factors/stylenet_daily.toml"
-tags = ["e2e", "HYZQ", "stylenet", "rawbar", "style_rotation", "mse_loss", "stylenet_daily"]
+tags = ["e2e", "HYZQ", "stylenet", "rawbar", "style_rotation", "mse_loss", "stylenet_daily", "price_volume"]
 
 [[factors]]
 factor_id = "risk_attention_daily"
 config = "factors/risk_attention_daily.toml"
-tags = ["e2e", "DFZQ", "risk_attention", "rawbar", "barra", "citic_industry", "ccc_loss"]
+tags = ["e2e", "DFZQ", "risk_attention", "rawbar", "barra", "citic_industry", "ccc_loss", "price_volume"]
 
 [[factors]]
 factor_id = "rawbar_restcn"
 config = "factors/rawbar_restcn.toml"
-tags = ["e2e", "DFZQ", "rawbar", "restcn", "tcn", "ic_loss", "rawbar_restcn"]
+tags = ["e2e", "DFZQ", "rawbar", "restcn", "tcn", "ic_loss", "rawbar_restcn", "price_volume"]
 
 [[factors]]
 factor_id = "rawbar_tcn"
 config = "factors/rawbar_tcn.toml"
-tags = ["e2e", "CJZQ", "rawbar", "tcn", "ic_loss", "rawbar_tcn"]
+tags = ["e2e", "CJZQ", "rawbar", "tcn", "ic_loss", "rawbar_tcn", "price_volume"]
 
 [[factors]]
 factor_id = "rawbar_tcn_1m"
 config = "factors/rawbar_tcn_1m.toml"
-tags = ["e2e", "CJZQ", "rawbar", "tcn", "minute_1m", "ic_loss", "rawbar_tcn_1m"]
+tags = ["e2e", "CJZQ", "rawbar", "tcn", "minute_1m", "ic_loss", "rawbar_tcn_1m", "price_volume"]
 
 [[factors]]
 factor_id = "rawbar_transformer"
 config = "factors/rawbar_transformer.toml"
-tags = ["e2e", "DFZQ", "rawbar", "transformer", "time2vec", "ic_loss", "rawbar_transformer"]
+tags = ["e2e", "DFZQ", "rawbar", "transformer", "time2vec", "ic_loss", "rawbar_transformer", "price_volume"]
 
 [[factors]]
 factor_id = "resnet_gru_week"
 config = "factors/resnet_gru_week.toml"
-tags = ["e2e", "resnet_gru", "week", "orthogonal", "mse_loss", "DFZQ", "resnet_gru_week"]
+tags = ["e2e", "resnet_gru", "week", "orthogonal", "mse_loss", "DFZQ", "resnet_gru_week", "price_volume"]
 
 [[factors]]
 factor_id = "resnet_gru_msnew"
 config = "factors/resnet_gru_msnew.toml"
-tags = ["e2e", "resnet_gru", "msnew", "orthogonal", "mse_loss", "DFZQ", "resnet_gru_msnew"]
+tags = ["e2e", "resnet_gru", "msnew", "orthogonal", "mse_loss", "DFZQ", "resnet_gru_msnew", "price_volume"]
 
 [[factors]]
 factor_id = "resnet_gru_week_adv"
 config = "factors/resnet_gru_week_adv.toml"
-tags = ["e2e", "DFZQ", "resnet_gru", "week", "adversarial", "orthogonal", "mse_loss", "resnet_gru_week_adv"]
+tags = ["e2e", "DFZQ", "resnet_gru", "week", "adversarial", "orthogonal", "mse_loss", "resnet_gru_week_adv", "price_volume"]
 
 [[factors]]
 factor_id = "resnet_gru_msnew_adv"
 config = "factors/resnet_gru_msnew_adv.toml"
-tags = ["e2e", "DFZQ", "resnet_gru", "msnew", "adversarial", "orthogonal", "mse_loss", "resnet_gru_msnew_adv"]
+tags = ["e2e", "DFZQ", "resnet_gru", "msnew", "adversarial", "orthogonal", "mse_loss", "resnet_gru_msnew_adv", "price_volume"]
 
 [[factors]]
 factor_id = "rawbar_multi_gru"
 config = "factors/rawbar_multi_gru.toml"
-tags = ["e2e", "rawbar", "multivariate_gru", "orthogonal", "ic_loss", "DFZQ", "rawbar_multi_gru"]
+tags = ["e2e", "rawbar", "multivariate_gru", "orthogonal", "ic_loss", "DFZQ", "rawbar_multi_gru", "price_volume"]
 
 [[factors]]
 factor_id = "rawbar_agru"
 config = "factors/rawbar_agru.toml"
-tags = ["e2e", "DFZQ", "rawbar", "agru", "ic_loss", "rawbar_agru"]
+tags = ["e2e", "DFZQ", "rawbar", "agru", "ic_loss", "rawbar_agru", "price_volume"]
 
 [[factors]]
 factor_id = "kline_cnn_20d"
 config = "factors/kline_cnn_20d.toml"
-tags = ["e2e", "GFZQ", "rawbar", "kline_image", "cnn", "classification", "neutralized", "kline_cnn_20d", "deprecated"]
+tags = ["e2e", "GFZQ", "rawbar", "kline_image", "cnn", "classification", "neutralized", "kline_cnn_20d", "deprecated", "price_volume"]
 
 [[factors]]
 factor_id = "multimodal_multiscale_cnn_gru"
@@ -171,7 +171,7 @@ tags = ["e2e", "GFZQ", "price_volume", "multimodal", "cnn", "gru", "multitask", 
 [[factors]]
 factor_id = "master_daily"
 config = "factors/master_daily.toml"
-tags = ["e2e", "MSZQ", "price_volume", "market_regime", "transformer", "doubleadapt", "master_daily"]
+tags = ["e2e", "MSZQ", "price_volume", "market_regime", "transformer", "doubleadapt", "master_daily", "barra"]
 
 [[factors]]
 factor_id = "prime_daily"
@@ -181,67 +181,67 @@ tags = ["e2e", "GLMSZQ", "fundamental", "price_volume", "barra", "ranking", "lig
 [[factors]]
 factor_id = "LSTM_DA"
 config = "factors/LSTM_DA.toml"
-tags = ["e2e", "MSZQ", "rawbar", "lstm", "doubleadapt", "online_learning", "LSTM_DA"]
+tags = ["e2e", "MSZQ", "rawbar", "lstm", "doubleadapt", "online_learning", "LSTM_DA", "price_volume"]
 
 [[factors]]
 factor_id = "struct_learning"
 config = "factors/struct_learning.toml"
-tags = ["e2e", "MSZQ", "rawbar", "visibility_graph", "darnn", "caan", "classification", "struct_learning"]
+tags = ["e2e", "MSZQ", "rawbar", "visibility_graph", "darnn", "caan", "classification", "struct_learning", "price_volume"]
 
 [[factors]]
 factor_id = "visibility_graph_cnn_60d"
 config = "factors/visibility_graph_cnn_60d.toml"
-tags = ["e2e", "GFZQ", "rawbar", "visibility_graph", "cnn", "classification", "visibility_graph_cnn_60d"]
+tags = ["e2e", "GFZQ", "rawbar", "visibility_graph", "cnn", "classification", "visibility_graph_cnn_60d", "price_volume"]
 
 [[factors]]
 factor_id = "market_difficulty_agru"
 config = "factors/market_difficulty_agru.toml"
-tags = ["e2e", "GFZQ", "market_difficulty", "rawbar", "agru", "ic_loss", "market_difficulty_agru"]
+tags = ["e2e", "GFZQ", "market_difficulty", "rawbar", "agru", "ic_loss", "market_difficulty_agru", "price_volume"]
 
 [[factors]]
 factor_id = "rawbar_lstm"
 config = "factors/rawbar_lstm.toml"
-tags = ["e2e", "DFZQ", "rawbar", "lstm", "ic_loss", "rawbar_lstm"]
+tags = ["e2e", "DFZQ", "rawbar", "lstm", "ic_loss", "rawbar_lstm", "price_volume"]
 
 [[factors]]
 factor_id = "gru_patch1"
 config = "factors/gru_patch1.toml"
-tags = ["e2e", "gru_patch", "minute", "attention", "ic_loss", "HTZQ", "gru_patch1"]
+tags = ["e2e", "gru_patch", "minute", "attention", "ic_loss", "HTZQ", "gru_patch1", "price_volume"]
 
 [[factors]]
 factor_id = "gru_patch2"
 config = "factors/gru_patch2.toml"
-tags = ["e2e", "gru_patch", "minute", "ic_loss", "HTZQ", "gru_patch2"]
+tags = ["e2e", "gru_patch", "minute", "ic_loss", "HTZQ", "gru_patch2", "price_volume"]
 
 [[factors]]
 factor_id = "chip_age_alpha"
 config = "factors/chip_age_alpha.toml"
-tags = ["e2e", "chip_age", "cnn_gru", "ic_loss", "HTZQ", "chip_age_cnn_gru"]
+tags = ["e2e", "chip_age", "cnn_gru", "ic_loss", "HTZQ", "chip_age_cnn_gru", "price_volume"]
 
 [[factors]]
 factor_id = "chip_dist_tcn"
 config = "factors/chip_dist_tcn.toml"
-tags = ["e2e", "CJZQ", "chip_distribution", "tcn", "minute_1m", "ic_loss", "chip_dist_tcn"]
+tags = ["e2e", "CJZQ", "chip_distribution", "tcn", "minute_1m", "ic_loss", "chip_dist_tcn", "price_volume"]
 
 [[factors]]
 factor_id = "bar_gru_15m"
 config = "factors/bar_gru_15m.toml"
-tags = ["e2e", "bar_gru", "minute", "ic_loss", "HTZQ"]
+tags = ["e2e", "bar_gru", "minute", "ic_loss", "HTZQ", "price_volume"]
 
 [[factors]]
 factor_id = "bar_gru_attention_15m"
 config = "factors/bar_gru_attention_15m.toml"
-tags = ["e2e", "bar_gru_attention", "minute", "attention", "ic_loss", "HTZQ"]
+tags = ["e2e", "bar_gru_attention", "minute", "attention", "ic_loss", "HTZQ", "price_volume"]
 
 [[factors]]
 factor_id = "multi_bar_gru_daily_15m"
 config = "factors/multi_bar_gru_daily_15m.toml"
-tags = ["e2e", "multi_bar_gru", "daily", "minute", "ic_loss", "HTZQ"]
+tags = ["e2e", "multi_bar_gru", "daily", "minute", "ic_loss", "HTZQ", "price_volume"]
 
 [[factors]]
 factor_id = "residual_multi_bar_gru"
 config = "factors/residual_multi_bar_gru.toml"
-tags = ["e2e", "residual_multi_bar_gru", "daily", "minute", "ic_loss", "HTZQ"]
+tags = ["e2e", "residual_multi_bar_gru", "daily", "minute", "ic_loss", "HTZQ", "price_volume"]
 
 [[factors]]
 factor_id = "gsm_alpha"
@@ -271,7 +271,7 @@ tags = ["e2e", "logsig", "signature", "price_volume", "orthogonal_mlp", "neutral
 [[factors]]
 factor_id = "logsig_alpha_v"
 config = "factors/logsig_alpha_v.toml"
-tags = ["e2e", "logsig", "signature", "volume", "orthogonal_mlp", "neutralized", "DBZQ", "logsig_orthogonal_mlp"]
+tags = ["e2e", "logsig", "signature", "volume", "orthogonal_mlp", "neutralized", "DBZQ", "logsig_orthogonal_mlp", "price_volume"]
 
 [[factors]]
 factor_id = "report_rptf_title"
@@ -291,72 +291,72 @@ tags = ["e2e", "DFZQ", "knowledge_distillation", "astgnn", "fundamental", "price
 [[factors]]
 factor_id = "rawbar_gru50_hczq"
 config = "factors/rawbar_gru50_hczq.toml"
-tags = ["e2e", "HCZQ", "rawbar", "gru", "ic", "rawbar_gru50_hczq"]
+tags = ["e2e", "HCZQ", "rawbar", "gru", "ic", "rawbar_gru50_hczq", "price_volume"]
 
 [[factors]]
 factor_id = "rawbar_gru3_hczq"
 config = "factors/rawbar_gru3_hczq.toml"
-tags = ["e2e", "HCZQ", "rawbar", "gru", "classification", "rawbar_gru3_hczq"]
+tags = ["e2e", "HCZQ", "rawbar", "gru", "classification", "rawbar_gru3_hczq", "price_volume"]
 
 [[factors]]
 factor_id = "rawbar_gru_hybrid_hczq"
 config = "factors/rawbar_gru_hybrid_hczq.toml"
-tags = ["e2e", "HCZQ", "rawbar", "gru", "two_stage", "rawbar_gru_hybrid_hczq"]
+tags = ["e2e", "HCZQ", "rawbar", "gru", "two_stage", "rawbar_gru_hybrid_hczq", "price_volume"]
 
 [[factors]]
 factor_id = "rawbar_patchtst"
 config = "factors/rawbar_patchtst.toml"
-tags = ["e2e", "HCZQ", "rawbar", "patchtst", "ic_loss", "rawbar_patchtst"]
+tags = ["e2e", "HCZQ", "rawbar", "patchtst", "ic_loss", "rawbar_patchtst", "price_volume"]
 
 [[factors]]
 factor_id = "rawbar_tsmixer"
 config = "factors/rawbar_tsmixer.toml"
-tags = ["e2e", "HCZQ", "rawbar", "tsmixer", "ic_loss", "rawbar_tsmixer"]
+tags = ["e2e", "HCZQ", "rawbar", "tsmixer", "ic_loss", "rawbar_tsmixer", "price_volume"]
 
 [[factors]]
 factor_id = "rawbar_moderntcn"
 config = "factors/rawbar_moderntcn.toml"
-tags = ["e2e", "HCZQ", "rawbar", "moderntcn", "ic_loss", "rawbar_moderntcn"]
+tags = ["e2e", "HCZQ", "rawbar", "moderntcn", "ic_loss", "rawbar_moderntcn", "price_volume"]
 
 [[factors]]
 factor_id = "crossgru_daily"
 config = "factors/crossgru_daily.toml"
-tags = ["e2e", "HCZQ", "crossgru", "cross_sectional", "rawbar", "daily", "ic_loss", "crossgru_daily"]
+tags = ["e2e", "HCZQ", "crossgru", "cross_sectional", "rawbar", "daily", "ic_loss", "crossgru_daily", "price_volume"]
 
 [[factors]]
 factor_id = "csagru_daily"
 config = "factors/csagru_daily.toml"
-tags = ["e2e", "HCZQ", "csagru", "cross_sectional", "rawbar", "daily", "ic_loss", "csagru_daily"]
+tags = ["e2e", "HCZQ", "csagru", "cross_sectional", "rawbar", "daily", "ic_loss", "csagru_daily", "price_volume"]
 
 [[factors]]
 factor_id = "crossgru2_daily_30d"
 config = "factors/crossgru2_daily_30d.toml"
-tags = ["e2e", "HCZQ", "crossgru2", "cross_sectional", "rawbar", "daily", "ic_loss", "crossgru2_daily_30d"]
+tags = ["e2e", "HCZQ", "crossgru2", "cross_sectional", "rawbar", "daily", "ic_loss", "crossgru2_daily_30d", "price_volume"]
 
 [[factors]]
 factor_id = "crossgru2_daily_90d"
 config = "factors/crossgru2_daily_90d.toml"
-tags = ["e2e", "HCZQ", "crossgru2", "cross_sectional", "rawbar", "daily", "ic_loss", "crossgru2_daily_90d"]
+tags = ["e2e", "HCZQ", "crossgru2", "cross_sectional", "rawbar", "daily", "ic_loss", "crossgru2_daily_90d", "price_volume"]
 
 [[factors]]
 factor_id = "crossgru2_30m"
 config = "factors/crossgru2_30m.toml"
-tags = ["e2e", "HCZQ", "crossgru2", "cross_sectional", "minute_bar", "30m", "ic_loss", "crossgru2_30m"]
+tags = ["e2e", "HCZQ", "crossgru2", "cross_sectional", "minute_bar", "30m", "ic_loss", "crossgru2_30m", "price_volume"]
 
 [[factors]]
 factor_id = "rawbar_gru_dro"
 config = "factors/rawbar_gru_dro.toml"
-tags = ["e2e", "HCZQ", "rawbar", "gru", "style_dro", "rawbar_gru_dro"]
+tags = ["e2e", "HCZQ", "rawbar", "gru", "style_dro", "rawbar_gru_dro", "price_volume", "barra"]
 
 [[factors]]
 factor_id = "rawbar_gru_const"
 config = "factors/rawbar_gru_const.toml"
-tags = ["e2e", "HCZQ", "rawbar", "gru", "style_const", "rawbar_gru_const"]
+tags = ["e2e", "HCZQ", "rawbar", "gru", "style_const", "rawbar_gru_const", "price_volume", "barra"]
 
 [[factors]]
 factor_id = "rawbar_gru_const_strong"
 config = "factors/rawbar_gru_const_strong.toml"
-tags = ["e2e", "HCZQ", "rawbar", "gru", "style_const", "rawbar_gru_const_strong"]
+tags = ["e2e", "HCZQ", "rawbar", "gru", "style_const", "rawbar_gru_const_strong", "price_volume", "barra"]
 
 [[factors]]
 factor_id = "decomp_gru_daily"
@@ -381,17 +381,17 @@ tags = ["e2e", "CTZQ", "moneyflow", "fundamental", "astgnn", "gat", "moneyflow_l
 [[factors]]
 factor_id = "gru_wls_loss_control"
 config = "factors/gru_wls_loss_control.toml"
-tags = ["e2e", "XBZQ", "gru", "moneyflow", "bar_15m", "barra", "risk_loss", "gru_wls_loss_control"]
+tags = ["e2e", "XBZQ", "gru", "moneyflow", "bar_15m", "barra", "risk_loss", "gru_wls_loss_control", "price_volume"]
 
 [[factors]]
 factor_id = "lstm_graph"
 config = "factors/lstm_graph.toml"
-tags = ["e2e", "KYZQ", "GSZQ", "XNZQ", "lstm", "candlestick", "technical_states", "ic_loss", "lstm_graph"]
+tags = ["e2e", "KYZQ", "GSZQ", "XNZQ", "lstm", "candlestick", "technical_states", "ic_loss", "lstm_graph", "price_volume"]
 
 [[factors]]
 factor_id = "v_fct_dbd"
 config = "factors/v_fct_dbd.toml"
-tags = ["e2e", "KYZQ", "dbd_gru", "amplitude", "ic_loss"]
+tags = ["e2e", "KYZQ", "dbd_gru", "amplitude", "ic_loss", "price_volume"]
 
 [[factors]]
 factor_id = "act_dbd"
@@ -411,7 +411,7 @@ tags = ["e2e", "DWZQ", "fundamental", "quarterly_financial", "gru", "fund_ratio_
 [[factors]]
 factor_id = "multigranularity_biagru"
 config = "factors/multigranularity_biagru.toml"
-tags = ["e2e", "HTSEC", "biagru", "rawbar", "30m", "mse_loss", "multigranularity_biagru"]
+tags = ["e2e", "HTSEC", "biagru", "rawbar", "30m", "mse_loss", "multigranularity_biagru", "price_volume"]
 
 [[factors]]
 factor_id = "fund_market_cap_sequence"
@@ -441,7 +441,7 @@ tags = ["e2e", "DWZQ", "fundamental", "quarterly_financial", "gru", "fund_yoy_se
 [[factors]]
 factor_id = "adaptive_gsm_alpha"
 config = "factors/adaptive_gsm_alpha.toml"
-tags = ["e2e", "DBZQ", "gsm", "logsig", "price_volume", "stock_attention", "market_regime", "risk_attention", "neutralized", "adaptive_gsm_alpha"]
+tags = ["e2e", "DBZQ", "gsm", "logsig", "price_volume", "stock_attention", "market_regime", "risk_attention", "neutralized", "adaptive_gsm_alpha", "barra"]
 
 [[factors]]
 factor_id = "amount_bar_multiwindow"
@@ -456,27 +456,27 @@ tags = ["e2e", "GLZQ", "price_volume", "fundamental", "ipca", "risk_momentum", "
 [[factors]]
 factor_id = "gsm_factor_vae"
 config = "factors/gsm_factor_vae.toml"
-tags = ["e2e", "DBZQ", "gsm", "logsig", "vae", "price_volume", "risk_attention", "neutralized", "gsm_factor_vae"]
+tags = ["e2e", "DBZQ", "gsm", "logsig", "vae", "price_volume", "risk_attention", "neutralized", "gsm_factor_vae", "barra"]
 
 [[factors]]
 factor_id = "mamba_risk_flow"
 config = "factors/mamba_risk_flow.toml"
-tags = ["e2e", "DBZQ", "mamba", "logsig", "price_volume", "moneyflow", "graph_risk", "neutralized", "mamba_risk_flow"]
+tags = ["e2e", "DBZQ", "mamba", "logsig", "price_volume", "moneyflow", "graph_risk", "neutralized", "mamba_risk_flow", "barra"]
 
 [[factors]]
 factor_id = "patchstock_flow_daily"
 config = "factors/patchstock_flow_daily.toml"
-tags = ["e2e", "DBZQ", "patchstock", "price_volume", "moneyflow", "stock_attention", "neutralized", "patchstock_flow_daily"]
+tags = ["e2e", "DBZQ", "patchstock", "price_volume", "moneyflow", "stock_attention", "neutralized", "patchstock_flow_daily", "barra"]
 
 [[factors]]
 factor_id = "ranking_agru_daily"
 config = "factors/ranking_agru_daily.toml"
-tags = ["e2e", "GJZQ", "rawbar", "agru", "learning_to_rank", "ranking_agru_daily"]
+tags = ["e2e", "GJZQ", "rawbar", "agru", "learning_to_rank", "ranking_agru_daily", "price_volume"]
 
 [[factors]]
 factor_id = "rawbar_elstm"
 config = "factors/rawbar_elstm.toml"
-tags = ["e2e", "DBZQ", "rawbar", "elstm", "exponential_gate", "ic_loss", "rawbar_elstm"]
+tags = ["e2e", "DBZQ", "rawbar", "elstm", "exponential_gate", "ic_loss", "rawbar_elstm", "price_volume"]
 
 [[factors]]
 factor_id = "price_fingerprint_gru"
@@ -491,19 +491,19 @@ tags = ["e2e", "GSZQ", "price_volume", "minute", "fingerprint", "deprecated", "p
 [[factors]]
 factor_id = "siglip_chip_daily"
 config = "factors/siglip_chip_daily.toml"
-tags = ["e2e", "SWHYZQ", "siglip", "kline_image", "chip", "ridge", "siglip_chip_daily"]
+tags = ["e2e", "SWHYZQ", "siglip", "kline_image", "chip", "ridge", "siglip_chip_daily", "price_volume"]
 
 [[factors]]
 factor_id = "siglip_fusion_gru_daily"
 config = "factors/siglip_fusion_gru_daily.toml"
-tags = ["e2e", "SWHYZQ", "siglip", "kline_image", "feature_fusion", "gru", "siglip_fusion_gru_daily"]
+tags = ["e2e", "SWHYZQ", "siglip", "kline_image", "feature_fusion", "gru", "siglip_fusion_gru_daily", "price_volume", "barra"]
 
 [[factors]]
 factor_id = "siglip_fusion_lgbm_daily"
 config = "factors/siglip_fusion_lgbm_daily.toml"
-tags = ["e2e", "SWHYZQ", "siglip", "kline_image", "feature_fusion", "lightgbm", "siglip_fusion_lgbm_daily"]
+tags = ["e2e", "SWHYZQ", "siglip", "kline_image", "feature_fusion", "lightgbm", "siglip_fusion_lgbm_daily", "price_volume", "barra"]
 
 [[factors]]
 factor_id = "siglip_kline_daily"
 config = "factors/siglip_kline_daily.toml"
-tags = ["e2e", "SWHYZQ", "siglip", "kline_image", "ridge", "siglip_kline_daily"]
+tags = ["e2e", "SWHYZQ", "siglip", "kline_image", "ridge", "siglip_kline_daily", "price_volume"]

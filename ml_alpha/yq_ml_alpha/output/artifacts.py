@@ -91,6 +91,12 @@ def _without_history_runtime_options(identity: dict) -> dict:
               if key not in {"memory_budget_mb", "future_memory_budget_mb", "max_cache_sessions",
                              "max_cache_days", "cache_days", "history_read_workers", "history_prefetch_mb",
                              "reuse_daily_tensor_sessions"}}
+    # Legacy multi-frequency checkpoints also stored the cache policy per panel.
+    if features.get("type") == "multi_bar_panel" and "panels" in params:
+        params["panels"] = {
+            name: {key: value for key, value in panel.items() if key != "max_cache_sessions"}
+            for name, panel in params["panels"].items()
+        }
     return {**identity, "features": {**features, "params": params}}
 
 

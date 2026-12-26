@@ -55,6 +55,7 @@ pub mod stock_daily_ops;
 pub mod stock_daily_raw_ids;
 pub mod umr;
 pub mod vector;
+pub mod xnzq_hourly_network;
 pub mod xyzq_crossday_spillover;
 pub mod xyzq_domain_structure;
 pub mod xyzq_extreme_gmm;

@@ -64,6 +64,7 @@ pub enum DatasetId {
     StockDailyBasic,
     StockDailyLimit,
     StockDailySt,
+    StockDailySuspend,
     StockAdjFactor,
     StockMoneyflow,
     StockIncome,
@@ -96,6 +97,7 @@ impl DatasetId {
             | Self::StockDailyBasic
             | Self::StockDailyLimit
             | Self::StockDailySt
+            | Self::StockDailySuspend
             | Self::StockAdjFactor
             | Self::StockMoneyflow
             | Self::StockIncome
@@ -127,6 +129,7 @@ impl DatasetId {
             | Self::StockDailyBasic
             | Self::StockDailyLimit
             | Self::StockDailySt
+            | Self::StockDailySuspend
             | Self::StockAdjFactor
             | Self::StockMoneyflow
             | Self::StockIncome
@@ -159,6 +162,7 @@ impl DatasetId {
             Self::StockDailyBasic => "stock.daily.basic",
             Self::StockDailyLimit => "stock.daily.limit",
             Self::StockDailySt => "stock.daily.st",
+            Self::StockDailySuspend => "stock.daily.suspend",
             Self::StockAdjFactor => "stock.adj_factor",
             Self::StockMoneyflow => "stock.moneyflow",
             Self::StockIncome => "stock.income",

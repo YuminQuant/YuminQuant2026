@@ -388,6 +388,8 @@ pub mod ret20_adj;
 pub mod retail_herding_rankcorr;
 pub mod retskew_spillover;
 pub mod retvolcorr_spillover;
+pub mod return_katz_60d_hourly;
+pub mod return_pc1_20d_hourly;
 pub mod rhl_cor;
 pub mod rjvp_week;
 pub mod rljvp_week;

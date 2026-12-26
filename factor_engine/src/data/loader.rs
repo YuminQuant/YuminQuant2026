@@ -1070,7 +1070,7 @@ fn empty_daily_keyed_table(columns: &[String]) -> Result<Table> {
     for column in columns {
         let data = match column.as_str() {
             "trade_date" => ColumnData::I32(Vec::new()),
-            "ts_code" => ColumnData::Utf8(Vec::new()),
+            "ts_code" | "suspend_type" | "suspend_timing" => ColumnData::Utf8(Vec::new()),
             _ => ColumnData::F64(Vec::new()),
         };
         values.insert(column.clone(), data);
@@ -1148,7 +1148,16 @@ fn append_file_filtered_by_dates(
     columns: &[String],
     trade_dates: &[i32],
 ) -> Result<()> {
-    let table = read_parquet(&file, Some(columns))?;
+    // Entirely null suspension times are common on full-day-only dates.
+    let table = if columns.iter().any(|c| c == "suspend_timing") {
+        let types = BTreeMap::from([
+            ("suspend_type".into(), arrow_schema::DataType::Utf8),
+            ("suspend_timing".into(), arrow_schema::DataType::Utf8),
+        ]);
+        crate::data::parquet_io::read_parquet_with_null_types(&file, columns, &types)?
+    } else {
+        read_parquet(&file, Some(columns))?
+    };
     append_table_filtered_by_dates(target, &table, trade_dates)
 }
 

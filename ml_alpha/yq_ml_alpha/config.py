@@ -90,6 +90,7 @@ class LabelConfig:
     root: Path = Path("data/label/stock/daily")
     lookahead_days: int | None = None
     auxiliary: tuple[AuxiliaryLabelConfig, ...] = ()
+    neutralize: str = "none"
 
     def __post_init__(self) -> None:
         if not isinstance(self.auxiliary, tuple) or any(
@@ -116,6 +117,7 @@ class FiltersConfig:
     exclude_bj: bool = True
     future_liquidity_enabled: bool = False
     future_pool_id: str = "liquidity_001"
+    exclude_new_listings: bool = False
 
 
 @dataclass(frozen=True)
@@ -250,6 +252,15 @@ def load_config(path: str | Path) -> MlAlphaConfig:
     model_search = dict(model.get("search", legacy_search))
     feature_type = _required(features, "type", "features.type")
     minute_frame = feature_type == "minute_factor_frame"
+    stock_signal = output_kind == "signal" and output.get("asset", "stock") == "stock" and not minute_frame
+    exclude_new = filters.get("exclude_new_listings", stock_signal)
+    if not isinstance(exclude_new, bool) or (exclude_new and not stock_signal):
+        raise ValueError("filters.exclude_new_listings is a boolean stock model option")
+    neutralize = label.get("neutralize", "none")
+    if neutralize != "none" and (not stock_signal or feature_type != "factor_frame"
+                                 or label.get("auxiliary") or preprocess.get("cross_section_transform")
+                                 not in {"none", "zscore_fill_rank_gauss_raw_label"}):
+        raise ValueError("label.neutralize requires a stock factor_frame and one untransformed label")
     future_liquidity_enabled = filters.get("future_liquidity_enabled", minute_frame)
     future_sector_ic_align = preprocess.get("future_sector_ic_align", False)
     if not isinstance(future_liquidity_enabled, bool) or not isinstance(future_sector_ic_align, bool):
@@ -285,6 +296,7 @@ def load_config(path: str | Path) -> MlAlphaConfig:
             root=_project_path(label.get("root", data_root / "label" / "stock" / "daily")),
             lookahead_days=label.get("lookahead_days"),
             auxiliary=_auxiliary_labels(label.get("auxiliary", [])),
+            neutralize=neutralize,
         ),
         universe=UniverseConfig(id=universe.get("id", "mkt_all")),
         filters=FiltersConfig(
@@ -293,6 +305,7 @@ def load_config(path: str | Path) -> MlAlphaConfig:
             exclude_bj=bool(filters.get("exclude_bj", True)),
             future_liquidity_enabled=future_liquidity_enabled,
             future_pool_id=future_pool_id,
+            exclude_new_listings=exclude_new,
         ),
         preprocess=PreprocessConfig(
             cross_section_transform=preprocess.get("cross_section_transform", "none"),

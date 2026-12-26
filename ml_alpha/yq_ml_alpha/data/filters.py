@@ -9,12 +9,26 @@ from yq_ml_alpha.config import FiltersConfig
 
 
 class TradeFilters:
-    def __init__(self, config: FiltersConfig, data_root: str | Path = "data") -> None:
+    def __init__(self, config: FiltersConfig, data_root: str | Path = "data", calendar=None) -> None:
         self.config = config
         self.data_root = Path(data_root)
+        if config.exclude_new_listings:
+            from yq_ml_alpha.calendar import TradingCalendar
+            dates = (calendar or TradingCalendar.load(self.data_root)).dates
+            # The listing session itself is day one, regardless of subsequent suspensions.
+            self.listing_cutoffs = dict(zip(dates[119:], dates))
+            basic = data_io.read_parquet(self.data_root / "chn_stock_data/info/stock_basic.parquet",
+                                         columns=["ts_code", "list_date"])
+            self.listed = pd.to_numeric(basic.set_index("ts_code")["list_date"], errors="coerce")
 
     def apply(self, frame: pd.DataFrame, trade_date: int) -> pd.DataFrame:
         output = frame
+        if self.config.exclude_new_listings:
+            cutoff = self.listing_cutoffs.get(trade_date)
+            if cutoff is None:
+                raise ValueError(f"Insufficient trading calendar for listing age on {trade_date}")
+            listed = self.listed.reindex(frame["ts_code"].to_numpy())
+            output = frame.loc[listed.le(cutoff).fillna(False).to_numpy(dtype=bool)]
         if self.config.exclude_bj:
             output = output.loc[~output["ts_code"].str.upper().str.endswith(".BJ")]
         if not self.config.exclude_limit and not self.config.exclude_st:

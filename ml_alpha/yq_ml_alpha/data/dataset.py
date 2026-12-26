@@ -96,7 +96,7 @@ class DatasetBuilder:
         if hasattr(self.feature_provider, "set_calendar_dates"):
             self.feature_provider.set_calendar_dates((calendar or TradingCalendar.for_config(config)).dates)
         self.universe = Universe(config.universe.id, config.data_root)
-        self.filters = TradeFilters(config.filters, config.data_root)
+        self.filters = TradeFilters(config.filters, config.data_root, calendar)
         self._source_st_symbol_cache: dict[int, set[str]] = {}
 
     def fit_window_preprocess(self, train_dates: list[int]) -> None:
@@ -267,6 +267,12 @@ class DatasetBuilder:
             if include_label:
                 columns.extend(self.config.label.columns)
             output = pd.DataFrame(columns=columns)
+        if include_label and self.config.label.neutralize != "none" and not output.empty:
+            from yq_ml_alpha.features.neutralization import neutralize_stock_returns
+            label = self.config.label.id
+            output[label] = neutralize_stock_returns(output, label, self.config.label.neutralize)
+            output = output.loc[np.isfinite(output[label])].reset_index(drop=True)
+            total_rows = len(output)
         if self.future_pool is not None and dates:
             products_before = future_products(pd.Series(list(pool_contracts_before), dtype="string")).nunique()
             products_after = future_products(pd.Series(list(pool_contracts_after), dtype="string")).nunique()

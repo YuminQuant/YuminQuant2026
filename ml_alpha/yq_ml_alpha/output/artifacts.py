@@ -17,10 +17,14 @@ def window_artifact_path(artifact_dir: str | Path, window_id: str) -> Path:
 
 def artifact_identity(config, window, dataset, *, future_sector_ic=None) -> dict:
     label_identity = asdict(config.label)
+    if config.label.neutralize == "none":
+        label_identity.pop("neutralize")
     # Keep existing single-label model fingerprints unchanged.
     if not config.label.auxiliary:
         label_identity.pop("auxiliary", None)
     filters = asdict(config.filters)
+    if not config.filters.exclude_new_listings:
+        filters.pop("exclude_new_listings")
     if not filters.pop("future_liquidity_enabled"):
         filters.pop("future_pool_id")
     else:

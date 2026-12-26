@@ -183,7 +183,7 @@ tags = ["HAZQ", "dam_gat", "gru", "factor_combination", "ic_loss"]
 [[models]]
 model_id = "mdl_000046"
 config = "models/mdl_000046.toml"
-tags = ["factor_combination", "rank_ic", "optuna", "gpu"]
+tags = ["factor_combination", "rank_ic", "optuna", "gpu", "base_046", "vwap_10d", "raw"]
 
 [[models]]
 model_id = "mdl_000047"
@@ -193,7 +193,7 @@ tags = ["factor_combination", "rank_ic", "optuna", "gpu"]
 [[models]]
 model_id = "mdl_000048"
 config = "models/mdl_000048.toml"
-tags = ["factor_combination", "rank_ic", "optuna", "gpu"]
+tags = ["factor_combination", "rank_ic", "optuna", "gpu", "base_048", "vwap_20d", "raw"]
 
 [[models]]
 model_id = "mdl_000049"
@@ -208,7 +208,97 @@ tags = ["GLMSZQ", "climate7", "smart_beta", "ridge", "factor_combination"]
 [[models]]
 model_id = "mdl_000051"
 config = "models/mdl_000051.toml"
-tags = ["factor_combination", "linear", "ridge", "rank_ic", "e2e_inputs", "price_volume"]
+tags = ["factor_combination", "linear", "ridge", "rank_ic", "e2e_inputs", "price_volume", "base_051", "vwap_20d", "raw"]
+
+[[models]]
+model_id = "mdl_000052"
+config = "models/mdl_000052.toml"
+tags = ["factor_combination", "rank_ic", "optuna", "gpu", "base_046", "vwap_1d", "raw"]
+
+[[models]]
+model_id = "mdl_000053"
+config = "models/mdl_000053.toml"
+tags = ["factor_combination", "rank_ic", "optuna", "gpu", "base_046", "vwap_1d", "sw_size"]
+
+[[models]]
+model_id = "mdl_000054"
+config = "models/mdl_000054.toml"
+tags = ["factor_combination", "rank_ic", "optuna", "gpu", "base_046", "vwap_1d", "barra_l1"]
+
+[[models]]
+model_id = "mdl_000055"
+config = "models/mdl_000055.toml"
+tags = ["factor_combination", "rank_ic", "optuna", "gpu", "base_046", "vwap_5d", "raw"]
+
+[[models]]
+model_id = "mdl_000056"
+config = "models/mdl_000056.toml"
+tags = ["factor_combination", "rank_ic", "optuna", "gpu", "base_046", "vwap_5d", "sw_size"]
+
+[[models]]
+model_id = "mdl_000057"
+config = "models/mdl_000057.toml"
+tags = ["factor_combination", "rank_ic", "optuna", "gpu", "base_046", "vwap_5d", "barra_l1"]
+
+[[models]]
+model_id = "mdl_000058"
+config = "models/mdl_000058.toml"
+tags = ["factor_combination", "rank_ic", "optuna", "gpu", "base_046", "vwap_10d", "sw_size"]
+
+[[models]]
+model_id = "mdl_000059"
+config = "models/mdl_000059.toml"
+tags = ["factor_combination", "rank_ic", "optuna", "gpu", "base_046", "vwap_10d", "barra_l1"]
+
+[[models]]
+model_id = "mdl_000060"
+config = "models/mdl_000060.toml"
+tags = ["factor_combination", "rank_ic", "optuna", "gpu", "base_048", "vwap_10d", "raw"]
+
+[[models]]
+model_id = "mdl_000061"
+config = "models/mdl_000061.toml"
+tags = ["factor_combination", "rank_ic", "optuna", "gpu", "base_048", "vwap_10d", "sw_size"]
+
+[[models]]
+model_id = "mdl_000062"
+config = "models/mdl_000062.toml"
+tags = ["factor_combination", "rank_ic", "optuna", "gpu", "base_048", "vwap_10d", "barra_l1"]
+
+[[models]]
+model_id = "mdl_000063"
+config = "models/mdl_000063.toml"
+tags = ["factor_combination", "rank_ic", "optuna", "gpu", "base_048", "vwap_20d", "sw_size"]
+
+[[models]]
+model_id = "mdl_000064"
+config = "models/mdl_000064.toml"
+tags = ["factor_combination", "rank_ic", "optuna", "gpu", "base_048", "vwap_20d", "barra_l1"]
+
+[[models]]
+model_id = "mdl_000065"
+config = "models/mdl_000065.toml"
+tags = ["factor_combination", "linear", "ridge", "rank_ic", "e2e_inputs", "price_volume", "base_051", "vwap_10d", "raw"]
+
+[[models]]
+model_id = "mdl_000066"
+config = "models/mdl_000066.toml"
+tags = ["factor_combination", "linear", "ridge", "rank_ic", "e2e_inputs", "price_volume", "base_051", "vwap_10d", "sw_size"]
+
+[[models]]
+model_id = "mdl_000067"
+config = "models/mdl_000067.toml"
+tags = ["factor_combination", "linear", "ridge", "rank_ic", "e2e_inputs", "price_volume", "base_051", "vwap_10d", "barra_l1"]
+
+[[models]]
+model_id = "mdl_000068"
+config = "models/mdl_000068.toml"
+tags = ["factor_combination", "linear", "ridge", "rank_ic", "e2e_inputs", "price_volume", "base_051", "vwap_20d", "sw_size"]
+
+[[models]]
+model_id = "mdl_000069"
+config = "models/mdl_000069.toml"
+tags = ["factor_combination", "linear", "ridge", "rank_ic", "e2e_inputs", "price_volume", "base_051", "vwap_20d", "barra_l1"]
 
 [[models]]
 model_id = "mdl_100000"

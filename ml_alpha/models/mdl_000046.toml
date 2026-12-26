@@ -4,7 +4,7 @@ data_root = "data"
 
 [dates]
 train = [20160101, 20260930]
-predict = [20190101, 20261208]
+predict = [20240101, 20261208]
 
 [sample]
 train_frequency = "5"
@@ -18,19 +18,21 @@ validation_lookback = "3m"
 min_train_days = 500
 
 [label]
-id = "future_vwap_return_20d"
-lookahead_days = 21
+id = "future_vwap_return_10d"
+lookahead_days = 11
+neutralize = "none"
 
 [universe]
 id = "mkt_all"
 
 [filters]
+exclude_new_listings = true
 exclude_limit = false
 exclude_st = true
 exclude_bj = true
 
 [preprocess]
-cross_section_transform = "zscore_fill_rank_gauss"
+cross_section_transform = "zscore_fill_rank_gauss_raw_label"
 feature_fill_value = 0.0
 
 [features]

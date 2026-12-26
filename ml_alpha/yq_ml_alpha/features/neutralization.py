@@ -182,6 +182,12 @@ def _neutralization_paths(sector):
     return barra, membership
 
 
+def neutralize_stock_returns(frame, label, spec):
+    """Preserve case-sensitive CNE6 names and regress raw returns before ranking."""
+    sector, columns = _parse_spec(spec)
+    return _apply_prepared_daily(frame, frame[label], sector, columns)
+
+
 def _apply_prepared_daily(frame, score, sector, columns, *, python_only=False):
     barra, membership = _neutralization_paths(sector)
     result = np.full(len(frame), np.nan, dtype=np.float32)

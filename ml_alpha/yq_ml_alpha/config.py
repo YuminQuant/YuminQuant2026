@@ -258,7 +258,7 @@ def load_config(path: str | Path) -> MlAlphaConfig:
         raise ValueError("filters.exclude_new_listings is a boolean stock model option")
     neutralize = label.get("neutralize", "none")
     if neutralize != "none" and (not stock_signal or feature_type != "factor_frame"
-                                 or label.get("auxiliary") or preprocess.get("cross_section_transform")
+                                 or label.get("auxiliary") or preprocess.get("cross_section_transform", "none")
                                  not in {"none", "zscore_fill_rank_gauss_raw_label"}):
         raise ValueError("label.neutralize requires a stock factor_frame and one untransformed label")
     future_liquidity_enabled = filters.get("future_liquidity_enabled", minute_frame)

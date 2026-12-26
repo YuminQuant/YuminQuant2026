@@ -67,8 +67,11 @@ def _input_key(config, dates, index):
     if config.features.type.lower() == 'rawbar':
         # RawBar only uses this flag to retain rows without labels during training.
         features['params'].pop('full_cross_section', None)
+    # Plain daily factor frames load no targets at inference. Reuse the same
+    # filtered inputs across horizons and label residualization variants.
+    label = None if config.features.type == "factor_frame" and not _uses_sequence_dataset(config) else asdict(config.label)
     identity = dict(features=features, preprocess=asdict(config.preprocess),
-        filters=asdict(config.filters), universe=asdict(config.universe), label=asdict(config.label),
+        filters=asdict(config.filters), universe=asdict(config.universe), label=label,
         data_root=str(config.data_root), data_version=config.data_version, calendar_exchange=config.calendar_exchange,
         tensor_storage=config.materialize.tensor_storage, dates=dates,
         custom_provider=index if callable(getattr(cls, 'make_feature_provider', None)) else None,

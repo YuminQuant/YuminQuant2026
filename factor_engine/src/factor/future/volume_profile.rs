@@ -1,16 +1,12 @@
 //! Finite volume-at-price proxies. Each traded minute contributes one price,
 //! not a reconstruction of individual fills or outstanding positions.
 use super::minute_input::{
-    compute_future_minute_many, FutureMinuteField,
+    FutureMinuteField,
     FutureMinuteField::{ProfileNotional, Raw},
 };
 use super::windowed::WINDOWS;
 use super::{rolling, windowed};
-use crate::core::{AssetClass, FactorContext, FactorSeries, FactorSpec, Frequency, Lookback};
-use crate::data::DataPool;
-use crate::error::{err, Result};
 use crate::factor::Factor;
-use std::sync::Arc;
 
 const FIRST_ID: usize = 285;
 
@@ -45,91 +41,25 @@ const FORMULAS: [(&str, &str); 20] = [
     ("cost_absorption", "Imbalance of volume near lower versus upper cost quartiles relative to time spent there."),
 ];
 
-struct Output {
-    n: usize,
-    specs: Arc<Vec<FactorSpec>>,
-    kind: usize,
-}
-
 pub(super) fn register(factors: &mut Vec<Box<dyn Factor>>) {
-    for n in WINDOWS {
-        let variant = windowed::WindowVariant {
+    windowed::register_panel(
+        factors,
+        &windowed::Panel {
+            first_id: FIRST_ID,
+            tag: "volume_profile",
+            alias_prefix: "vp",
+            fields: FIELDS,
+            formulas: &FORMULAS,
+            variant: |n| {
+                windowed::WindowVariant {
             n,
-            history_bars: n, // One prior close for the first true range.
+            history_bars: n,
             detail: format!("{n} bars including current, ATR({n}), split {}/{}. Minute VWAP with HLC3 fallback.", n/2, n-n/2),
-        };
-        let specs = Arc::new(
-            FORMULAS
-                .iter()
-                .enumerate()
-                .map(|(kind, &(alias, description))| {
-                    let id = format!("yq_{:03}", FIRST_ID + kind);
-                    let template = FactorSpec {
-                        name: id.clone(),
-                        id,
-                        aliases: vec![format!("vp_{alias}")],
-                        asset_class: AssetClass::Future,
-                        frequency: Frequency::Minute1,
-                        version: "0.1.0".into(),
-                        tags: vec!["volume_profile".into()],
-                        description: description.into(),
-                        dependencies: Vec::new(),
-                        intraday_raw_dependencies: Vec::new(),
-                        lookback: Lookback::default(),
-                    };
-                    windowed::variant_spec(&template, FIELDS, &variant)
-                })
-                .collect::<Vec<_>>(),
-        );
-        for kind in 0..specs.len() {
-            factors.push(Box::new(Output {
-                n,
-                specs: specs.clone(),
-                kind,
-            }));
         }
-    }
-}
-
-impl Factor for Output {
-    fn spec(&self) -> FactorSpec {
-        self.specs[self.kind].clone()
-    }
-
-    // One sort and one pair of profile sweeps per bar and window across requested columns.
-    fn compute_provider_key(&self) -> String {
-        format!("future-volume-profile-{}", self.n)
-    }
-    fn can_split_provider_batch(&self) -> bool {
-        true
-    }
-
-    fn compute(&self, context: &FactorContext, data: &DataPool) -> Result<FactorSeries> {
-        self.compute_many(&[self.spec().id], context, data)?
-            .pop()
-            .ok_or_else(|| err("missing volume profile output"))
-    }
-
-    fn compute_many(
-        &self,
-        ids: &[String],
-        context: &FactorContext,
-        data: &DataPool,
-    ) -> Result<Vec<FactorSeries>> {
-        let kinds = ids
-            .iter()
-            .map(|id| {
-                self.specs
-                    .iter()
-                    .position(|s| &s.id == id)
-                    .ok_or_else(|| err(format!("unknown volume profile output {id}")))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let specs: Vec<_> = kinds.iter().map(|&k| self.specs[k].clone()).collect();
-        compute_future_minute_many(&specs, context, data, FIELDS, self.n, |inputs| {
-            evaluate(inputs, self.n, &kinds)
-        })
-    }
+            },
+            evaluate,
+        },
+    );
 }
 
 #[derive(Clone, Copy)]

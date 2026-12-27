@@ -6,6 +6,7 @@ mod long_memory;
 mod multiscale_volatility;
 pub mod minute_input;
 mod moving_average;
+mod price_impact;
 mod reversal;
 pub mod rolling;
 mod runs;
@@ -38,4 +39,5 @@ pub(crate) fn register_minute_factors(factors: &mut Vec<Box<dyn super::Factor>>)
     wait_and_see::register(factors);
     cci::register(factors);
     volume_profile::register(factors);
+    price_impact::register(factors);
 }

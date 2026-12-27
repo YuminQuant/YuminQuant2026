@@ -11,7 +11,7 @@ use parquet::basic::Compression;
 use parquet::file::{metadata::KeyValue, properties::WriterProperties};
 use rayon::prelude::*;
 
-use super::future_diagnostics::{self as diagnostics, Labels, HORIZONS, LAGS};
+use super::future_diagnostics::{self as diagnostics, Labels, HORIZONS};
 use crate::backtest::data::{
     active_factor_matches_tags, external_factor_ids_from_root, factor_metadata_matches,
 };
@@ -330,7 +330,7 @@ struct DayGroups {
 
 #[derive(Default)]
 struct ProductRows {
-    segment_ends: Vec<usize>,
+    contract_ends: Vec<usize>,
     pooled: Vec<usize>,
     contracts: BTreeMap<String, Vec<usize>>,
     sector: Option<&'static str>,
@@ -509,6 +509,30 @@ impl FactorSummary {
         }
     }
 
+    // Each product contributes its valid-day mean once per lag, regardless of
+    // history length. All products receive equal weight, even across sectors.
+    fn aggregate_acf(&mut self, sectors: &HashMap<String, &'static str>) {
+        let mut aggregates = BTreeMap::<String, diagnostics::Period>::new();
+        for (code, scope) in &self.scopes {
+            if code == "all" || code.starts_with("sector:") {
+                continue;
+            }
+            aggregates
+                .entry("all".into())
+                .or_default()
+                .add_product_acf(&scope.diagnostics);
+            if let Some(sector) = sectors.get(code) {
+                aggregates
+                    .entry(format!("sector:{sector}"))
+                    .or_default()
+                    .add_product_acf(&scope.diagnostics);
+            }
+        }
+        for (code, aggregate) in aggregates {
+            self.scopes.get_mut(&code).unwrap().diagnostics.acf = aggregate.acf;
+        }
+    }
+
     fn orient_returns(&mut self, sectors: &HashMap<String, &'static str>) {
         let is_product = |code: &str| code != "all" && !code.starts_with("sector:");
         let mut product_ic = BTreeMap::<String, Mean>::new();
@@ -560,8 +584,6 @@ impl FactorSummary {
         returns: Option<&DayReturns>,
     ) {
         let mut all = Metrics::default();
-        let mut all_lags = [[0.; 6]; LAGS];
-        let mut sector_lags = BTreeMap::new();
         let mut sector_holdings = BTreeMap::<&str, Metrics>::new();
         for (code, group) in &groups.by_product {
             let rows = &group.pooled;
@@ -572,17 +594,9 @@ impl FactorSummary {
                 .flatten()
                 .map(|&i| factor[i].unwrap_or(f64::NAN))
                 .collect();
-            let lags = diagnostics::lag_moments(&x, &group.segment_ends);
-            self.scopes.get_mut(code).unwrap().diagnostics.add_day(
-                rows,
-                factor,
-                &returns.labels,
-                &lags,
-            );
-            diagnostics::pool(&mut all_lags, &lags);
-            if let Some(sector) = group.sector {
-                diagnostics::pool(sector_lags.entry(sector).or_insert([[0.; 6]; LAGS]), &lags);
-            }
+            let stats = &mut self.scopes.get_mut(code).unwrap().diagnostics;
+            stats.add_product_day_acf(&x, &group.contract_ends);
+            stats.add_day(rows, factor, &returns.labels);
             let thresholds = match &self.history {
                 Some(history) => history.mean(code),
                 None => TailThresholds::for_day(rows, factor, self.quantile),
@@ -624,12 +638,11 @@ impl FactorSummary {
             });
         }
         if let Some(returns) = returns {
-            self.scopes.get_mut("all").unwrap().diagnostics.add_day(
-                &groups.all,
-                factor,
-                &returns.labels,
-                &all_lags,
-            );
+            self.scopes
+                .get_mut("all")
+                .unwrap()
+                .diagnostics
+                .add_day(&groups.all, factor, &returns.labels);
             all.add_pair_metrics(&groups.all, factor, &returns.tails);
             self.rows.push(Observation {
                 date,
@@ -642,7 +655,7 @@ impl FactorSummary {
                     .get_mut(&format!("sector:{sector}"))
                     .unwrap()
                     .diagnostics
-                    .add_day(rows, factor, &returns.labels, &sector_lags[sector]);
+                    .add_day(rows, factor, &returns.labels);
                 metrics.add_pair_metrics(rows, factor, &returns.tails);
                 self.rows.push(Observation {
                     date,
@@ -1039,6 +1052,7 @@ fn evaluate_batch(
         )?;
     }
     for summary in &mut summaries {
+        summary.aggregate_acf(inputs.sectors);
         summary.orient_returns(inputs.sectors);
     }
     for code in inputs.products {
@@ -1198,13 +1212,9 @@ fn group_rows(
             let mut offset = 0;
             for rows in group.contracts.values_mut() {
                 rows.sort_unstable_by_key(|&row| keys[row].0);
-                for (i, pair) in rows.windows(2).enumerate() {
-                    if !continuous_holding_interval(keys[pair[0]].0, keys[pair[1]].0) {
-                        group.segment_ends.push(offset + i + 1);
-                    }
-                }
+                // ACF uses trading bars. Keep the wall-clock check for PnL only.
                 offset += rows.len();
-                group.segment_ends.push(offset);
+                group.contract_ends.push(offset);
             }
         }
     }

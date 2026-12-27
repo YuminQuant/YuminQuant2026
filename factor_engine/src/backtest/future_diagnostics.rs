@@ -1,11 +1,11 @@
-//! Daily pooled statistics for futures family plots. NaN denotes a missing bar.
+//! Futures family diagnostics. NaN preserves the position of a missing value.
 use super::future_minute::Mean;
 
 pub const HORIZONS: [usize; 6] = [1, 5, 10, 15, 30, 60];
 pub const LAGS: usize = 120;
 
 pub type Labels = [Vec<f64>; 6];
-pub type Moments = [[f64; 6]; LAGS];
+type Moments = [[f64; 6]; LAGS];
 
 /// Pearson, cosine and the two label scales, on exactly the same pairs.
 fn paired(x: &[f64], y: &[f64]) -> [f64; 4] {
@@ -65,9 +65,8 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
             .sum::<f64>()
 }
 
-/// Each segment ends at a contract change or a non-adjacent trading minute.
-/// Pool moments across segments, never pairs across a boundary.
-pub fn lag_moments(x: &[f64], ends: &[usize]) -> Moments {
+/// One product-day, with one segment per actual contract. Breaks add no bars.
+fn lag_moments(x: &[f64], ends: &[usize]) -> Moments {
     let mut moments = [[0.; 6]; LAGS];
     let mut start = 0;
     for &end in ends {
@@ -125,14 +124,6 @@ fn autocorrelation(moments: &Moments) -> [f64; LAGS] {
     })
 }
 
-pub fn pool(total: &mut Moments, local: &Moments) {
-    for (to, from) in total.iter_mut().zip(local) {
-        for (a, b) in to.iter_mut().zip(from) {
-            *a += b;
-        }
-    }
-}
-
 /// Per-factor, per-scope accumulators. Each metric has its own valid-day count.
 pub struct Period {
     pub ic: [Mean; 6],
@@ -170,17 +161,21 @@ impl Period {
             .map(|i| (i + 1) as u16)
     }
 
-    pub fn add_day(
-        &mut self,
-        rows: &[usize],
-        factor: &[Option<f64>],
-        labels: &Labels,
-        moments: &Moments,
-    ) {
-        let finite = |v: f64| v.is_finite().then_some(v);
-        for (mean, v) in self.acf.iter_mut().zip(autocorrelation(moments)) {
-            mean.push(finite(v));
+    pub fn add_product_day_acf(&mut self, values: &[f64], contract_ends: &[usize]) {
+        let moments = lag_moments(values, contract_ends);
+        for (mean, v) in self.acf.iter_mut().zip(autocorrelation(&moments)) {
+            mean.push(v.is_finite().then_some(v));
         }
+    }
+
+    pub fn add_product_acf(&mut self, product: &Self) {
+        for (mean, lag) in self.acf.iter_mut().zip(&product.acf) {
+            mean.push(lag.value());
+        }
+    }
+
+    pub fn add_day(&mut self, rows: &[usize], factor: &[Option<f64>], labels: &Labels) {
+        let finite = |v: f64| v.is_finite().then_some(v);
         let mut x = Vec::with_capacity(rows.len());
         let mut y = Vec::with_capacity(rows.len());
         let mut common = Vec::with_capacity(rows.len());

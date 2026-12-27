@@ -1,6 +1,7 @@
 //! Price impact proxies from completed minute bars. Return signs proxy direction;
 //! no aggressor flags, order book depth or actual liquidity quotes are assumed.
 use super::minute_input::FutureMinuteField::{ContractDiff, Raw};
+use super::soft_scoring::EventMemory;
 use super::windowed::{register_panel, Panel, WindowVariant};
 use crate::factor::Factor;
 
@@ -55,7 +56,14 @@ pub(super) fn register(factors: &mut Vec<Box<dyn Factor>>) {
                 ContractDiff("oi"),
             ],
             variant: |n| {
-                WindowVariant{n,history_bars:n,detail:format!("{n} completed minutes plus prior close; response horizon {} bars within the window.",horizon(n))}
+                let mut detail = format!("{n} completed minutes plus prior close; response horizon {} bars within the window.", horizon(n));
+                let history_bars = if n == 5 {
+                    detail.push_str(" Only elasticity decays an unavailable slope contrast to zero over 15 bars.");
+                    n + EventMemory::LIMIT - 1
+                } else {
+                    n
+                };
+                WindowVariant { n, history_bars, detail }
             },
             evaluate,
         },
@@ -115,6 +123,7 @@ fn evaluate(inputs: &[Vec<Option<f64>>], n: usize, kinds: &[usize]) -> Vec<Vec<O
     let mut out = vec![vec![None; len]; kinds.len()];
     let mut sample = Vec::with_capacity(n);
     let mut scaled = Vec::with_capacity(n);
+    let mut elasticity = EventMemory::default();
     for (t, window) in bars.windows(n).enumerate() {
         sample.clear();
         sample.extend(window.iter().flatten().copied());
@@ -123,7 +132,11 @@ fn evaluate(inputs: &[Vec<Option<f64>>], n: usize, kinds: &[usize]) -> Vec<Vec<O
         }
         let values = score(&sample, &mut scaled);
         for (col, &kind) in out.iter_mut().zip(kinds) {
-            col[t + n] = values[kind].filter(|x| x.is_finite());
+            col[t + n] = if n == 5 && kind == 2 {
+                elasticity.update(t + n, values[kind])
+            } else {
+                values[kind].filter(|x| x.is_finite())
+            };
         }
     }
     out

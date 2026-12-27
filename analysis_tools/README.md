@@ -126,7 +126,9 @@ The [plotting command](scripts/future/factor_plot.py) reads only the family summ
 python -B analysis_tools/scripts/future/factor_plot.py --factor yq_001
 ```
 
-The first row averages daily 1/5/10/15/30/60-minute IC and CosIC on common valid samples. Overview IC uses all valid primary-label pairs, so the five-minute values can differ. The middle row shows the mean autocorrelation curve and mean daily holding returns by window. Period half-life is the first lag at which the mean curve reaches 0.5 or below. It can differ from the mean of daily half-lives. The final row shows the sector proxies oriented by mean native five-minute IC over the backtest interval.
+The first row averages daily 1/5/10/15/30/60-minute IC and CosIC on common valid samples. Overview IC uses all valid primary-label pairs, so the five-minute values can differ. The middle row shows the mean autocorrelation curve and mean daily holding returns by window. The final row shows the sector proxies oriented by mean native five-minute IC over the backtest interval.
+
+For each product and trading day, ACF pairs ordered minute bars within each actual contract. Intraday breaks take no time. Missing factor values retain their bar positions and only valid pairs contribute. Each product averages its valid daily correlations at each lag. Sector and All curves then give each product with a valid estimate at that lag equal weight. Period half-life is the first lag where the resulting curve reaches 0.5 or below. This calculation affects only ACF and half-life. Existing summaries retain their original curves until the backtest is rerun.
 
 ### Generate Stock and Futures Reports Directly from HDFS
 

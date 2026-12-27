@@ -1,6 +1,7 @@
 //! Net additions are observable; their survival is a proportional depletion model.
 //! Restart the model at each finite window. Never transfer lots across maturities.
 use super::minute_input::FutureMinuteField::{ContractDiff, ContractLevel, ProfileNotional, Raw};
+use super::soft_scoring::EventMemory;
 use super::{
     rolling, volume_profile,
     windowed::{register_panel, Panel, WindowVariant},
@@ -36,6 +37,16 @@ fn horizon(n: usize) -> usize {
     (n / 5).max(1)
 }
 
+// Sparse short windows only. Renewal (340) already has a defined no-addition value.
+fn uses_memory(id: usize, n: usize) -> bool {
+    match n {
+        5 => id != 340,
+        10 => matches!(id, 333 | 334 | 337 | 341..=345 | 349 | 351 | 352),
+        15 => matches!(id, 333 | 337 | 341..=345 | 351 | 352),
+        _ => false,
+    }
+}
+
 pub(super) fn register(factors: &mut Vec<Box<dyn Factor>>) {
     register_panel(
         factors,
@@ -56,7 +67,14 @@ pub(super) fn register(factors: &mut Vec<Box<dyn Factor>>) {
                 ContractDiff("oi"),
             ],
             variant: |n| {
-                WindowVariant{n,history_bars:n,detail:format!("{n} bars on the same contract, ATR({n}), split {}/{}, response {} bars. Minute VWAP with HLC3 fallback.",n/2,n-n/2,horizon(n))}
+                let mut detail = format!("{n} bars on the same contract, ATR({n}), split {}/{}, response {} bars. Minute VWAP with HLC3 fallback.",n/2,n-n/2,horizon(n));
+                let history_bars = if (332..=353).any(|id| uses_memory(id, n)) {
+                    detail.push_str(" Sparse event variants decay the last observation to zero over 15 bars.");
+                    n + EventMemory::LIMIT - 1
+                } else {
+                    n
+                };
+                WindowVariant { n, history_bars, detail }
             },
             evaluate,
         },
@@ -116,6 +134,7 @@ fn evaluate(inputs: &[Vec<Option<f64>>], n: usize, kinds: &[usize]) -> Vec<Vec<O
     let atr = rolling::atr(&inputs[0], &inputs[1], &inputs[2], n);
     let bars: Vec<_> = (0..len).map(|i| bar(inputs, i)).collect();
     let mut out = vec![vec![None; len]; kinds.len()];
+    let mut memory = [EventMemory::default(); FORMULAS.len()];
     let mut sample = Vec::with_capacity(n);
     for t in n..len {
         let Some(scale) = atr[t].filter(|v| v.is_finite() && *v >= 0.0) else {
@@ -131,7 +150,11 @@ fn evaluate(inputs: &[Vec<Option<f64>>], n: usize, kinds: &[usize]) -> Vec<Vec<O
         }
         let scores = score(&sample, scale);
         for (col, &k) in out.iter_mut().zip(kinds) {
-            col[t] = scores[k].filter(|v| v.is_finite());
+            col[t] = if uses_memory(332 + k, n) && sample[n - 1].oi > 0.0 {
+                memory[k].update(t, scores[k])
+            } else {
+                scores[k].filter(|v| v.is_finite())
+            };
         }
     }
     out

@@ -36,6 +36,41 @@ pub(super) fn expansion(current: f64, baseline: f64) -> Option<f64> {
     })
 }
 
+fn taper(value: f64, age: f64) -> f64 {
+    value * (-3.0 * age).exp() * (1.0 - age)
+}
+
+/// Only complete windows may call this. Skipped indices (invalid data) break
+/// continuity. A decayed value is never stored as a new observation.
+#[derive(Clone, Copy, Default)]
+pub(super) struct EventMemory {
+    previous: Option<usize>,
+    observed: Option<(usize, f64)>,
+}
+
+impl EventMemory {
+    pub(super) const LIMIT: usize = 15;
+
+    pub(super) fn update(&mut self, t: usize, score: Option<f64>) -> Option<f64> {
+        if self.previous != t.checked_sub(1) {
+            self.observed = None;
+        }
+        self.previous = Some(t);
+        if let Some(value) = score {
+            self.observed = value.is_finite().then_some((t, value));
+            return value.is_finite().then_some(value);
+        }
+        if let Some((at, value)) = self.observed {
+            let age = t - at;
+            if age < Self::LIMIT {
+                return Some(taper(value, age as f64 / Self::LIMIT as f64));
+            }
+            self.observed = None;
+        }
+        Some(0.0)
+    }
+}
+
 /// Retain the latest single event inside a finite horizon, with age in trading bars.
 /// New events replace the score; absent events use the continuous background score.
 /// The linear taper makes the exponential memory vanish at the horizon boundary.
@@ -51,7 +86,7 @@ pub(super) fn event_decay(
             for i in (start..=t).rev() {
                 if events[i]? {
                     let age = (t - i) as f64 / horizon as f64;
-                    return Some(scores[i]? * (-3.0 * age).exp() * (1.0 - age));
+                    return Some(taper(scores[i]?, age));
                 }
             }
             Some(background)

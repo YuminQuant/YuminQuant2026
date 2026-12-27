@@ -20,7 +20,7 @@ from multiprocessing import get_context
 
 from yq_analysis.common.html import PAYLOAD, embed_json, plot_link, publish
 from yq_analysis.common.paths import FUTURE_BACKTEST, FACTOR_METADATA, PLOTS, REPORTS, ROOT, SECTORS, TEMPLATES, input_path
-from ..sectors import load_sectors
+from ..sectors import NAMES_ZH, load_sectors
 from .io import families, read_family
 from .plots import half_life_label, plot_family
 from .metrics import make_report
@@ -162,7 +162,7 @@ def publish_plot(stage, plot):
 
 def cache_key(summaries):
     package = Path(__file__).parent
-    paths = [SECTORS, TEMPLATE, package.parent / "sectors.py",
+    paths = [SECTORS, NAMES_ZH, TEMPLATE, package.parent / "sectors.py",
              *sorted(package.glob("*.py")), *sorted((package.parents[1] / "common").glob("*.py"))]
     digest = hashlib.sha256()
     for path in paths:

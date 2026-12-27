@@ -108,7 +108,7 @@ The overview ranks factors by absolute IC by default and displays All IC and Cos
 
 Returns use the IC-adjusted daily series. Annualized return is mean daily return times 240, Sharpe uses 240 annual periods, and drawdown uses a value series starting at 1 plus cumulative daily returns. Valid zero-return days count toward return coverage. Minute-value coverage comes from the factor statistics, independently of return coverage.
 
-Selecting a factor opens its family PNG via a relative link. The window selector controls individual sector, product and distribution tables. The sector and product appendix reads `factor_engine/docs/FUTURE_SECTORS.md` for abbreviations, bilingual names, codes and exchanges. Rerun the report to pick up mapping updates.
+Selecting a factor opens its family PNG via a relative link. The window selector controls individual sector, product and distribution tables. The appendix reads membership, English names, codes and exchanges from `factor_engine/docs/FUTURE_SECTORS.md`. Maintain Chinese display names in [names_zh.json](yq_analysis/future/names_zh.json), keyed by sector abbreviation and product code. Rerun the report after editing either file. Both files participate in cache invalidation.
 
 The overview and bar charts use `holding_rtn`, the mean daily return after product-level IC orientation. IC, CosIC and tail returns still use the 5-minute label. Each horizon is identified in the plot.
 

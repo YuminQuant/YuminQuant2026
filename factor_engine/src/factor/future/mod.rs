@@ -1,6 +1,7 @@
 mod aroon;
 mod cci;
 mod flow;
+mod geometry;
 mod inventory;
 mod ljung_box;
 mod long_memory;
@@ -42,4 +43,5 @@ pub(crate) fn register_minute_factors(factors: &mut Vec<Box<dyn super::Factor>>)
     volume_profile::register(factors);
     price_impact::register(factors);
     inventory::register(factors);
+    geometry::register(factors);
 }

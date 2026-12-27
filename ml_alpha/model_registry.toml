@@ -188,7 +188,7 @@ tags = ["factor_combination", "rank_ic", "optuna", "gpu", "base_046", "vwap_10d"
 [[models]]
 model_id = "mdl_000047"
 config = "models/mdl_000047.toml"
-tags = ["factor_combination", "rank_ic", "optuna", "gpu"]
+tags = ["factor_combination", "rank_ic", "optuna", "gpu", "base_047", "vwap_20d", "raw"]
 
 [[models]]
 model_id = "mdl_000048"
@@ -299,6 +299,31 @@ tags = ["factor_combination", "linear", "ridge", "rank_ic", "e2e_inputs", "price
 model_id = "mdl_000069"
 config = "models/mdl_000069.toml"
 tags = ["factor_combination", "linear", "ridge", "rank_ic", "e2e_inputs", "price_volume", "base_051", "vwap_20d", "barra_l1"]
+
+[[models]]
+model_id = "mdl_000070"
+config = "models/mdl_000070.toml"
+tags = ["factor_combination", "rank_ic", "optuna", "gpu", "base_047", "vwap_10d", "raw"]
+
+[[models]]
+model_id = "mdl_000071"
+config = "models/mdl_000071.toml"
+tags = ["factor_combination", "rank_ic", "optuna", "gpu", "base_047", "vwap_10d", "sw_size"]
+
+[[models]]
+model_id = "mdl_000072"
+config = "models/mdl_000072.toml"
+tags = ["factor_combination", "rank_ic", "optuna", "gpu", "base_047", "vwap_10d", "barra_l1"]
+
+[[models]]
+model_id = "mdl_000073"
+config = "models/mdl_000073.toml"
+tags = ["factor_combination", "rank_ic", "optuna", "gpu", "base_047", "vwap_20d", "sw_size"]
+
+[[models]]
+model_id = "mdl_000074"
+config = "models/mdl_000074.toml"
+tags = ["factor_combination", "rank_ic", "optuna", "gpu", "base_047", "vwap_20d", "barra_l1"]
 
 [[models]]
 model_id = "mdl_100000"

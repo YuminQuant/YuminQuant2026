@@ -63,16 +63,16 @@ pub(super) fn register(factors: &mut Vec<Box<dyn Factor>>) {
 }
 
 #[derive(Clone, Copy)]
-struct Bar {
-    price: f64,
-    volume: f64,
+pub(super) struct Bar {
+    pub(super) price: f64,
+    pub(super) volume: f64,
     open: f64,
     high: f64,
     low: f64,
     close: f64,
 }
 
-fn bar(inputs: &[Vec<Option<f64>>], i: usize) -> Option<Bar> {
+pub(super) fn bar(inputs: &[Vec<Option<f64>>], i: usize) -> Option<Bar> {
     let [close, high, low, volume, notional, open] = inputs else {
         return None;
     };

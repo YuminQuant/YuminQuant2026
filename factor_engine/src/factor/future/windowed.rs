@@ -37,6 +37,30 @@ struct Output {
     variant: usize,
 }
 
+pub(super) fn variant_spec(
+    template: &FactorSpec,
+    fields: &[FutureMinuteField],
+    variant: &WindowVariant,
+) -> FactorSpec {
+    let id = &template.id;
+    let mut spec = template.clone();
+    spec.dependencies = vec![future_minute_request(fields)];
+    if variant.n != 0 {
+        spec.id = format!("{id}_{}", variant.n);
+        spec.name = spec.id.clone();
+        spec.aliases.extend(template.aliases.iter().map(|alias| format!("{alias}_{}", variant.n)));
+        spec.aliases.push(id.clone());
+    }
+    spec.lookback = Lookback {
+        trading_days: variant.history_bars.div_ceil(MIN_SESSION_BARS).min(MAX_PRIOR_SESSIONS),
+    };
+    spec.description = format!(
+        "{} Window parameters | {} | Prior bars: {} | Prior trading days: {}",
+        template.description, variant.detail, variant.history_bars, spec.lookback.trading_days,
+    );
+    spec
+}
+
 /// Register one formula and expose its parameterized output columns to the existing engine.
 pub(super) fn register(
     factors: &mut Vec<Box<dyn Factor>>,
@@ -62,21 +86,7 @@ pub(super) fn register(
             id,
             variant.n,
         );
-        let mut spec = template.clone();
-        spec.dependencies = vec![future_minute_request(fields)];
-        if variant.n != 0 {
-            spec.id = format!("{id}_{}", variant.n);
-            spec.name = spec.id.clone();
-            spec.aliases.extend(template.aliases.iter().map(|alias| format!("{alias}_{}", variant.n)));
-            spec.aliases.push(id.clone());
-        }
-        spec.lookback = Lookback {
-            trading_days: variant.history_bars.div_ceil(MIN_SESSION_BARS).min(MAX_PRIOR_SESSIONS),
-        };
-        spec.description = format!(
-            "{} Window parameters | {} | Prior bars: {} | Prior trading days: {}",
-            template.description, variant.detail, variant.history_bars, spec.lookback.trading_days,
-        );
+        let spec = variant_spec(&template, fields, &variant);
         Variant { n: variant.n, history_bars: variant.history_bars, spec }
     }).collect();
     let formula = Arc::new(Formula { id, fields, variants, evaluate: Box::new(evaluate) });

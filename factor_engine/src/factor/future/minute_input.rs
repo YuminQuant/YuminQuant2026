@@ -55,6 +55,7 @@ pub(crate) struct FutureMinuteInput {
     options: FutureMinuteOptions,
     main: MainMapping,
     multipliers: BTreeMap<String, f64>,
+    per_unit: BTreeMap<String, f64>,
 }
 
 impl FutureMinuteInput {
@@ -97,7 +98,7 @@ impl FutureMinuteInput {
                 }
             }
         }
-        Ok(Self { options, main, multipliers: BTreeMap::new() })
+        Ok(Self { options, main, multipliers: BTreeMap::new(), per_unit: BTreeMap::new() })
     }
 
     pub(crate) fn load_pool(root: &Path, pool_id: &str, dates: &[i32]) -> Result<Self> {
@@ -109,20 +110,22 @@ impl FutureMinuteInput {
             options: FutureMinuteOptions::default(),
             main: load_annual_mappings(&directory, &wanted, &mapping_columns())?,
             multipliers: BTreeMap::new(),
+            per_unit: BTreeMap::new(),
         })
     }
 
     pub(crate) fn load_multipliers(&mut self, root: &Path) -> Result<()> {
         let path = root.join("future_data/basic/fut_basic.parquet");
         if path.storage_exists() {
-            let columns = ["ts_code", "multiplier"].map(str::to_string);
+            let columns = ["ts_code", "multiplier", "per_unit"].map(str::to_string);
             let table = read_parquet(&path, Some(&columns))?;
-            if table.columns.contains_key("multiplier") {
-                let codes = table.required_utf8("ts_code")?;
-                let multipliers = table.required_f64_cast("multiplier")?;
-                self.multipliers = codes.iter().zip(multipliers).filter_map(|(code, value)| {
-                    Some((code.clone()?, value.filter(|v| v.is_finite() && *v > 0.0)?))
-                }).collect();
+            let codes = table.required_utf8("ts_code")?;
+            for (name, dest) in [("multiplier", &mut self.multipliers), ("per_unit", &mut self.per_unit)] {
+                if table.columns.contains_key(name) {
+                    *dest = codes.iter().zip(table.required_f64_cast(name)?).filter_map(|(code, value)| {
+                        Some((code.clone()?, value.filter(|v| v.is_finite() && *v > 0.0)?))
+                    }).collect();
+                }
             }
         }
         Ok(())
@@ -241,6 +244,8 @@ pub enum FutureMinuteField {
     ContinuousMinute,
     /// Amount divided by contract multiplier, in price times lots.
     VwapNotional,
+    /// Like VwapNotional, with commodity lot size when the multiplier is absent.
+    ProfileNotional,
 }
 
 impl FutureMinuteField {
@@ -251,7 +256,7 @@ impl FutureMinuteField {
     fn raw(self) -> &'static str {
         match self {
             Self::Raw(name) | Self::ContractDiff(name) | Self::ContractLevel(name) => name,
-            Self::VwapNotional => "amount",
+            Self::VwapNotional | Self::ProfileNotional => "amount",
             Self::ContinuousMinute => unreachable!("continuity is derived from the trading-minute sequence"),
         }
     }
@@ -272,7 +277,7 @@ pub fn future_minute_request(fields: &[FutureMinuteField]) -> DataRequest {
             FutureMinuteField::Raw(name) => name.to_string(),
             FutureMinuteField::ContractDiff(name) => format!("{}{name}", FutureMinuteField::DIFF_PREFIX),
             FutureMinuteField::ContractLevel(name) => format!("{}{name}", FutureMinuteField::CONTRACT_PREFIX),
-            FutureMinuteField::VwapNotional => FutureMinuteField::VWAP_NOTIONAL.to_string(),
+            FutureMinuteField::VwapNotional | FutureMinuteField::ProfileNotional => FutureMinuteField::VWAP_NOTIONAL.to_string(),
             FutureMinuteField::ContinuousMinute => continue,
         };
         if !request.columns.contains(&name) {
@@ -383,7 +388,7 @@ pub fn compute_future_minute_many(
         .map(|field| matches!(field,
             FutureMinuteField::Raw("open" | "high" | "low" | "close")
             | FutureMinuteField::ContractLevel("open" | "high" | "low" | "close")
-            | FutureMinuteField::VwapNotional))
+            | FutureMinuteField::VwapNotional | FutureMinuteField::ProfileNotional))
         .collect::<Vec<_>>();
     let force_same_contract = fields.iter().any(|field| matches!(field, FutureMinuteField::ContractLevel(_)));
     let same_contract = force_same_contract || input.options.warmup_source == FutureWarmupSource::SameContract;
@@ -419,7 +424,7 @@ pub fn compute_future_minute_many(
                 .map(|field| {
                     if matches!(field, FutureMinuteField::ContinuousMinute) {
                         Ok(Vec::new())
-                    } else if matches!(field, FutureMinuteField::VwapNotional) && !table.columns.contains_key("amount") {
+                    } else if matches!(field, FutureMinuteField::VwapNotional | FutureMinuteField::ProfileNotional) && !table.columns.contains_key("amount") {
                         Ok(vec![None; table.len])
                     } else {
                         table.required_f64_cast(field.raw())
@@ -487,6 +492,7 @@ pub fn compute_future_minute_many(
                     .collect::<Vec<_>>();
                 let mut prev = first;
                 let multiplier = input.multipliers.get(code).copied();
+                let profile_unit = multiplier.or_else(|| input.per_unit.get(code).copied());
                 for (position, &idx) in indices.iter().enumerate() {
                     if is_price && intraday_boundary(input.options, exchange, time(prev), time(idx))
                     {
@@ -510,8 +516,9 @@ pub fn compute_future_minute_many(
                                 values[column_idx][prev]
                             };
                             value.zip(prior).map(|(current, prior)| current - prior)
-                        } else if matches!(field, FutureMinuteField::VwapNotional) {
-                            value.filter(|amount| *amount > 0.0).zip(multiplier)
+                        } else if matches!(field, FutureMinuteField::VwapNotional | FutureMinuteField::ProfileNotional) {
+                            let unit = if matches!(field, FutureMinuteField::ProfileNotional) { profile_unit } else { multiplier };
+                            value.filter(|amount| *amount > 0.0).zip(unit)
                                 .map(|(amount, multiplier)| amount / multiplier)
                         } else {
                             value

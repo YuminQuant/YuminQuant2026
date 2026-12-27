@@ -17,6 +17,7 @@ mod trend;
 mod variance_amplitude;
 mod variance_timing;
 mod wait_and_see;
+mod volume_profile;
 mod windowed;
 
 pub(crate) fn register_minute_factors(factors: &mut Vec<Box<dyn super::Factor>>) {
@@ -36,4 +37,5 @@ pub(crate) fn register_minute_factors(factors: &mut Vec<Box<dyn super::Factor>>)
     reversal::register(factors);
     wait_and_see::register(factors);
     cci::register(factors);
+    volume_profile::register(factors);
 }

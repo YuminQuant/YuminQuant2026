@@ -1219,14 +1219,16 @@ fn sector_by_product() -> Result<HashMap<String, &'static str>> {
     for line in doc.lines().filter(|line| line.starts_with("| ")) {
         let cells: Vec<_> = line.trim_matches('|').split('|').map(str::trim).collect();
         match cells.as_slice() {
-            [abbr, _, _, kind, codes] if matches!(*kind, "商品" | "金融" | "运价") => {
+            [abbr, _, kind, codes] | [abbr, _, _, kind, codes]
+                if matches!(*kind, "Commodity" | "Financial" | "Freight" | "商品" | "金融" | "运价") =>
+            {
                 for code in codes.split(',').map(str::trim) {
                     if sectors.insert(code, *abbr).is_some() {
                         return Err(err(format!("duplicate futures sector for {code}")));
                     }
                 }
             }
-            [code, _, _, exchange]
+            [code, _, exchange] | [code, _, _, exchange]
                 if code.bytes().all(|b| b.is_ascii_uppercase()) && !code.is_empty() =>
             {
                 if exchanges.insert(*code, *exchange).is_some() {

@@ -1,0 +1,107 @@
+factor_id = "mpkf_daily"
+data_root = "data"
+data_version = "xnzq_mpkf_daily_v1"
+
+[output]
+kind = "factor"
+id = "mpkf_daily"
+root = "data/factors"
+asset = "stock"
+frequency = "daily"
+base_root = "data/chn_stock_data/daily/pv"
+
+[dates]
+train = [20110101, 20251231]
+predict = [20160101, 20261208]
+
+[sample]
+train_frequency = "5"
+predict_frequency = "daily"
+
+[train_scheme]
+type = "rolling"
+refit_frequency = "yearly_end"
+train_lookback = "60m"
+validation_lookback = "3m"
+min_train_days = 500
+
+[label]
+id = "future_vwap_return_10d"
+lookahead_days = 11
+
+[universe]
+id = "mkt_all"
+
+[filters]
+exclude_limit = false
+exclude_st = true
+exclude_bj = true
+
+[preprocess]
+cross_section_transform = "none"
+
+[features]
+type = "online_calibration"
+root = "data/chn_stock_data/daily/pv"
+columns = [
+    "open", "high", "low", "close", "vwap", "ema5", "ema10", "ema20",
+    "volume", "turnover_rate_f", "dif", "dea", "macd",
+    "Size", "Mid_Cap", "Beta", "BTOP", "Earnings_Yield", "GROWTH", "Leverage",
+    "LIQUIDITY", "Momentum", "Residual_Volatility",
+]
+
+[features.params]
+barra_start = 20110104
+history_start = 20100101
+feedback_label = "future_vwap_return_5d"
+feedback_lag = 6
+state_min_sessions = 250
+
+[materialize]
+predict_batch_size = 20
+
+[diagnostics]
+enabled = true
+print_epoch = true
+write_loss_history = true
+write_model_info = true
+write_window_summary = true
+
+[model]
+name = "mpkf_daily"
+class = "yq_ml_alpha.models.mpkf_daily_model.MpkfDailyModel"
+artifact_dir = "data/model_workspace/mpkf_daily/artifacts"
+
+[model.params]
+sequence_length = 40
+hidden_size = 32
+heads = 4
+layers = 2
+feedforward = 128
+dropout = 0.1
+support_days = 20
+support_stocks = 256
+batch_size = 5000
+epochs = 100
+patience = 10
+seed = 42
+device = "auto"
+lr = 0.0002
+weight_decay = 0.0001
+warmup_epochs = 2
+encoder_lr = 0.00002
+meta_lr = 0.001
+initial_ridge = 1.0
+initial_decay_days = 10.0
+initial_scale = 0.6
+anchor_weight = 0.3
+offset_weight = 0.001
+smooth_weight = 0.1
+trust_quantile = 0.9
+phases = 5
+episode_days = 110
+query_days = 10
+bptt_days = 40
+replay_warmup = 100
+initial_observation_noise = 1.0
+initial_covariance = 0.01

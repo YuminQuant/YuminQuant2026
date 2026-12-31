@@ -178,6 +178,9 @@ def train_config(config: MlAlphaConfig, *, resume: bool = False, window_ids=None
     paths: list[Path] = []
     windows = training_windows(config, calendar, window_ids)
     dataset = DatasetBuilder(config)
+    plan_inputs = getattr(dataset.feature_provider, "plan_training_windows", None)
+    if callable(plan_inputs):
+        plan_inputs(calendar, windows)
     progress = _Progress("ml-alpha factor train", len(windows))
     for idx, window in enumerate(windows, start=1):
         progress.window(idx, window)

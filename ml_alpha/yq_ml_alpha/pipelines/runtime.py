@@ -335,6 +335,10 @@ def _load_train_valid(config, dataset, calendar, window, progress):
 
 
 def _load_window_splits(config, dataset, calendar, window, progress):
+    load_online = getattr(dataset.feature_provider, "load_online_splits", None)
+    if callable(load_online):
+        progress.step("load_online_splits")
+        return load_online(calendar, window)
     if config.preprocess.future_sector_ic_align:
         dataset.fit_window_preprocess(window.train_dates)
     if config.train_scheme.validation_unit != "rows":

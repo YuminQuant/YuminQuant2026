@@ -14,6 +14,16 @@ config = "factors/dtan_alpha.toml"
 tags = ["e2e", "XNZQ", "dtan", "market_style", "barra", "fundamental", "transformer", "adversarial", "wgan_gp", "ic_loss", "price_volume"]
 
 [[factors]]
+factor_id = "scar_daily"
+config = "factors/scar_daily.toml"
+tags = ["e2e", "XNZQ", "price_volume", "fundamental", "barra", "market_style", "transformer", "meta_learning", "ridge", "ic_loss"]
+
+[[factors]]
+factor_id = "mpkf_daily"
+config = "factors/mpkf_daily.toml"
+tags = ["e2e", "XNZQ", "price_volume", "fundamental", "barra", "market_style", "transformer", "meta_learning", "kalman", "ic_loss"]
+
+[[factors]]
 factor_id = "gan_gru_daily"
 config = "factors/gan_gru_daily.toml"
 tags = ["e2e", "XNZQ", "price_volume", "gru", "adversarial", "ic_loss", "gan_gru_daily"]

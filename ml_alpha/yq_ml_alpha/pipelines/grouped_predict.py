@@ -266,6 +266,15 @@ def _predict_group(configs, options, target_dates):
             del pending[date]
 
     try:
+        # Stateful predictors can share one chronological input pass before
+        # their scores enter the normal batched, date-locked writer.
+        joint = defaultdict(list)
+        for i in prepare:
+            factory = getattr(classes[i], 'prepare_prediction_group', None)
+            if factory and owned & computed[i]:
+                joint[factory].append((i, classes[i], configs[i], sorted(owned & computed[i])))
+        for factory, items in joint.items():
+            predictors.update(factory(items, calendar))
         position = 0
         while position < len(units):
             end = position + 1

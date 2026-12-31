@@ -82,6 +82,7 @@ pub mod cvar90_rt_week;
 pub mod cvar90_week;
 pub mod cvar95_rt_week;
 pub mod cvar95_week;
+pub mod deja_vu;
 pub mod delta_roe_gauss_resid;
 pub mod denoised_eigen_centrality;
 pub mod diff_idx;

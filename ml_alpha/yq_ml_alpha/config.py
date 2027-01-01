@@ -188,6 +188,8 @@ class MlAlphaConfig:
     output_root: Path = Path("data/models")
     data_version: str = "unversioned"
     calendar_exchange: str = "SSE"
+    train_group: str = "all"
+    train_sector: str | None = None
 
     @property
     def key_columns(self) -> list[str]:
@@ -279,7 +281,18 @@ def load_config(path: str | Path) -> MlAlphaConfig:
     train_scheme = TrainSchemeConfig(**{**TrainSchemeConfig().__dict__, **raw.get("train_scheme", {})})
     _validate_train_scheme(train_scheme)
 
+    group = raw.get("train_group", {})
+    mode = group.get("mode", "all")
+    sector = group.get("sector")
+    if mode not in ("all", "future_sector") or (mode == "future_sector" and
+            (not minute_frame or future_sector_ic_align)):
+        raise ValueError("future_sector requires minute factors without sector IC alignment")
+    if sector is not None and (mode != "future_sector" or not isinstance(sector, str) or not sector):
+        raise ValueError("train_group.sector requires future_sector mode and a sector name")
+
     return MlAlphaConfig(
+        train_group=mode,
+        train_sector=sector,
         data_version=str(raw.get("data_version", "unversioned")),
         calendar_exchange=str(raw.get("calendar_exchange", "SHFE" if minute_frame else "SSE")).strip().upper(),
         run_id=run_id,

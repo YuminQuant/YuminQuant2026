@@ -52,6 +52,11 @@ def artifact_identity(config, window, dataset, *, future_sector_ic=None) -> dict
         "train_dates": window.train_dates,
         "valid_dates": window.valid_dates,
     }
+    if config.train_sector is not None:
+        identity["train_sector"] = config.train_sector
+        identity["sector_products"] = sorted(
+            symbol for symbol, name in dataset.sectors.items() if name == config.train_sector
+        )
     if config.preprocess.future_sector_ic_align:
         if future_sector_ic is None:
             raise ValueError("missing fitted futures sector IC directions")

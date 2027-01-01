@@ -25,7 +25,7 @@ from yq_ml_alpha.features.rawbar_sequence import AdjustedRawBarSequenceProvider,
 from yq_ml_alpha.features.derived_logsigrnn import DerivedLogsigRnnProvider
 from yq_ml_alpha.features.bar_panel import BarPanelProvider, MultiBarPanelProvider
 from yq_ml_alpha.features.factor_frame import FactorFrameProvider, MinuteFactorFrameProvider
-from yq_ml_alpha.features.future_sector_ic import apply_future_sector_ic, fit_future_sector_ic
+from yq_ml_alpha.features.future_sector_ic import apply_future_sector_ic, fit_future_sector_ic, load_sectors
 from yq_ml_alpha.features.graph_factor_frame import (
     FactorSequenceProvider, GraphFactorFrameProvider, GroupedFactorSequenceProvider,
 )
@@ -79,6 +79,9 @@ class DatasetBuilder:
         self.config = config
         self.feature_provider = make_feature_provider(config)
         self.minute_frame = isinstance(self.feature_provider, MinuteFactorFrameProvider)
+        self.sectors = load_sectors(config) if config.train_group == "future_sector" else {}
+        if config.train_sector is not None and config.train_sector not in self.sectors.values():
+            raise ValueError(f"unknown training sector {config.train_sector}")
         self.future_pool = None
         self.future_sector_ic = None
         if self.minute_frame:
@@ -98,6 +101,15 @@ class DatasetBuilder:
         self.universe = Universe(config.universe.id, config.data_root)
         self.filters = TradeFilters(config.filters, config.data_root, calendar)
         self._source_st_symbol_cache: dict[int, set[str]] = {}
+
+    def filter_sector(self, frame):
+        if self.config.train_sector is None:
+            return frame
+        products = future_products(frame["ts_code"])
+        groups = products.map(self.sectors)
+        if groups.isna().any():
+            raise ValueError(f"unmapped futures products: {products[groups.isna()].unique()}")
+        return frame.loc[groups == self.config.train_sector]
 
     def fit_window_preprocess(self, train_dates: list[int]) -> None:
         if self.config.preprocess.future_sector_ic_align:
@@ -229,6 +241,7 @@ class DatasetBuilder:
                 features = self.future_pool.filter(features, trade_date)
                 pool_rows_after += len(features)
                 pool_contracts_after.update(features["ts_code"].unique())
+            features = self.filter_sector(features)
             if features.empty and not (self.minute_frame and include_label):
                 log_date("done", date_idx, trade_date, 0, date_started)
                 continue

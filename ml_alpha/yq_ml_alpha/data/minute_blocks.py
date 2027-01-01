@@ -29,6 +29,7 @@ def _load_day(dataset, date):
     keys["_row"] = np.arange(len(keys))
     if dataset.future_pool is not None:
         keys = dataset.future_pool.filter(keys, date)
+    keys = dataset.filter_sector(keys)
     keys = dataset.filters.apply(dataset.universe.filter(keys, date), date)
     frame = keys.merge(dataset._read_labels(date), on=dataset.config.key_columns,
                        how="inner", validate="one_to_one", sort=False)

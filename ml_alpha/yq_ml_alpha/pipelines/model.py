@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
+
+from yq_ml_alpha.pipelines.sector_model import SectorModel, sector_names, sector_id
+from yq_ml_alpha.features.future_sector_ic import load_sectors
 
 from yq_ml_alpha.calendar import TradingCalendar
 from yq_ml_alpha.config import MlAlphaConfig, load_config
@@ -40,6 +44,10 @@ def predict_only(config_path: str | Path) -> list[Path]:
 @column_discovery_scope()
 def run_config(config: MlAlphaConfig) -> list[Path]:
     _ensure_model_config(config)
+    if config.train_group == "future_sector":
+        if config.train_sector is not None:
+            raise ValueError("select a sector only for training")
+        return train_config(config) + predict_config(config)
     calendar = TradingCalendar.for_config(config)
     dataset = DatasetBuilder(config)
     writer = _new_writer(config)
@@ -91,10 +99,15 @@ def run_config(config: MlAlphaConfig) -> list[Path]:
 def train_config(config: MlAlphaConfig, *, window_ids=None) -> list[Path]:
     _ensure_model_config(config)
     from yq_ml_alpha.pipelines.training_tasks import training_windows, training_config_for_windows
+    if config.train_group == "future_sector" and config.train_sector is None:
+        return [path for sector in sector_names(load_sectors(config))
+                for path in train_config(replace(config, train_sector=sector), window_ids=window_ids)]
     config = training_config_for_windows(config, window_ids)
     calendar = TradingCalendar.for_config(config)
     paths: list[Path] = []
     windows = training_windows(config, calendar, window_ids)
+    if config.train_sector:
+        print(f"ml-alpha train sector={config.train_sector}", flush=True)
     dataset = DatasetBuilder(config)
     progress = _Progress("ml-alpha model train", len(windows))
     for idx, window in enumerate(windows, start=1):
@@ -103,8 +116,10 @@ def train_config(config: MlAlphaConfig, *, window_ids=None) -> list[Path]:
         train_bundle, valid_bundle = _load_train_valid(config, dataset, calendar, window, progress)
         context = _context(config, window.window_id, train_bundle.feature_columns)
         progress.step("fit")
+        if config.train_sector:
+            context = replace(context, artifact_dir=context.artifact_dir / sector_id(config.train_sector))
         _fit_model(model, train_bundle, valid_bundle, context)
-        path = window_artifact_path(config.model.artifact_dir, window.window_id)
+        path = window_artifact_path(context.artifact_dir.parent, context.artifact_dir.name)
         if config.diagnostics.enabled:
             progress.step("diagnostics")
             paths.extend(model.write_diagnostics(context))
@@ -114,7 +129,7 @@ def train_config(config: MlAlphaConfig, *, window_ids=None) -> list[Path]:
         paths.append(path)
         del model, train_bundle, valid_bundle
         _release_accelerator_memory()
-    if window_ids is None:
+    if window_ids is None and not config.train_sector:
         paths.extend(_aggregate_diagnostics(config))
     dataset.close()
     progress.done()
@@ -124,6 +139,8 @@ def train_config(config: MlAlphaConfig, *, window_ids=None) -> list[Path]:
 @column_discovery_scope()
 def predict_config(config: MlAlphaConfig) -> list[Path]:
     _ensure_model_config(config)
+    if config.train_sector is not None:
+        raise ValueError("prediction requires all sectors")
     if config.dates.predict is None:
         return []
     calendar = TradingCalendar.for_config(config)
@@ -137,10 +154,13 @@ def predict_config(config: MlAlphaConfig) -> list[Path]:
     progress = _Progress("ml-alpha model predict", len(windows))
     for idx, window in enumerate(windows, start=1):
         progress.window(idx, window)
-        path = window_artifact_path(config.model.artifact_dir, window.window_id)
         progress.step("load_model")
-        validate_manifest(path, config, window, dataset)
-        model = model_class.load(path)
+        if config.train_group == "future_sector":
+            model = SectorModel(config, window, dataset, model_class)
+        else:
+            path = window_artifact_path(config.model.artifact_dir, window.window_id)
+            validate_manifest(path, config, window, dataset)
+            model = model_class.load(path)
         written.extend(
             _predict_write_window(
                 config,

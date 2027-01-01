@@ -241,7 +241,17 @@ impl Strategy002 {
                             lower = locked * open(symbol).unwrap_or(0.0) / equity;
                         }
                         upper = upper.min(lower);
-                    } else if excluded.contains(symbol) || !exposure.eligible {
+                    } else if !exposure.eligible {
+                        // Keep the benchmark exposure, but never require a purchase
+                        // when risk data is missing. Only unsellable shares are locked.
+                        lower = locked * open(symbol).unwrap_or(0.0) / equity;
+                        upper = previous;
+                        if previous > 0.0 || benchmark_weight > 0.0 {
+                            eprintln!(
+                                "[risk_missing] {date} {symbol} benchmark={benchmark_weight:.10} lower={lower:.10} upper={upper:.10}"
+                            );
+                        }
+                    } else if excluded.contains(symbol) {
                         upper = upper.min(previous);
                     }
                 }

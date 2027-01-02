@@ -14,11 +14,16 @@ use crate::strategy::order::{FillEvent, OrderSide};
 use crate::strategy::session_io::{SessionFile, SessionInputs};
 use crate::strategy::strategy::Strategy;
 
+use super::cta_strategy_002::FixedHolding;
+
 type Signals = BTreeMap<String, BTreeMap<String, f64>>;
 type Thresholds = BTreeMap<String, (f64, f64, f64, f64)>;
 type DailyMapping = BTreeMap<String, String>;
 
-pub struct CtaStrategy001 {
+pub type CtaStrategy001 = MinuteCta<false>;
+
+pub struct MinuteCta<const FIXED: bool> {
+    holding: Option<FixedHolding>,
     signal_id: String,
     mappings: Option<FutureMinuteInput>,
     entry_pool: Option<FutureMinuteInput>,
@@ -32,7 +37,7 @@ pub struct CtaStrategy001 {
     pending_exits: Vec<(String, OrderSide)>,
 }
 
-impl CtaStrategy001 {
+impl<const FIXED: bool> MinuteCta<FIXED> {
     pub fn from_config(config: &StrategyRunConfig) -> Result<Self> {
         if config.asset_class != StrategyAssetClass::Future
             || config.bar_frequency != BarFrequency::Minute
@@ -41,7 +46,7 @@ impl CtaStrategy001 {
             || config.lot_size.fract() != 0.0
         {
             return Err(err(
-                "cta_strategy_001 requires futures minute bars, daily costs and integer lots",
+                "minute CTA requires futures minute bars, daily costs and integer lots",
             ));
         }
         let signal_id = config
@@ -53,9 +58,10 @@ impl CtaStrategy001 {
                         .bytes()
                         .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
             })
-            .ok_or_else(|| err("cta_strategy_001 requires a valid [strategy].signal_id"))?
+            .ok_or_else(|| err("minute CTA requires a valid [strategy].signal_id"))?
             .clone();
         Ok(Self {
+            holding: FIXED.then(|| FixedHolding::from_config(config)).transpose()?,
             signal_id,
             mappings: None,
             entry_pool: None,
@@ -124,9 +130,13 @@ impl CtaStrategy001 {
     }
 }
 
-impl Strategy for CtaStrategy001 {
+impl<const FIXED: bool> Strategy for MinuteCta<FIXED> {
     fn name(&self) -> &'static str {
-        "future::cta_strategy_001"
+        if FIXED {
+            "future::cta_strategy_002"
+        } else {
+            "future::cta_strategy_001"
+        }
     }
 
     fn prepare_future_run(
@@ -337,6 +347,22 @@ impl Strategy for CtaStrategy001 {
             if self.overnight.contains(symbol) {
                 continue;
             }
+            if let Some(clock) = &mut self.holding {
+                // Count actual contract bars even when the score is missing.
+                // While invested, discard all signals, including reversals.
+                if let Some(side) = [OrderSide::Sell, OrderSide::Cover]
+                    .into_iter()
+                    .find(|&side| ctx.account().future_position(symbol, side).is_some())
+                {
+                    if clock.due_after_close(symbol) {
+                        let key = (symbol.clone(), side);
+                        if !self.pending_exits.contains(&key) {
+                            self.pending_exits.push(key);
+                        }
+                    }
+                    continue;
+                }
+            }
             let Some(&close) = self.close_minutes.get(symbol) else {
                 continue;
             };
@@ -355,7 +381,7 @@ impl Strategy for CtaStrategy001 {
             else {
                 continue;
             };
-            {
+            if !FIXED {
                 for (index, close_side) in
                     [OrderSide::Sell, OrderSide::Cover].into_iter().enumerate()
                 {
@@ -396,11 +422,13 @@ impl Strategy for CtaStrategy001 {
     fn on_fill(&mut self, ctx: &mut StrategyContext, fill: &FillEvent) -> Result<()> {
         self.pending_exits
             .retain(|(symbol, side)| ctx.account().future_position(symbol, *side).is_some());
-        if self.overnight.contains(&fill.symbol)
-            && [OrderSide::Sell, OrderSide::Cover]
-                .into_iter()
-                .all(|side| ctx.account().future_position(&fill.symbol, side).is_none())
+        if [OrderSide::Sell, OrderSide::Cover]
+            .into_iter()
+            .all(|side| ctx.account().future_position(&fill.symbol, side).is_none())
         {
+            if let Some(clock) = &mut self.holding {
+                clock.closed(&fill.symbol);
+            }
             self.overnight.remove(&fill.symbol);
         }
         Ok(())

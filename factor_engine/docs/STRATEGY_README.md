@@ -173,7 +173,20 @@ cargo run --release --manifest-path factor_engine\Cargo.toml -- strategy-run --c
 
 Long positions exit strictly below P3 and short positions exit strictly above P97. All thresholds use the average of the past five daily quantiles. Execute at the next available bar. An opposite entry can be submitted with an outstanding close, which retries on subsequent bars. The strategy exits in the last five minutes and continues on the next session if needed.
 
-The strategy has no holding-time limit. CTA 001 is the registered CTA strategy. The older research strategies 002 and 003 were retired. The CTA Slurm array uses `max_parallel = 0`.
+CTA 001 has no holding-time limit.
+
+### CTA 002 fixed holding period
+
+Select `future::cta_strategy_002` and set a positive integer
+`[strategy].holding_bars`. See [the five-bar example](../../strategy_config/future/cta_002_h05.toml).
+Use a distinct strategy ID for each signal and horizon. Entry thresholds, contract
+selection, liquidation and transaction costs follow CTA 001.
+
+An entry filled at open i targets open i + holding_bars on the same contract.
+Only observed contract bars advance the clock, including bars without scores.
+While invested, ignore all new entry and reversal signals. Retry any unfilled
+exit on subsequent opens. A new intent requires a signal observed while flat.
+The final five minutes and overnight liquidation take precedence over the timer.
 
 Set `pool_id = "liquidity_001"` under `[future]` in `mdl_100000.toml`. New entries require the exact contract in that day's pool and must pass any `[market]` filter. A missing pool session disables entries. Held contracts remain eligible for standard exits, including overnight liquidation after a pool change or contract roll. P99/P1 still use the ordinary main-contract signals from the previous five sessions. Omitting `pool_id` selects the ordinary main-contract mapping for entries.
 

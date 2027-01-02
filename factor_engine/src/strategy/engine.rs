@@ -24,6 +24,7 @@ use crate::strategy::session_io;
 use crate::strategy::storage::{HoldingsWriter, TradesWriter};
 use crate::strategy::future_market::FutureReferenceData;
 use crate::strategy::strategies::future::cta_strategy_001::CtaStrategy001;
+use crate::strategy::strategies::future::cta_strategy_002::CtaStrategy002;
 use crate::strategy::strategies::future::sma::SmaStrategy;
 use crate::strategy::strategies::stock::strategy_001::Strategy001;
 use crate::strategy::strategies::stock::strategy_002::Strategy002;
@@ -417,6 +418,7 @@ fn create_strategy(config: &StrategyRunConfig) -> Result<Box<dyn Strategy>> {
             Ok(Box::new(Strategy003::from_config(config)?))
         }
         "future::cta_strategy_001" => Ok(Box::new(CtaStrategy001::from_config(config)?)),
+        "future::cta_strategy_002" => Ok(Box::new(CtaStrategy002::from_config(config)?)),
         "future::sma" => Ok(Box::new(SmaStrategy::from_context_config(config))),
         other => Err(err(format!("unknown strategy_class: {other}"))),
     }

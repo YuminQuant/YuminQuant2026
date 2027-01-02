@@ -10,6 +10,7 @@ pub mod derive;
 pub mod engine;
 pub mod error;
 pub mod factor;
+pub mod future_horizon;
 pub mod label;
 pub mod logsig_signature;
 pub mod path_logsignature;

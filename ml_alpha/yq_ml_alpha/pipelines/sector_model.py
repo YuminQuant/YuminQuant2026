@@ -1,4 +1,5 @@
 """Route futures predictions to independently fitted sector models."""
+from yq_ml_alpha.pipelines.sector_horizon import routed_config
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 import re
@@ -30,7 +31,8 @@ class SectorModel:
         for name in sector_names(self.mapping):
             path = window_artifact_path(config.model.artifact_dir, window.window_id)
             path = path.parent / sector_id(name) / path.name
-            validate_manifest(path, replace(config, train_sector=name), window, dataset)
+            sector = routed_config(replace(config, train_sector=name), window)
+            validate_manifest(path, sector, window, dataset)
             self.models[name] = model_class.load(path)
 
     @contextmanager

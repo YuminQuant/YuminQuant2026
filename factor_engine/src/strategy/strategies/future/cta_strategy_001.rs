@@ -22,7 +22,10 @@ type DailyMapping = BTreeMap<String, String>;
 
 pub type CtaStrategy001 = MinuteCta<false>;
 
-pub struct MinuteCta<const FIXED: bool> {
+use super::cta_strategy_003::Horizons;
+pub struct MinuteCta<const FIXED: bool, const ADAPTIVE: bool = false> {
+    horizons: Option<Horizons>,
+    expiring: BTreeSet<String>,
     holding: Option<FixedHolding>,
     signal_id: String,
     mappings: Option<FutureMinuteInput>,
@@ -37,7 +40,7 @@ pub struct MinuteCta<const FIXED: bool> {
     pending_exits: Vec<(String, OrderSide)>,
 }
 
-impl<const FIXED: bool> MinuteCta<FIXED> {
+impl<const FIXED: bool, const ADAPTIVE: bool> MinuteCta<FIXED, ADAPTIVE> {
     pub fn from_config(config: &StrategyRunConfig) -> Result<Self> {
         if config.asset_class != StrategyAssetClass::Future
             || config.bar_frequency != BarFrequency::Minute
@@ -61,7 +64,11 @@ impl<const FIXED: bool> MinuteCta<FIXED> {
             .ok_or_else(|| err("minute CTA requires a valid [strategy].signal_id"))?
             .clone();
         Ok(Self {
-            holding: FIXED.then(|| FixedHolding::from_config(config)).transpose()?,
+            horizons: ADAPTIVE.then(|| Horizons::new(config)).transpose()?,
+            expiring: BTreeSet::new(),
+            holding: (FIXED && !ADAPTIVE)
+                .then(|| FixedHolding::from_config(config))
+                .transpose()?,
             signal_id,
             mappings: None,
             entry_pool: None,
@@ -130,9 +137,11 @@ impl<const FIXED: bool> MinuteCta<FIXED> {
     }
 }
 
-impl<const FIXED: bool> Strategy for MinuteCta<FIXED> {
+impl<const FIXED: bool, const ADAPTIVE: bool> Strategy for MinuteCta<FIXED, ADAPTIVE> {
     fn name(&self) -> &'static str {
-        if FIXED {
+        if ADAPTIVE {
+            "future::cta_strategy_003"
+        } else if FIXED {
             "future::cta_strategy_002"
         } else {
             "future::cta_strategy_001"
@@ -174,12 +183,24 @@ impl<const FIXED: bool> Strategy for MinuteCta<FIXED> {
             .as_ref()
             .or(self.mappings.as_ref())
             .and_then(|mapping| mapping.selection(date));
-        let selected = Self::selected(config, opening_mapping);
+        let mut selected = Self::selected(config, opening_mapping);
+        if let Some(h) = &self.horizons {
+            selected.retain(|s| h.supports(s));
+            self.expiring = contracts
+                .iter()
+                .filter(|(_, m)| m.delist_date == Some(date))
+                .map(|(s, _)| s.clone())
+                .collect();
+        }
         if opening_mapping.is_none() {
             let source = config.future.pool_id.as_deref().unwrap_or("fut_mapping");
             eprintln!("[strategy warning] {date}: missing CTA entry mapping ({source})");
         }
-        for symbol in &selected {
+        let mut tracked = selected.clone();
+        if let Some(h) = &self.horizons {
+            tracked.extend(h.held().cloned());
+        }
+        for symbol in &tracked {
             let meta = contracts
                 .get(symbol)
                 .ok_or_else(|| err(format!("missing contract metadata for {symbol} on {date}")))?;
@@ -266,11 +287,22 @@ impl<const FIXED: bool> Strategy for MinuteCta<FIXED> {
         let symbols: Vec<_> = ctx.market().symbols().cloned().collect();
         let mut closing = Vec::new();
         for symbol in &symbols {
-            let liquidation = self.overnight.contains(symbol)
-                || self
-                    .close_minutes
-                    .get(symbol)
-                    .is_some_and(|&close| liquidation_window(minute, close));
+            let due = self
+                .horizons
+                .as_mut()
+                .is_some_and(|h| h.due(symbol, event.trade_date, minute));
+            let carry = self
+                .horizons
+                .as_ref()
+                .is_some_and(|h| h.carry(symbol, event.trade_date))
+                && !self.expiring.contains(symbol);
+            let liquidation = due
+                || self.overnight.contains(symbol)
+                || (!carry
+                    && self
+                        .close_minutes
+                        .get(symbol)
+                        .is_some_and(|&close| liquidation_window(minute, close)));
             for side in [OrderSide::Sell, OrderSide::Cover] {
                 let key = (symbol.clone(), side);
                 if !liquidation && !self.pending_exits.contains(&key) {
@@ -290,11 +322,21 @@ impl<const FIXED: bool> Strategy for MinuteCta<FIXED> {
             let Some((side, signal_time)) = self.entries.remove(&symbol) else {
                 continue;
             };
+            if self.horizons.as_ref().is_some_and(|h| !h.can_enter(&symbol, event.trade_date))
+                || self.expiring.contains(&symbol)
+            {
+                continue;
+            }
+            let carry = self
+                .horizons
+                .as_ref()
+                .is_some_and(|h| h.carry(&symbol, event.trade_date));
             if self.overnight.contains(&symbol)
-                || self
-                    .close_minutes
-                    .get(&symbol)
-                    .is_none_or(|&close| after_liquidation_cutoff(minute, close))
+                || (!carry
+                    && self
+                        .close_minutes
+                        .get(&symbol)
+                        .is_none_or(|&close| after_liquidation_cutoff(minute, close)))
             {
                 continue;
             }
@@ -347,6 +389,18 @@ impl<const FIXED: bool> Strategy for MinuteCta<FIXED> {
             if self.overnight.contains(symbol) {
                 continue;
             }
+            if let Some(h) = &mut self.horizons {
+                if [OrderSide::Sell, OrderSide::Cover]
+                    .into_iter()
+                    .any(|side| ctx.account().future_position(symbol, side).is_some())
+                {
+                    h.count(symbol, event.trade_date, minute);
+                    continue;
+                }
+                if h.occupied(symbol) {
+                    continue;
+                }
+            }
             if let Some(clock) = &mut self.holding {
                 // Count actual contract bars even when the score is missing.
                 // While invested, discard all signals, including reversals.
@@ -366,7 +420,13 @@ impl<const FIXED: bool> Strategy for MinuteCta<FIXED> {
             let Some(&close) = self.close_minutes.get(symbol) else {
                 continue;
             };
-            if after_liquidation_cutoff(minute, close) || event.is_session_end {
+            if (!self
+                .horizons
+                .as_ref()
+                .is_some_and(|h| h.carry(symbol, event.trade_date))
+                && after_liquidation_cutoff(minute, close))
+                || event.is_session_end
+            {
                 continue;
             }
             let Some(&score) = self
@@ -429,6 +489,9 @@ impl<const FIXED: bool> Strategy for MinuteCta<FIXED> {
             if let Some(clock) = &mut self.holding {
                 clock.closed(&fill.symbol);
             }
+            if let Some(h) = &mut self.horizons {
+                h.close(&fill.symbol);
+            }
             self.overnight.remove(&fill.symbol);
         }
         Ok(())
@@ -441,6 +504,9 @@ impl<const FIXED: bool> Strategy for MinuteCta<FIXED> {
             .futures_positions()
             .map(|(symbol, _)| symbol.clone())
             .collect();
+        if let Some(h) = &self.horizons {
+            self.overnight.retain(|s| !h.carry(s, event.trade_date));
+        }
         if !self.overnight.is_empty() {
             eprintln!(
                 "[strategy warning] {} deferred close to next trading day: {:?}",

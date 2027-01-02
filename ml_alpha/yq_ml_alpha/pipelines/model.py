@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
+from yq_ml_alpha.pipelines.sector_horizon import ROUTED, routed_config
 from yq_ml_alpha.pipelines.sector_model import SectorModel, sector_names, sector_id
 from yq_ml_alpha.features.future_sector_ic import load_sectors
 
@@ -106,6 +107,16 @@ def train_config(config: MlAlphaConfig, *, window_ids=None) -> list[Path]:
     calendar = TradingCalendar.for_config(config)
     paths: list[Path] = []
     windows = training_windows(config, calendar, window_ids)
+    if config.label.id == ROUTED:
+        results = []
+        for window in windows:
+            first = routed_config(config, window, "selection")
+            final = routed_config(config, window)
+            if first.label.id != final.label.id:
+                model = replace(first.model, artifact_dir=first.model.artifact_dir / "selection")
+                results.extend(train_config(replace(first, model=model), window_ids=[window.window_id]))
+            results.extend(train_config(final, window_ids=[window.window_id]))
+        return results
     if config.train_sector:
         print(f"ml-alpha train sector={config.train_sector}", flush=True)
     dataset = DatasetBuilder(config)
@@ -204,3 +215,25 @@ def _ensure_model_config(config: MlAlphaConfig) -> None:
         raise ValueError("model pipeline requires a model config without factor_id or factor output")
     if config.output.kind != "signal":
         raise ValueError(f"model pipeline requires output.kind='signal', got {config.output.kind!r}")
+
+
+@column_discovery_scope()
+def predict_sector_dates(config, window_id, dates):
+    """Use a frozen sector window for a disjoint shard of later trading dates."""
+    from yq_ml_alpha.pipelines.training_tasks import training_windows
+    calendar = TradingCalendar.for_config(config)
+    window, = training_windows(config, calendar, [window_id])
+    dates = list(dates)
+    if (config.train_group != "future_sector" or config.train_sector or not dates
+            or dates != sorted(set(dates)) or dates[0] < window.predict_dates[0]
+            or not set(dates).issubset(calendar.dates)):
+        raise ValueError("invalid sector prediction shard")
+    dataset = DatasetBuilder(config)
+    try:
+        model = SectorModel(config, window, dataset, _model_class(config.model.class_path))
+        return _predict_write_window(
+            config, dataset, _new_writer(config), model, replace(window, predict_dates=dates),
+            _Progress("frozen sector prediction", 1), calendar, schema_dates=dates,
+        )
+    finally:
+        dataset.close()

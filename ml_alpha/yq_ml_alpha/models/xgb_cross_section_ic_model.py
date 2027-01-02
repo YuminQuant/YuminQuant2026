@@ -1,4 +1,4 @@
-"""Boost stock cross-sections against Pearson IC or differentiable RankIC."""
+"""Train XGBoost on daily or pooled correlation, or pooled squared error."""
 from __future__ import annotations
 
 import json
@@ -254,10 +254,13 @@ class XGBoostCrossSectionICModel(AlphaModel):
         params = dict(context.model_params)
         device = _resolve_device(xgb, params.get("device", "auto"))
         params["device"] = device
-        mode = params.pop("correlation")
-        if mode not in {"ic", "rank_ic", "pooled_ic"}:
+        mse = params.get("loss") == "mse"
+        mode = params.pop("loss" if mse else "correlation")
+        if mse:
+            params["objective"] = "reg:squarederror"
+        if not mse and mode not in {"ic", "rank_ic", "pooled_ic"}:
             raise ValueError("correlation must be ic, rank_ic or pooled_ic")
-        pooled = mode == "pooled_ic"
+        pooled = mse or mode == "pooled_ic"
         ranked = mode == "rank_ic"
         keys = ("score_epsilon", "gradient_scale", "curvature", "rank_bins", "rank_extent", "rank_temperature")
         objective_params = {"correlation": mode, **{key: params.pop(key) for key in keys if key in params}}
@@ -268,9 +271,9 @@ class XGBoostCrossSectionICModel(AlphaModel):
             import cupy as cp
 
             cp.cuda.set_allocator(cp.cuda.MemoryAsyncPool().malloc)
-            if y_valid.std() == 0:
+            if not mse and y_valid.std() == 0:
                 raise ValueError("Pooled IC validation requires varying labels")
-            objective = _PooledPearsonObjective(label, objective_params, device)
+            objective = None if mse else _PooledPearsonObjective(label, objective_params, device)
             def inputs(frame, targets, blocks):
                 if blocks is None:
                     return [(frame, targets)]
@@ -290,7 +293,7 @@ class XGBoostCrossSectionICModel(AlphaModel):
             d_valid = xgb.QuantileDMatrix(valid_data[context.feature_columns].to_numpy(dtype="float32", copy=False),
                                           ref=d_fit, nthread=nthread, max_bin=params["max_bin"])
         search = context.model_search
-        study = optuna.create_study(direction="maximize",
+        study = optuna.create_study(direction="minimize" if mse else "maximize",
                                     sampler=optuna.samplers.TPESampler(seed=params["seed"]))
         initial = json.loads(os.environ.get("YQ_XGB_IC_INITIAL_PARAMS", "{}"))
         if context.artifact_dir.name in initial:
@@ -310,10 +313,12 @@ class XGBoostCrossSectionICModel(AlphaModel):
             values = model.predict(d_valid, output_margin=True)
             if not np.isfinite(values).all():
                 raise ValueError("Cross-sectional XGBoost produced nonfinite validation predictions")
-            score = (_pooled_correlation(values, y_valid) if pooled else
+            score = (float(np.mean((values - y_valid) ** 2, dtype=np.float64)) if mse else
+                     _pooled_correlation(values, y_valid) if pooled else
                      _mean_correlation(values, valid_dates, valid_target, valid_active, ranked))
-            if score > best_score:
-                best_score, best_model = score, model
+            quality = -score if mse else score
+            if quality > best_score:
+                best_score, best_model = quality, model
             history.append({"trial": trial.number, "valid_score": score, "n_estimators": rounds, **candidate})
             return score
 
@@ -321,8 +326,9 @@ class XGBoostCrossSectionICModel(AlphaModel):
             nonlocal anchor, stale
             if trial.value is None:
                 return
-            if trial.value > anchor and trial.value - anchor >= delta:
-                anchor, stale = trial.value, 0
+            quality = -trial.value if mse else trial.value
+            if quality > anchor and quality - anchor >= delta:
+                anchor, stale = quality, 0
             else:
                 stale += 1
             if stale >= patience:
@@ -333,7 +339,7 @@ class XGBoostCrossSectionICModel(AlphaModel):
             del objective, d_valid, d_fit, best_model
             candidate = dict(study.best_params)
             rounds = candidate.pop("n_estimators")
-            objective = _PooledPearsonObjective(np.concatenate([label, y_valid]), objective_params, device)
+            objective = None if mse else _PooledPearsonObjective(np.concatenate([label, y_valid]), objective_params, device)
             d_final = _pooled_matrix(xgb, train_inputs + valid_inputs,
                                      context.feature_columns, params)
             best_model = xgb.train({**params, **candidate}, d_final, num_boost_round=rounds,
